@@ -31,8 +31,14 @@ func TestAddressRefusesWitnessFormWithoutSegWit(t *testing.T) {
 		if addr, err := c.Address(p, P2WSH); err == nil {
 			t.Errorf("dogecoin %s: witness address %q, want a refusal", network, addr)
 		}
+		if script, err := c.OutputScript(p, P2WSH); err == nil {
+			t.Errorf("dogecoin %s: witness output script %x, want a refusal", network, script)
+		}
 		if _, err := c.Address(p, P2SH); err != nil {
 			t.Errorf("dogecoin %s: script-hash address refused: %v", network, err)
+		}
+		if _, err := c.OutputScript(p, P2SH); err != nil {
+			t.Errorf("dogecoin %s: script-hash output script refused: %v", network, err)
 		}
 	}
 
@@ -44,7 +50,7 @@ func TestAddressRefusesWitnessFormWithoutSegWit(t *testing.T) {
 		if addr, err := c.Address(p, form); err == nil {
 			t.Errorf("form %d: address %q, want a refusal", form, addr)
 		}
-		if script, err := c.OutputScript(form); err == nil {
+		if script, err := c.OutputScript(p, form); err == nil {
 			t.Errorf("form %d: output script %x, want a refusal", form, script)
 		}
 	}
@@ -52,12 +58,16 @@ func TestAddressRefusesWitnessFormWithoutSegWit(t *testing.T) {
 
 // Parameters that did not come from ParamsFor carry a version byte of zero,
 // which on Bitcoin is the version of a key-hash address. An address built
-// from them would be paid to a key nobody holds.
+// from them would be paid to a key nobody holds, and an output script built
+// from them belongs to no chain.
 func TestAddressRefusesParamsNotFromTheTable(t *testing.T) {
 	c := vectorContract(t, loadVectors(t))
 	for _, form := range []OutputForm{P2SH, P2WSH} {
 		if addr, err := c.Address(Params{}, form); err == nil {
 			t.Errorf("form %d: address %q from empty parameters, want a refusal", form, addr)
+		}
+		if script, err := c.OutputScript(Params{}, form); err == nil {
+			t.Errorf("form %d: output script %x from empty parameters, want a refusal", form, script)
 		}
 	}
 	for _, tc := range []struct {
@@ -81,7 +91,7 @@ func TestOutputAndAddressRefuseARefusedContract(t *testing.T) {
 		t.Fatalf("ParamsFor: %v", err)
 	}
 	for _, form := range []OutputForm{P2SH, P2WSH} {
-		if script, err := c.OutputScript(form); err == nil {
+		if script, err := c.OutputScript(p, form); err == nil {
 			t.Errorf("form %d: output script %x, want a refusal", form, script)
 		}
 		if addr, err := c.Address(p, form); err == nil {
@@ -90,22 +100,34 @@ func TestOutputAndAddressRefuseARefusedContract(t *testing.T) {
 	}
 }
 
+// The output script holds a hash of the contract and nothing of the chain, so
+// it is the same on every chain that has the form.
 func TestOutputScriptForms(t *testing.T) {
 	v := loadVectors(t)
 	c := vectorContract(t, v)
 	for _, tc := range []struct {
-		form OutputForm
-		want string
+		form   OutputForm
+		want   string
+		chains []Chain
 	}{
-		{P2SH, v.Contract.P2SHScript},
-		{P2WSH, v.Contract.P2WSHScript},
+		{P2SH, v.Contract.P2SHScript, []Chain{Bitcoin, Litecoin, Dogecoin}},
+		{P2WSH, v.Contract.P2WSHScript, []Chain{Bitcoin, Litecoin}},
 	} {
-		got, err := c.OutputScript(tc.form)
-		if err != nil {
-			t.Fatalf("form %d: %v", tc.form, err)
-		}
-		if want := mustHex(t, tc.want); !bytes.Equal(got, want) {
-			t.Errorf("form %d: output script %x, want %x", tc.form, got, want)
+		for _, chain := range tc.chains {
+			for _, network := range []Network{Mainnet, Testnet, Regtest} {
+				p, err := ParamsFor(chain, network)
+				if err != nil {
+					t.Fatalf("ParamsFor(%s, %s): %v", chain, network, err)
+				}
+				got, err := c.OutputScript(p, tc.form)
+				if err != nil {
+					t.Errorf("%s %s form %d: %v", chain, network, tc.form, err)
+					continue
+				}
+				if want := mustHex(t, tc.want); !bytes.Equal(got, want) {
+					t.Errorf("%s %s form %d: output script %x, want %x", chain, network, tc.form, got, want)
+				}
+			}
 		}
 	}
 }
