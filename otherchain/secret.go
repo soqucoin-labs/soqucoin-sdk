@@ -1,0 +1,99 @@
+package otherchain
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+)
+
+var (
+	// ErrNoSecret reports a spend that carries no preimage of the secret
+	// hash: a refund, or a spend of something else.
+	ErrNoSecret = errors.New("otherchain: the spend does not carry the secret")
+	// ErrSecretLength reports a spend that carries a preimage of the secret
+	// hash that is not 32 bytes long. The contract of this package cannot be
+	// claimed with it.
+	ErrSecretLength = errors.New("otherchain: a preimage of the secret hash is not 32 bytes long")
+	// ErrMalformedScript reports a scriptSig that ends inside a push.
+	ErrMalformedScript = errors.New("otherchain: the scriptSig ends inside a push")
+)
+
+// SecretFromScriptSig returns the secret a claim revealed in its scriptSig,
+// the form a pay-to-script-hash spend takes. scriptSig is that of the input
+// which spends the contract.
+//
+// The secret is the pushed item of exactly 32 bytes whose SHA-256 is
+// secretHash, wherever it stands among the pushes and however it was pushed.
+// A scriptSig that is cut short yields the secret if the secret came before
+// the cut, and ErrMalformedScript otherwise.
+func SecretFromScriptSig(scriptSig []byte, secretHash [32]byte) ([32]byte, error) {
+	pushes, parseErr := pushedData(scriptSig)
+	secret, err := secretAmong(pushes, secretHash)
+	if err != nil && parseErr != nil {
+		return secret, parseErr
+	}
+	return secret, err
+}
+
+// SecretFromWitness returns the secret a claim revealed in its witness, the
+// form a pay-to-witness-script-hash spend takes. witness is the stack of the
+// input which spends the contract. The rule is that of SecretFromScriptSig.
+func SecretFromWitness(witness [][]byte, secretHash [32]byte) ([32]byte, error) {
+	return secretAmong(witness, secretHash)
+}
+
+// secretAmong holds the rule for both forms: the first item that is 32 bytes
+// long and hashes to secretHash is the secret. An item that hashes to it at
+// another length is reported as ErrSecretLength when no item qualifies.
+func secretAmong(items [][]byte, secretHash [32]byte) ([32]byte, error) {
+	var secret [32]byte
+	err := ErrNoSecret
+	for _, item := range items {
+		if sha256.Sum256(item) != secretHash {
+			continue
+		}
+		if len(item) == secretSize {
+			copy(secret[:], item)
+			return secret, nil
+		}
+		err = ErrSecretLength
+	}
+	return secret, err
+}
+
+// pushedData returns the data of every push in a script, in order. Opcodes
+// that push no data are passed over. When the script ends inside a push it
+// returns the pushes before that point and ErrMalformedScript.
+func pushedData(script []byte) ([][]byte, error) {
+	var pushes [][]byte
+	for i := 0; i < len(script); {
+		at := i
+		op := script[i]
+		i++
+
+		var size uint64
+		switch {
+		case op >= 1 && op < opPushData1:
+			size = uint64(op)
+		case op >= opPushData1 && op <= opPushData4:
+			width := 1 << (op - opPushData1) // 1, 2 or 4 bytes of length
+			if len(script)-i < width {
+				return pushes, fmt.Errorf("%w: the length of the push at byte %d", ErrMalformedScript, at)
+			}
+			var length [4]byte
+			copy(length[:], script[i:i+width])
+			size = uint64(binary.LittleEndian.Uint32(length[:]))
+			i += width
+		default:
+			continue
+		}
+
+		if uint64(len(script)-i) < size {
+			return pushes, fmt.Errorf("%w: the data of the push at byte %d", ErrMalformedScript, at)
+		}
+		pushes = append(pushes, script[i:i+int(size)])
+		i += int(size)
+	}
+	return pushes, nil
+}
