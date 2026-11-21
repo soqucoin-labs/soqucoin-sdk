@@ -533,11 +533,10 @@ exactly; the RPC client reads every output value the node prints through it, and
 the same form from a user (`"12.5"`, up to eight fraction digits, no sign or
 exponent). Nothing validates the amount's meaning on your behalf.
 
-Do not route an amount through `float64`. The builders
-refuse amounts outside `0 < v <= tx.MaxMoney` (`tx.ErrInvalidAmount`), recipient
-amounts below the node's relay floor (`tx.MinOutputValue`, `tx.ErrBelowDust`), and
-input sums that would overflow; treat all of those as per-request errors, not as
-system failures:
+Do not route an amount through `float64`. The builders refuse an amount outside
+`0 < v <= tx.MaxMoney` (`tx.ErrInvalidAmount`). They refuse a recipient amount below
+`tx.MinPaymentValue` (`tx.ErrBelowDust`). They refuse input sums that would overflow.
+Treat each refusal as an error of that one request:
 
 ```go
 // Reject anything non-positive before it reaches a builder.
@@ -588,7 +587,7 @@ The depth is a number of confirmations. It depends on the amount.
 
 `htlc.MinDepth` gives the depth for an amount. You can ask for more. `Fund` refuses less.
 
-`Fund` refuses an amount below `htlc.MinAmount`, 419,300 shors. A claim of a smaller output can't pay its fee and stay above the node's relay floor.
+`Fund` refuses an amount below `htlc.MinAmount`, 2,398,000 shors. A claim's one output must hold 0.01 SOQ (`tx.SoftDustLimit`). A claim's fee is 1,398,000 shors or more at the recommended rate. A smaller contract can't cover both.
 
 `htlc.BuildFunding` builds the same transaction in every chain state. It can't see the chain. Make the check of `Fund` yourself before you broadcast what it built.
 

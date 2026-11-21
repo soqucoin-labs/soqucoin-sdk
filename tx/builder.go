@@ -59,18 +59,28 @@ const (
 	// = 10 non-witness bytes, plus the 2 witness bytes (marker, flag).
 	TxOverheadWeight = 10*4 + 2 // 42 WU
 
-	// UTXOCostPerByte is the node's relay-policy floor on output value:
-	// IsStandardTx rejects any output worth less than this many shors per
-	// serialized output byte (src/policy/policy.cpp, UTXO_COST_PER_BYTE),
+	// UTXOCostPerByte is the rate of the node's per-byte floor on output
+	// value: IsStandardTx rejects any output worth less than this many shors
+	// per serialized output byte (src/policy/policy.cpp, UTXO_COST_PER_BYTE),
 	// independently of any deployment. A 34-byte v1 script serializes to 43
-	// bytes, so the floor for a normal output is 279,500 shors.
+	// bytes, so the per-byte floor of a normal output is 279,500 shors.
 	UTXOCostPerByte int64 = 6500
 
-	// DustThreshold is the relay floor for a standard v1 output (43 serialized
-	// bytes). Outputs below it are never emitted: change is folded into the
-	// fee and a recipient amount below it is refused. Use MinOutputValue for
-	// other script sizes.
+	// DustThreshold is the per-byte floor of a standard v1 output (43
+	// serialized bytes), which is MinOutputValue of its script. An output
+	// below it is non-standard and no node takes the transaction. It is not
+	// the smallest amount the builders pay: that is MinPaymentValue.
 	DustThreshold int64 = UTXOCostPerByte * 43 // 279,500
+
+	// SoftDustLimit is the node's default soft dust limit, 0.01 SOQ
+	// (src/policy/policy.h, DEFAULT_DUST_LIMIT; the option -dustlimit). A
+	// node asks this much more fee for each output below it before it takes
+	// a transaction from a peer (src/soqucoin-fees.cpp, GetSoqucoinDustFee).
+	// sendrawtransaction does not ask it, so a transaction with such an
+	// output enters the sender's own node, and that node's peers refuse it
+	// where its fee does not cover the further amount. MinPaymentValue is
+	// never lower than this limit.
+	SoftDustLimit int64 = 1_000_000
 
 	// MaxMoney is the node's per-transaction ceiling on any amount
 	// (src/amount.h): 20e9 SOQ. Defined once, in types.
@@ -88,6 +98,13 @@ const (
 // rate (a maximal 80-input payout at 1000 shors/vB is about 0.75 SOQ) and tight
 // enough to stop a fee-rate typo from burning a hot wallet up to the node's
 // own 100 SOQ limit.
+//
+// MaxFeeShors is compared with the fee by size (EstimateFee: the virtual size
+// and FeeMarginVBytes, times the rate) before the remainder is known. A
+// remainder below MinPaymentValue of the change script is then left to the
+// fee, so the fee a transaction pays can pass MaxFeeShors by less than that
+// value: by less than 1,000,000 shors (0.01 SOQ) where the change goes to an
+// address.
 var (
 	MaxFeeShors          int64 = 2 * types.ShorsPerSOQ // 2 SOQ
 	MaxFeeRateShorsPerVB int64 = 100_000               // 100x the recommended rate
@@ -96,17 +113,34 @@ var (
 // Builder errors. All are permanent: the request itself is wrong.
 var (
 	ErrInvalidAmount     = errors.New("tx: amount must be positive and at most MaxMoney")
-	ErrBelowDust         = errors.New("tx: output below the node's relay floor (UTXOCostPerByte x serialized size)")
+	ErrBelowDust         = errors.New("tx: output below MinPaymentValue (the larger of the node's soft dust limit and its per-byte floor for the script)")
 	ErrFeeTooHigh        = errors.New("tx: fee exceeds the configured sanity limit")
 	ErrInsufficientFunds = errors.New("tx: insufficient funds")
 	ErrInputOverflow     = errors.New("tx: input values overflow")
 )
 
-// MinOutputValue is the node's relay floor for an output carrying this
+// MinOutputValue is the node's per-byte floor for an output carrying this
 // scriptPubKey: UTXOCostPerByte times the serialized size (8 value bytes,
-// the script length varint, the script).
+// the script length varint, the script). An output below it is non-standard.
+// The builders hold a payee's output and SOQ change to MinPaymentValue, which
+// is never lower.
 func MinOutputValue(scriptPubKey []byte) int64 {
 	return UTXOCostPerByte * int64(8+varIntSize(uint64(len(scriptPubKey)))+len(scriptPubKey))
+}
+
+// MinPaymentValue is the smallest value of an output that pays SOQ to this
+// scriptPubKey, or returns SOQ change to it, in a transaction the builders
+// make: the larger of SoftDustLimit and MinOutputValue. That is 1,000,000
+// shors (0.01 SOQ) for an address, and the per-byte floor for a script of 145
+// bytes or more. A payee amount below it is refused with ErrBelowDust, and a
+// remainder below it is left to the fee and no change output carries it. The
+// asset outputs of the two USDSOQ builders and the marker output of a mint
+// are not held to it.
+//
+// A node that runs the default -dustlimit asks no dust fee for an output at
+// or above it. A node started with a larger limit asks its own.
+func MinPaymentValue(scriptPubKey []byte) int64 {
+	return max(SoftDustLimit, MinOutputValue(scriptPubKey))
 }
 
 func varIntSize(v uint64) int {
@@ -631,7 +665,9 @@ func (tx *Transaction) AddOutputWitnessV5(authorityPKHash []byte) {
 //
 //	vout[0]: USDSOQ recipient output (witness v7, amount=mint amount)
 //	vout[1]: Witness v5 authority marker (OP_5 || 0x20 || SHA256(authority_pk), value=0)
-//	vout[2]: native SOQ change output (witness v1, for fee change, if above dust)
+//	vout[2]: native SOQ change output (witness v1, for fee change, if at or above MinPaymentValue)
+//
+// SOQ left over below MinPaymentValue of the change script is left to the fee.
 //
 // The witness v5 authority marker is required by ConnectBlock (validation.cpp L2210-2216)
 // to identify this as an authority TX. Without it, the asset isolation check rejects
@@ -708,10 +744,10 @@ func BuildMintUSDSOQTransaction(
 	tx.AddOutputWitnessV5(authorityPKHash)
 
 	// vout[2]: Native SOQ change output (witness v1, for fee change)
-	if change >= MinOutputValue(changeScriptPubKey) {
+	if change >= MinPaymentValue(changeScriptPubKey) {
 		tx.AddOutput(change, changeScriptPubKey)
 	} else {
-		// Below the relay floor — left to miners as additional fee
+		// Below MinPaymentValue: left to the miner as additional fee
 		fee += change
 	}
 
@@ -728,7 +764,10 @@ func BuildMintUSDSOQTransaction(
 //
 //	vout[0]: USDSOQ recipient output (witness v7, amount=transfer amount)
 //	vout[1]: USDSOQ change output (witness v7, if above dust)
-//	vout[2]: native SOQ fee change output (witness v1, if above dust)
+//	vout[2]: native SOQ fee change output (witness v1, if at or above MinPaymentValue)
+//
+// SOQ left over below MinPaymentValue of the SOQ change script is left to the
+// fee. The asset change is compared with MinOutputValue, as before.
 func BuildSendUSDSOQTransaction(
 	usdsoqInputs []types.UTXO,
 	soqInputs []types.UTXO,
@@ -808,8 +847,9 @@ func BuildSendUSDSOQTransaction(
 		tx.AddOutputUSDSOQ(usdsoqChange, usdsoqChangeScriptPubKey)
 	}
 
-	// vout[2]: native SOQ fee change output (witness v1, if at or above the relay floor)
-	if soqChange >= MinOutputValue(soqChangeScriptPubKey) {
+	// vout[2]: native SOQ fee change output (witness v1, if at or above
+	// MinPaymentValue; a smaller remainder is left to the miner as fee)
+	if soqChange >= MinPaymentValue(soqChangeScriptPubKey) {
 		tx.AddOutput(soqChange, soqChangeScriptPubKey)
 	}
 
@@ -818,6 +858,13 @@ func BuildSendUSDSOQTransaction(
 
 // BuildSendTransaction constructs a complete unsigned transaction for a simple send.
 // Returns the transaction ready for signing.
+//
+// An amount below MinPaymentValue of the recipient's script is refused with
+// ErrBelowDust. The fee is EstimateFee of the two-output form, the
+// recipient's output and the change, at feeRate, and the fee limits are
+// checked on it. A remainder at or above MinPaymentValue of the change script
+// is the change output; a smaller one is left to the fee, and the transaction
+// then has the recipient's output alone.
 func BuildSendTransaction(
 	inputs []types.UTXO,
 	recipientScriptPubKey []byte,
@@ -831,7 +878,7 @@ func BuildSendTransaction(
 	if err := checkAmount(amount); err != nil {
 		return nil, err
 	}
-	if floor := MinOutputValue(recipientScriptPubKey); amount < floor {
+	if floor := MinPaymentValue(recipientScriptPubKey); amount < floor {
 		return nil, fmt.Errorf("%w: %d sat to recipient, floor %d", ErrBelowDust, amount, floor)
 	}
 	totalInput, err := sumInputs(inputs)
@@ -872,9 +919,11 @@ func BuildSendTransaction(
 			ErrInsufficientFunds, totalInput, amount, fee)
 	}
 
-	// Change output only above the relay floor for its script; otherwise it is
-	// left to the miner as fee (the node would reject the output as dust).
-	if change >= MinOutputValue(changeScriptPubKey) {
+	// Change output only at or above MinPaymentValue of its script; a smaller
+	// remainder is left to the miner as fee. A peer asks SoftDustLimit more fee
+	// for an output below SoftDustLimit, and the fee by size need not cover it:
+	// with one input at types.RecommendedFeeRate it is 33,300 shors short.
+	if change >= MinPaymentValue(changeScriptPubKey) {
 		tx.AddOutput(change, changeScriptPubKey)
 	}
 
@@ -1066,8 +1115,8 @@ func BuildAndSign(
 // Refused: no inputs; inputs on different networks; a fee rate outside
 // (0, MaxFeeRateShorsPerVB] or a fee above MaxFeeShors (ErrFeeTooHigh, which
 // an 80-input sweep reaches at about 2,550 shors/vB); inputs worth no more
-// than the fee to spend them (ErrInsufficientFunds); an output below the
-// relay floor for its script (ErrBelowDust).
+// than the fee to spend them (ErrInsufficientFunds); an output below
+// MinPaymentValue of its script (ErrBelowDust).
 func BuildSweepTransaction(
 	inputs []types.UTXO,
 	destinationScriptPubKey []byte,
@@ -1105,7 +1154,7 @@ func BuildSweepTransaction(
 	if amount <= 0 {
 		return nil, fmt.Errorf("%w: inputs=%d, fee=%d", ErrInsufficientFunds, totalInput, fee)
 	}
-	if floor := MinOutputValue(destinationScriptPubKey); amount < floor {
+	if floor := MinPaymentValue(destinationScriptPubKey); amount < floor {
 		return nil, fmt.Errorf("%w: %d sat left after a fee of %d, floor %d", ErrBelowDust, amount, fee, floor)
 	}
 	if err := checkAmount(amount); err != nil {

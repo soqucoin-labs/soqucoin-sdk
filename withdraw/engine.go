@@ -554,7 +554,7 @@ func (e *Engine) Submit(ctx context.Context, id, address string, amount, feeRate
 // checkPayees applies every rule a batch must pass before anything is
 // recorded or signed, and returns the sum of the amounts. Each payee has an
 // address on the engine's network and an amount in (0, MaxMoney] at or above
-// the node's relay floor for its script; no address appears twice; the sum is
+// tx.MinPaymentValue of its script; no address appears twice; the sum is
 // at most MaxMoney. Every refusal is ErrInvalidIntent and names the payee.
 func (e *Engine) checkPayees(id string, payees []Payee) (int64, error) {
 	if len(payees) == 0 || len(payees) > MaxBatchPayees {
@@ -578,8 +578,8 @@ func (e *Engine) checkPayees(id string, payees []Payee) (int64, error) {
 		if err != nil {
 			return 0, fmt.Errorf("%w: %s: payee %d (%s): %v", ErrInvalidIntent, id, i, p.Address, err)
 		}
-		if floor := tx.MinOutputValue(script); p.Amount < floor {
-			return 0, fmt.Errorf("%w: %s: payee %d (%s): amount %d is below the relay floor %d", ErrInvalidIntent, id, i, p.Address, p.Amount, floor)
+		if floor := tx.MinPaymentValue(script); p.Amount < floor {
+			return 0, fmt.Errorf("%w: %s: payee %d (%s): amount %d is below tx.MinPaymentValue, %d", ErrInvalidIntent, id, i, p.Address, p.Amount, floor)
 		}
 		if total > types.MaxMoney-p.Amount {
 			return 0, fmt.Errorf("%w: %s: the batch total exceeds MaxMoney at payee %d", ErrInvalidIntent, id, i)
@@ -619,8 +619,8 @@ func samePayees(a, b []Payee) bool {
 // Refused with ErrInvalidIntent, and nothing recorded: an empty id; a fee
 // rate that is not positive or is above tx.MaxFeeRateShorsPerVB; no payee or more than MaxBatchPayees; a payee
 // whose address is not a witness version 1 address on Network; an address
-// named twice; an amount outside (0, MaxMoney] or below the node's relay
-// floor; a total above MaxMoney; an engine with no BuildSignBatch. One bad
+// named twice; an amount outside (0, MaxMoney] or below tx.MinPaymentValue
+// of the payee's script; a total above MaxMoney; an engine with no BuildSignBatch. One bad
 // payee refuses the batch: the engine does not choose whom a caller pays.
 //
 // The registration is one Store.Create bound to the caller's context, as in

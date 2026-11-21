@@ -67,8 +67,9 @@ const (
 // every spend (keys.ErrInvalidPublicKey), or does not hash to p.PayeeKeyHash
 // (ErrWrongKey); a destination that is not a payment address of the signer's
 // network (ErrDestination); a fee rate or a fee outside the limits of package
-// tx; a value that leaves less than the relay floor. The signed transaction
-// is then checked with VerifySpend.
+// tx; a value that leaves the one output less than tx.MinPaymentValue of its
+// script (tx.ErrBelowDust). The signed transaction is then checked with
+// VerifySpend.
 //
 // funded names the output: its transaction id, index and value. The function
 // cannot see whether that output exists, is confirmed or is already spent.
@@ -170,7 +171,7 @@ func buildSpend(p Params, script []byte, funded types.UTXO, preimage *[32]byte, 
 	if value <= 0 {
 		return nil, fmt.Errorf("%w: funded value %d, fee %d", tx.ErrInsufficientFunds, funded.Value, fee)
 	}
-	if floor := tx.MinOutputValue(payScript); value < floor {
+	if floor := tx.MinPaymentValue(payScript); value < floor {
 		return nil, fmt.Errorf("%w: %d shors left after a fee of %d, floor %d", tx.ErrBelowDust, value, fee, floor)
 	}
 	t.Outputs[0].Value = value

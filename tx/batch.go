@@ -57,13 +57,13 @@ func BatchFeeAllowance(recipients int, feeRate int64) int64 {
 // out.
 //
 // The fee is measured on the real serialization with the change output
-// present, at feeRate (shors per vByte). A remainder below the relay floor
-// for the change script is left to the miner as fee, as in
+// present, at feeRate (shors per vByte). A remainder below MinPaymentValue
+// of the change script is left to the miner as fee, as in
 // BuildSendTransaction.
 //
 // Refused: no recipient or more than MaxBatchOutputs (ErrNoOutputs); an
 // amount outside (0, MaxMoney] or a total above MaxMoney (ErrInvalidAmount);
-// an amount below the relay floor for its script (ErrBelowDust, naming the
+// an amount below MinPaymentValue of its script (ErrBelowDust, naming the
 // output); inputs on different networks; a fee outside the sanity limits
 // (ErrFeeTooHigh); inputs worth less than the total plus the fee
 // (ErrInsufficientFunds); a transaction above MaxStandardTxWeight
@@ -91,7 +91,7 @@ func BuildBatchTransaction(
 		if err := checkAmount(o.Value); err != nil {
 			return nil, fmt.Errorf("output %d: %w", i, err)
 		}
-		if floor := MinOutputValue(o.ScriptPubKey); o.Value < floor {
+		if floor := MinPaymentValue(o.ScriptPubKey); o.Value < floor {
 			return nil, fmt.Errorf("%w: output %d: %d shors, floor %d", ErrBelowDust, i, o.Value, floor)
 		}
 		if total > MaxMoney-o.Value {
@@ -136,7 +136,7 @@ func BuildBatchTransaction(
 		return nil, fmt.Errorf("%w: inputs=%d, batch total=%d, fee=%d",
 			ErrInsufficientFunds, totalInput, total, fee)
 	}
-	if change >= MinOutputValue(changeScriptPubKey) {
+	if change >= MinPaymentValue(changeScriptPubKey) {
 		tx.AddOutput(change, changeScriptPubKey)
 	}
 	return tx, nil

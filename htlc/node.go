@@ -141,12 +141,19 @@ var (
 	ErrNoWitness = errors.New("htlc: the node printed the spend without its witness")
 )
 
-// MinAmount is the least amount of a contract, in shors: the least value a
-// claim built by BuildClaim spends at types.MinRelayFeeRate, the relay floor
-// of its one output and its fee. A smaller output can be funded and never
-// claimed by a transaction of this package; Refund takes one back from
-// 418,500 shors up at that rate.
-const MinAmount = 419_300
+// MinAmount is the least amount of a contract, in shors: the fee of a claim
+// built by BuildClaim at types.RecommendedFeeRate, 1,398,000, and
+// tx.SoftDustLimit, which the claim's one output must hold. At that rate a
+// claim spends no smaller output, and a default miner leaves a claim at a
+// lower rate out of its blocks. A refund is the smaller transaction: at that
+// rate it pays 1,390,000 at most and spends an output from 2,390,000 shors
+// up.
+//
+// The figure is that of a lock height below 8,388,608, which the script
+// holds in three bytes or fewer. From that height the script is one byte
+// longer and the claim one virtual byte larger, and at that rate BuildClaim
+// spends an output from 2,399,000 shors up.
+const MinAmount = 2_398_000
 
 // deployments are the node's names of the three height-gated deployments the
 // contract needs: the witness version 6 script path, the key hash opcode and
@@ -186,7 +193,7 @@ func (t Terms) check() (depth int64, script []byte, err error) {
 		return 0, nil, fmt.Errorf("%w: amount %d", tx.ErrInvalidAmount, t.Amount)
 	}
 	if t.Amount < MinAmount {
-		return 0, nil, fmt.Errorf("%w: amount %d, and no claim spends an output below %d", tx.ErrBelowDust, t.Amount, int64(MinAmount))
+		return 0, nil, fmt.Errorf("%w: amount %d, and a claim at types.RecommendedFeeRate spends no output below MinAmount, %d", tx.ErrBelowDust, t.Amount, int64(MinAmount))
 	}
 	floor := MinDepth(t.Amount)
 	switch {
@@ -302,8 +309,9 @@ func send(ctx context.Context, node Node, t *tx.Transaction, record Record) erro
 // (keys.ErrInvalidPublicKey) or does not hash to Params.PayerKeyHash
 // (ErrWrongKey), since the payer of such a contract can never refund; terms
 // with parameters Validate refuses, an amount outside the node's range or
-// below MinAmount (tx.ErrBelowDust), which no claim could spend, or a depth
-// below MinDepth; a change address of another network. Refused on the
+// below MinAmount (tx.ErrBelowDust), which no claim at
+// types.RecommendedFeeRate could spend, or a depth below MinDepth; a change
+// address of another network. Refused on the
 // node's reply: another chain, a node that is not synchronised, the
 // activation rule above, and a lock height fewer than LockMargin blocks above
 // the tip (ErrLockTooNear). Then BuildFunding, and every input is signed and

@@ -1128,21 +1128,26 @@ func TestAnOutpointIdIsSixtyFourHexadecimalDigitsWhereverAnOutputIsRead(t *testi
 	}
 }
 
-// An amount below MinAmount can be funded and never claimed by a transaction
-// of this package. The terms refuse it before the node is asked,
-// and MinAmount is the least value BuildClaim takes at the least fee rate a
-// node relays; a refund is the smaller transaction and takes it too.
+// The terms refuse an amount below MinAmount before the node is asked.
+// MinAmount is the least value BuildClaim takes at types.RecommendedFeeRate,
+// the rate a default miner takes into its blocks: the claim's fee and
+// tx.SoftDustLimit for its one output. A refund is the smaller transaction
+// and takes it too.
 func TestTermsRefuseAnAmountNoClaimCanSpend(t *testing.T) {
 	b := newBench(t)
 	at := func(amount int64) types.UTXO { u := b.funded; u.Value = amount; return u }
-	if _, err := BuildClaim(b.p, at(MinAmount), b.preimage, b.payee.addr, types.MinRelayFeeRate, b.m, b.payee.addr); err != nil {
-		t.Errorf("a claim of MinAmount at the least relay fee rate: %v", err)
+	claim, err := BuildClaim(b.p, at(MinAmount), b.preimage, b.payee.addr, types.RecommendedFeeRate, b.m, b.payee.addr)
+	if err != nil {
+		t.Fatalf("a claim of MinAmount at the recommended fee rate: %v", err)
 	}
-	if _, err := BuildClaim(b.p, at(MinAmount-1), b.preimage, b.payee.addr, types.MinRelayFeeRate, b.m, b.payee.addr); !errors.Is(err, tx.ErrBelowDust) {
-		t.Errorf("a claim of one shor less: got %v, want tx.ErrBelowDust; MinAmount is not the least amount a claim takes", err)
+	if left := claim.Outputs[0].Value; left != tx.SoftDustLimit {
+		t.Errorf("a claim of MinAmount at the recommended fee rate leaves %d, want tx.SoftDustLimit %d", left, tx.SoftDustLimit)
 	}
-	if _, err := BuildRefund(b.p, at(MinAmount), b.payer.addr, types.MinRelayFeeRate, b.m, b.payer.addr); err != nil {
-		t.Errorf("a refund of MinAmount at the least relay fee rate: %v", err)
+	if _, err := BuildClaim(b.p, at(MinAmount-1), b.preimage, b.payee.addr, types.RecommendedFeeRate, b.m, b.payee.addr); !errors.Is(err, tx.ErrBelowDust) {
+		t.Errorf("a claim of one shor less: got %v, want tx.ErrBelowDust; MinAmount is not the least amount a claim takes at that rate", err)
+	}
+	if _, err := BuildRefund(b.p, at(MinAmount), b.payer.addr, types.RecommendedFeeRate, b.m, b.payer.addr); err != nil {
+		t.Errorf("a refund of MinAmount at the recommended fee rate: %v", err)
 	}
 
 	small := b.terms
