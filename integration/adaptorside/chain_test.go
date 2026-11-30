@@ -609,23 +609,112 @@ func (b *bench) mineTo(height int64) {
 // under, by the node's names for them.
 var v6Deployments = []string{"p2wsh_dilithium", "dilithium_keyhash", "v6_controlflow"}
 
-// needsWitnessV6 skips on a node that prints no activation heights, a release
-// from before they were reported, and fails on one that prints them without a
-// height for each deployment at or below from: there the attacks below would
-// be taken for want of the rules they test, and that is no result.
+// lastVersionWithoutTheHeights is the node's number for release 2.6.1, the
+// last release that does not report the activation heights of v6Deployments.
+// A build of soqucoin main reports them under the same number until the next
+// release.
+const lastVersionWithoutTheHeights = 2060100
+
+// v6Cases says what the cases can do on a node of that version whose
+// getblockchaininfo printed member as activation_heights, nil when the reply
+// carries none, with the first block of the cases at from. Both results
+// empty: they run. skip set: the reply carries no member and the node is a
+// release from before the heights were reported. fault set, and the cases
+// fail: the node reports no version, or it is newer and carries no member, or
+// the member is no object, or a deployment has no height the client reads at
+// or below from. There the attacks would be refused or taken for want of the
+// rules they test, and that is no result.
+func v6Cases(version int64, member json.RawMessage, from int64) (skip, fault string) {
+	switch {
+	case version <= 0:
+		return "", fmt.Sprintf("the node reports no version (%d)", version)
+	case member == nil && version <= lastVersionWithoutTheHeights:
+		return fmt.Sprintf("the node (version %d) reports no activation heights; these cases need a build of soqucoin main that reports those of witness version 6", version), ""
+	case member == nil:
+		return "", fmt.Sprintf("the node (version %d) reports no activation heights", version)
+	}
+	var printed map[string]json.RawMessage
+	if err := json.Unmarshal(member, &printed); err != nil || printed == nil {
+		return "", fmt.Sprintf("the node (version %d) prints activation_heights as %s, which is no object", version, member)
+	}
+	// The client's own reading of the member decides what a height is.
+	var read rpc.ActivationHeights
+	_ = read.UnmarshalJSON(member)
+	for _, name := range v6Deployments {
+		if h, ok := read[name]; !ok || h > from {
+			return "", fmt.Sprintf("witness version 6 is not active at height %d: %s in %s", from, name, member)
+		}
+	}
+	return "", ""
+}
+
+// needsWitnessV6 skips or fails the cases as v6Cases reads the node.
 func (b *bench) needsWitnessV6(from int64) {
 	b.t.Helper()
-	info, err := b.n.rpc.GetBlockchainInfo(ctx)
+	raw, err := b.n.rpc.Call(ctx, "getblockchaininfo")
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	if info.ActivationHeights == nil {
-		b.t.Skip("the node reports no activation heights; these cases need a build of soqucoin main that reports those of witness version 6")
+	// The member as printed: the client's reading turns a member that is no
+	// object into nil, and that must not pass for a node that prints none.
+	var chain struct {
+		Heights json.RawMessage `json:"activation_heights"`
 	}
-	for _, name := range v6Deployments {
-		h, ok := info.ActivationHeights[name]
-		if !ok || h > from {
-			b.t.Fatalf("witness version 6 is not active at height %d: %s reads %d (reported: %v)", from, name, h, ok)
+	if err := json.Unmarshal(raw, &chain); err != nil {
+		b.t.Fatalf("getblockchaininfo cannot be read: %s (%v)", raw, err)
+	}
+	raw, err = b.n.rpc.Call(ctx, "getnetworkinfo")
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	// A pointer, so a reply without the member is not read as version 0.
+	var network struct {
+		Version *int64 `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &network); err != nil || network.Version == nil {
+		b.t.Fatalf("getnetworkinfo carries no version: %s (%v)", raw, err)
+	}
+	skip, fault := v6Cases(*network.Version, chain.Heights, from)
+	if fault != "" {
+		b.t.Fatal(fault)
+	}
+	if skip != "" {
+		b.t.Skip(skip)
+	}
+}
+
+// The reading of the node that decides between a run, a skip and a failure,
+// held without a node: only a release from before the heights is skipped, and
+// such a release is a reply with no member at all.
+func TestTheCasesAreSkippedOnlyOnAReleaseFromBeforeTheHeights(t *testing.T) {
+	const from = 10
+	three := `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":0}`
+	cases := []struct {
+		name        string
+		version     int64
+		member      string
+		skip, fault bool
+	}{
+		{"a release with no member is skipped", lastVersionWithoutTheHeights, "", true, false},
+		{"a release that reports the three runs them", lastVersionWithoutTheHeights, three, false, false},
+		{"a later version with no member is at fault", lastVersionWithoutTheHeights + 1, "", false, true},
+		{"a member printed as null is at fault", lastVersionWithoutTheHeights, "null", false, true},
+		{"a member printed as an array is at fault", lastVersionWithoutTheHeights, "[]", false, true},
+		{"a member printed as a string is at fault", lastVersionWithoutTheHeights, `"0"`, false, true},
+		{"a member without one of the three is at fault", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0}`, false, true},
+		{"a height the client cannot read is at fault", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":"0"}`, false, true},
+		{"a height above the first block of the cases is at fault", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":11}`, false, true},
+		{"a height at the first block of the cases runs them", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":10}`, false, false},
+		{"a node with no version is at fault, never skipped", 0, "", false, true},
+	}
+	for _, c := range cases {
+		var member json.RawMessage
+		if c.member != "" {
+			member = json.RawMessage(c.member)
+		}
+		skip, fault := v6Cases(c.version, member, from)
+		if (skip != "") != c.skip || (fault != "") != c.fault {
+			t.Errorf("%s: skip %q, fault %q", c.name, skip, fault)
 		}
 	}
 }
@@ -718,6 +807,15 @@ func TestTheFiveTransactionsOnRegtest(t *testing.T) {
 
 	// Run E: one hashlock whose preimage is the key share itself.
 	t.Log("--- run E: one hashlock, the preimage the key share itself")
+	// E0 holds the size check alone: the hash is of the 33 bytes given, so
+	// without OP_SIZE 32 the claim would pass. A2 cannot show it, since its
+	// extra byte changes the hash as well.
+	long33 := append(randomPreimage(), 0x00)
+	e33 := lockScript([][32]byte{sha256.Sum256(long33)}, b.F.kh, b.L.kh, delayT1)
+	e33Out := b.fund(e33)
+	claim33 := b.draft(e33Out, finalSeq, payF, claimWitness(shapeSig(), b.L.pub, shapeSig(), b.F.pub, [][]byte{long33}, e33))
+	b.refused("E0 the claim of a hashlock on 33 bytes, those 33 bytes given", byHashlock, claim33,
+		claimWitness(b.sign(claim33, e33, b.L), b.L.pub, b.sign(claim33, e33, b.F), b.F.pub, [][]byte{long33}, e33), e33Out)
 	x := randScalar()
 	pre := [][]byte{be32(x)}
 	e := lockScript([][32]byte{sha256.Sum256(pre[0])}, b.F.kh, b.L.kh, delayT1)
