@@ -621,8 +621,8 @@ const lastVersionWithoutTheHeights = 2060100
 // empty: they run. skip set: the reply carries no member and the node is a
 // release from before the heights were reported. fault set, and the cases
 // fail: the node reports no version, or it is newer and carries no member, or
-// the member is no object, or a deployment has no height the client reads at
-// or below from. There the attacks would be refused or taken for want of the
+// the member is no object, or a deployment has no height the client reads
+// from 0 to from. There the attacks would be refused or taken for want of the
 // rules they test, and that is no result.
 func v6Cases(version int64, member json.RawMessage, from int64) (skip, fault string) {
 	switch {
@@ -641,7 +641,7 @@ func v6Cases(version int64, member json.RawMessage, from int64) (skip, fault str
 	var read rpc.ActivationHeights
 	_ = read.UnmarshalJSON(member)
 	for _, name := range v6Deployments {
-		if h, ok := read[name]; !ok || h > from {
+		if h, ok := read[name]; !ok || h < 0 || h > from {
 			return "", fmt.Sprintf("witness version 6 is not active at height %d: %s in %s", from, name, member)
 		}
 	}
@@ -703,6 +703,7 @@ func TestTheCasesAreSkippedOnlyOnAReleaseFromBeforeTheHeights(t *testing.T) {
 		{"a member printed as a string is at fault", lastVersionWithoutTheHeights, `"0"`, false, true},
 		{"a member without one of the three is at fault", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0}`, false, true},
 		{"a height the client cannot read is at fault", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":"0"}`, false, true},
+		{"a negative height is at fault", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":-1}`, false, true},
 		{"a height above the first block of the cases is at fault", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":11}`, false, true},
 		{"a height at the first block of the cases runs them", lastVersionWithoutTheHeights, `{"p2wsh_dilithium":0,"dilithium_keyhash":0,"v6_controlflow":10}`, false, false},
 		{"a node with no version is at fault, never skipped", 0, "", false, true},
