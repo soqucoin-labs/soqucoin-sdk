@@ -440,7 +440,18 @@ func (b *bench) sign(t *tx.Transaction, script []byte, who party) []byte {
 	return append(bytes.Clone(sig), tx.SigHashAll)
 }
 
-func (b *bench) refused(name string, t *tx.Transaction, witness [][]byte, still types.UTXO) {
+// The node's words for each refusal an attack below must meet. An attack
+// refused for any other reason, a fee or a size, shows nothing about the
+// script, so the case fails.
+const (
+	byHashlock = "Script failed an OP_EQUALVERIFY operation"
+	byKey      = "keyhash mismatch or bad signature"
+	byCSV      = "Locktime requirement not satisfied"
+	byBIP68    = "non-BIP68-final"
+	byRelay    = "bad-witness-nonstandard"
+)
+
+func (b *bench) refused(name, want string, t *tx.Transaction, witness [][]byte, still types.UTXO) {
 	b.t.Helper()
 	t.Inputs[0].WitnessData = witness
 	id, err := b.send(t)
@@ -451,6 +462,9 @@ func (b *bench) refused(name string, t *tx.Transaction, witness [][]byte, still 
 		b.t.Fatalf("%s: the output is gone", name)
 	}
 	msg := err.Error()
+	if !strings.Contains(msg, want) {
+		b.t.Fatalf("%s: refused for another reason than %q: %s", name, want, msg)
+	}
 	if i := strings.Index(msg, "message"); i >= 0 {
 		msg = msg[i:]
 	}
@@ -640,14 +654,14 @@ func TestTheFiveTransactionsOnRegtest(t *testing.T) {
 
 	wrong := append([][]byte{}, a.preF...)
 	wrong[3] = randomPreimage()
-	b.refused("A1 the claim with one preimage that is no share", claim, claimWitness(sigL, b.L.pub, sigF, b.F.pub, wrong, a.lock), a.lockOut)
+	b.refused("A1 the claim with one preimage that is no share", byHashlock, claim, claimWitness(sigL, b.L.pub, sigF, b.F.pub, wrong, a.lock), a.lockOut)
 	long := append([][]byte{}, a.preF...)
 	long[0] = append(bytes.Clone(a.preF[0]), 0x00)
-	b.refused("A2 the claim with a preimage of 33 bytes", claim, claimWitness(sigL, b.L.pub, sigF, b.F.pub, long, a.lock), a.lockOut)
-	b.refused("A3 the claim without the leader's signature", claim, claimWitness(sigF, b.F.pub, sigF, b.F.pub, a.preF, a.lock), a.lockOut)
-	b.refused("A4 the claim's signatures in the branch with no preimage", claim, refundWitness(sigL, b.L.pub, sigF, b.F.pub, a.lock), a.lockOut)
-	b.refused("A5 the refund before T1, the tip at the lock's block", a.refundTx, a.refundWit, a.lockOut)
-	b.refused("A6 the claim with 15 of the 16 preimages", claim, claimWitness(sigL, b.L.pub, sigF, b.F.pub, a.preF[:15], a.lock), a.lockOut)
+	b.refused("A2 the claim with a preimage of 33 bytes", byHashlock, claim, claimWitness(sigL, b.L.pub, sigF, b.F.pub, long, a.lock), a.lockOut)
+	b.refused("A3 the claim without the leader's signature", byKey, claim, claimWitness(sigF, b.F.pub, sigF, b.F.pub, a.preF, a.lock), a.lockOut)
+	b.refused("A4 the claim's signatures in the branch with no preimage", byCSV, claim, refundWitness(sigL, b.L.pub, sigF, b.F.pub, a.lock), a.lockOut)
+	b.refused("A5 the refund before T1, the tip at the lock's block", byBIP68, a.refundTx, a.refundWit, a.lockOut)
+	b.refused("A6 the claim with 15 of the 16 preimages", byHashlock, claim, claimWitness(sigL, b.L.pub, sigF, b.F.pub, a.preF[:15], a.lock), a.lockOut)
 	done := b.accepted("the claim", claim, claimWitness(sigL, b.L.pub, sigF, b.F.pub, a.preF, a.lock), a.lock)
 	a.sF.recovered(t, b.minedPreimages(done.TxID, 4, 16))
 	t.Log("         the leader reads the 16 preimages from the mined claim; one of them with the 48 opened shares gives the follower's key share, and it is the one behind the public share")
@@ -660,7 +674,7 @@ func TestTheFiveTransactionsOnRegtest(t *testing.T) {
 	r := b.newSwap(16)
 	t.Logf("LOCK     %s in block %d", r.lockOut.TxID, r.lockHeight)
 	b.mineTo(r.lockHeight + delayT1 - 2)
-	b.refused("B0 the refund one block early", r.refundTx, r.refundWit, r.lockOut)
+	b.refused("B0 the refund one block early", byBIP68, r.refundTx, r.refundWit, r.lockOut)
 	b.mineTo(r.lockHeight + delayT1 - 1)
 	refundOut := b.accepted("the refund", r.refundTx, r.refundWit, r.lock)
 	if refundOut.Height != r.lockHeight+delayT1 {
@@ -670,12 +684,12 @@ func TestTheFiveTransactionsOnRegtest(t *testing.T) {
 	sL := b.sign(spend, r.refund, b.L)
 	wrongL := append([][]byte{}, r.preL...)
 	wrongL[7] = randomPreimage()
-	b.refused("B1 the refund spend with one preimage that is no share", spend, refundSpendWitness(sL, b.L.pub, wrongL, r.refund), refundOut)
+	b.refused("B1 the refund spend with one preimage that is no share", byHashlock, spend, refundSpendWitness(sL, b.L.pub, wrongL, r.refund), refundOut)
 	late := b.draft(refundOut, delayT2, payF, lateClaimWitness(shapeSig(), b.F.pub, r.refund))
 	sLate := b.sign(late, r.refund, b.F)
-	b.refused("B3 the follower's late claim before T2", late, lateClaimWitness(sLate, b.F.pub, r.refund), refundOut)
+	b.refused("B3 the follower's late claim before T2", byBIP68, late, lateClaimWitness(sLate, b.F.pub, r.refund), refundOut)
 	grab := b.draft(refundOut, finalSeq, payF, refundSpendWitness(shapeSig(), b.F.pub, r.preL, r.refund))
-	b.refused("B4 the follower in the leader's branch, the true preimages given", grab, refundSpendWitness(b.sign(grab, r.refund, b.F), b.F.pub, r.preL, r.refund), refundOut)
+	b.refused("B4 the follower in the leader's branch, the true preimages given", byKey, grab, refundSpendWitness(b.sign(grab, r.refund, b.F), b.F.pub, r.preL, r.refund), refundOut)
 	spent := b.accepted("the refund spend", spend, refundSpendWitness(sL, b.L.pub, r.preL, r.refund), r.refund)
 	r.sL.recovered(t, b.minedPreimages(spent.TxID, 2, 16))
 	t.Log("         the follower reads the 16 preimages from the mined refund spend and recovers the leader's key share")
@@ -689,17 +703,17 @@ func TestTheFiveTransactionsOnRegtest(t *testing.T) {
 	lateC := b.draft(cOut, delayT2, payF, lateClaimWitness(shapeSig(), b.F.pub, c.refund))
 	sLateC := b.sign(lateC, c.refund, b.F)
 	b.mineTo(cOut.Height + delayT2 - 2)
-	b.refused("C0 the late claim one block early", lateC, lateClaimWitness(sLateC, b.F.pub, c.refund), cOut)
+	b.refused("C0 the late claim one block early", byBIP68, lateC, lateClaimWitness(sLateC, b.F.pub, c.refund), cOut)
 	b.mineTo(cOut.Height + delayT2 - 1)
 	steal := b.draft(cOut, delayT2, payL, lateClaimWitness(shapeSig(), b.L.pub, c.refund))
-	b.refused("B2 the leader in the follower's branch after T2", steal, lateClaimWitness(b.sign(steal, c.refund, b.L), b.L.pub, c.refund), cOut)
+	b.refused("B2 the leader in the follower's branch after T2", byKey, steal, lateClaimWitness(b.sign(steal, c.refund, b.L), b.L.pub, c.refund), cOut)
 	b.accepted("the follower's late claim", lateC, lateClaimWitness(sLateC, b.F.pub, c.refund), c.refund)
 
 	// Run D: one hashlock more than relay allows in a script.
 	t.Log("--- run D: 17 hashlocks")
 	d := b.newSwap(17)
 	claimD := b.draft(d.lockOut, finalSeq, payF, claimWitness(shapeSig(), b.L.pub, shapeSig(), b.F.pub, d.preF, d.lock))
-	b.refused("D1 the claim of a lock script with 17 hashlocks", claimD,
+	b.refused("D1 the claim of a lock script with 17 hashlocks", byRelay, claimD,
 		claimWitness(b.sign(claimD, d.lock, b.L), b.L.pub, b.sign(claimD, d.lock, b.F), b.F.pub, d.preF, d.lock), d.lockOut)
 
 	// Run E: one hashlock whose preimage is the key share itself.
