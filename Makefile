@@ -21,11 +21,14 @@ fuzz:
 # a half minutes. Needs a soqucoind build (v2.3.0 or later) on PATH or in
 # SOQUCOIND. The swap contract cases need a node that reports the activation
 # heights of witness version 6: soqucoin main from 8de57e851, which no release
-# carries yet. On a release they are skipped.
+# carries yet. On a release they are skipped. The adaptor-side swap cases in
+# integration/adaptorside take about fifteen seconds more and skip on the same
+# nodes.
 SOQUCOIND ?= $(shell command -v soqucoind 2>/dev/null)
 integration:
 	@test -n "$(SOQUCOIND)" || { echo "set SOQUCOIND=/path/to/soqucoind (regtest-capable, v2.3.0+)"; exit 1; }
 	go test -tags integration ./integration -soqucoind "$(SOQUCOIND)" -count=1 -v
+	SOQUCOIND="$(SOQUCOIND)" go test -tags integration ./integration/adaptorside -count=1 -v
 
 docs:
 	python3 scripts/check-docs.py
