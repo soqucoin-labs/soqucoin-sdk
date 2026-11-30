@@ -410,7 +410,7 @@ func (c *Client) KnowsTransaction(ctx context.Context, txid string) (bool, error
 		return false, err
 	}
 	// Without -txindex the node finds a mined transaction through the coin
-	// record of its outputs. Once every output is spent it may not find it.
+	// record of its outputs. Once every output is spent the node may not find it.
 	// gettxout on output 0 is the last cheap check before "unknown".
 	out, err := c.GetTxOut(ctx, txid, 0, true)
 	if err != nil {
