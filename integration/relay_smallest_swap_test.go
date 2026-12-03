@@ -116,6 +116,7 @@ func TestSmallestSwapContractIsClaimedThroughAPeer(t *testing.T) {
 	const (
 		wait      = 60 * time.Second
 		inclusion = 6
+		claimFee  = 1_398_000 // 1,397 virtual bytes and the margin, at types.RecommendedFeeRate, below lock height 8,388,608
 	)
 	secret := sha256.Sum256([]byte("the smallest contract, claimed"))
 	terms := s.terms(secret, s.sender.height()+200)
@@ -131,13 +132,13 @@ func TestSmallestSwapContractIsClaimedThroughAPeer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Claim of a contract of htlc.MinAmount at types.RecommendedFeeRate: %v", err)
 	}
-	if len(claim.Outputs) != 1 || claim.Outputs[0].Value != softDustLimit {
-		t.Fatalf("the claim has %d outputs, the first of %d shors; want one output of %d, the soft dust limit", len(claim.Outputs), claim.Outputs[0].Value, softDustLimit)
+	if len(claim.Outputs) != 1 || claim.Outputs[0].Value != htlc.MinAmount-claimFee {
+		t.Fatalf("the claim has %d outputs, the first of %d shors; want one output of %d", len(claim.Outputs), claim.Outputs[0].Value, int64(htlc.MinAmount-claimFee))
 	}
 	s.reachesAndIsMined("the claim", claim, wait)
 	out, err := s.peer.rpc.GetTxOut(ctx, claim.TxID(), 0, false)
-	if err != nil || out == nil || out.Confirmations != 1 || out.Value != softDustLimit {
-		t.Fatalf("the peer's chain does not hold the claim's output of %d shors with one confirmation: %+v, %v", softDustLimit, out, err)
+	if err != nil || out == nil || out.Confirmations != 1 || out.Value != htlc.MinAmount-claimFee {
+		t.Fatalf("the peer's chain does not hold the claim's output of %d shors with one confirmation: %+v, %v", int64(htlc.MinAmount-claimFee), out, err)
 	}
 }
 

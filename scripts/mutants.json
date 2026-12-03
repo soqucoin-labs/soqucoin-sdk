@@ -2751,17 +2751,17 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 2_398_000",
-      "replace": "const MinAmount = 2_397_999",
-      "why": "MinAmount is the least value BuildClaim takes at the recommended fee rate. One shor lower, the terms pass an amount whose claim the builder refuses."
+      "find": "const MinAmount = 2_399_000",
+      "replace": "const MinAmount = 2_398_999",
+      "why": "MinAmount is the least value BuildClaim takes at the recommended fee rate. One shor lower, the terms pass an amount whose claim the builder refuses at a lock height from 8,388,608."
     },
     {
       "id": "htlc-min-amount-one-shor-high",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 2_398_000",
-      "replace": "const MinAmount = 2_398_001",
+      "find": "const MinAmount = 2_399_000",
+      "replace": "const MinAmount = 2_399_001",
       "why": "The constant is pinned from both sides: one shor higher, the terms refuse an amount a claim can spend."
     },
     {

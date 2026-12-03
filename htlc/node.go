@@ -142,18 +142,19 @@ var (
 )
 
 // MinAmount is the least amount of a contract, in shors: the fee of a claim
-// built by BuildClaim at types.RecommendedFeeRate, 1,398,000, and
+// built by BuildClaim at types.RecommendedFeeRate, 1,399,000 at most, and
 // tx.SoftDustLimit, which the claim's one output must hold. At that rate a
 // claim spends no smaller output, and a default miner leaves a claim at a
 // lower rate out of its blocks. A refund is the smaller transaction: at that
 // rate it pays 1,390,000 at most and spends an output from 2,390,000 shors
 // up.
 //
-// The figure is that of a lock height below 8,388,608, which the script
-// holds in three bytes or fewer. From that height the script is one byte
-// longer and the claim one virtual byte larger, and at that rate BuildClaim
-// spends an output from 2,399,000 shors up.
-const MinAmount = 2_398_000
+// The script holds the lock height in one to four bytes. Below a lock height
+// of 8,388,608 the claim pays 1,398,000 at that rate. From that height up to
+// MaxLockHeight the script is one byte longer, the claim one virtual byte
+// larger, and it pays 1,399,000. The figure is that of the larger claim, so
+// it holds at every lock height the terms allow.
+const MinAmount = 2_399_000
 
 // deployments are the node's names of the three height-gated deployments the
 // contract needs: the witness version 6 script path, the key hash opcode and
