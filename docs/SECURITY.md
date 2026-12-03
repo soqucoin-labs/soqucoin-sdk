@@ -659,7 +659,8 @@ Reporters are credited in release notes with their permission.
 ## Releases and supply chain
 
 - **Dependencies.** Two direct: [Cloudflare CIRCL](https://github.com/cloudflare/circl) for
-  ML-DSA-44 and `golang.org/x/crypto` for the keystore's Argon2id. No `replace` directives, no
+  ML-DSA-44 and `golang.org/x/crypto` for the keystore's Argon2id and the RIPEMD-160 of the other
+  chains' script hashes. No `replace` directives, no
   vendored code; `go mod verify` is clean. CI runs `govulncheck` on the symbols this module calls and
   `gitleaks` over the full history on every push, and Dependabot proposes updates weekly. GitHub
   Actions are pinned by commit, not by tag.
