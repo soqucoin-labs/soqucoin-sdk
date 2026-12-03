@@ -198,6 +198,25 @@ func TestSecretFromScriptSigReportsATruncatedScript(t *testing.T) {
 	}
 }
 
+// The opcodes that push a small number put an item on the stack as a data
+// push does. A preimage pushed that way is read as the same item a witness
+// would carry, so both forms report the same error for it.
+func TestSecretReadsSmallNumberPushesAsItems(t *testing.T) {
+	ops := map[byte][]byte{0x00: {}, 0x4f: {0x81}}
+	for n := byte(1); n <= 16; n++ {
+		ops[0x50+n] = []byte{n}
+	}
+	for op, item := range ops {
+		hash := sha256.Sum256(item)
+		if _, err := SecretFromScriptSig([]byte{op}, hash); !errors.Is(err, ErrSecretLength) {
+			t.Errorf("opcode %#x in a scriptSig: got %v, want ErrSecretLength", op, err)
+		}
+		if _, err := SecretFromWitness([][]byte{item}, hash); !errors.Is(err, ErrSecretLength) {
+			t.Errorf("item %x in a witness: got %v, want ErrSecretLength", item, err)
+		}
+	}
+}
+
 // A scriptSig that ends inside a push after the secret still yields the
 // secret: it proves itself by its hash, whatever follows it.
 func TestSecretFromScriptSigReadsTheSecretBeforeACut(t *testing.T) {

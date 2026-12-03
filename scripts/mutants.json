@@ -3700,6 +3700,15 @@
       "find": "checksum := bech32Polymod(values) ^ 1",
       "replace": "checksum := bech32Polymod(values) ^ 0x2bc830a3",
       "why": "A version 0 witness address carries the bech32 checksum. With the bech32m constant every wallet refuses the address."
+    },
+    {
+      "id": "otherchain-small-number-pushes-skipped",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretReadsSmallNumberPushesAsItems",
+      "find": "\t\tcase op >= op1 && op <= op16:\n\t\t\tpushes = append(pushes, []byte{op - op1 + 1})\n\t\t\tcontinue\n",
+      "replace": "",
+      "why": "OP_1 to OP_16 put an item on the stack. Skipped, a scriptSig and a witness that carry the same preimage of another length report different errors."
     }
   ]
 }

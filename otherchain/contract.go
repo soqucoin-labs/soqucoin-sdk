@@ -23,7 +23,9 @@ const (
 	opPushData1           = 0x4c
 	opPushData2           = 0x4d
 	opPushData4           = 0x4e
+	op1Negate             = 0x4f
 	op1                   = 0x51
+	op16                  = 0x60
 	opIf                  = 0x63
 	opElse                = 0x67
 	opEndIf               = 0x68

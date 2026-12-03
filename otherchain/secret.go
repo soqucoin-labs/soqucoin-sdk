@@ -62,8 +62,10 @@ func secretAmong(items [][]byte, secretHash [32]byte) ([32]byte, error) {
 	return secret, err
 }
 
-// pushedData returns the data of every push in a script, in order. Opcodes
-// that push no data are passed over. When the script ends inside a push it
+// pushedData returns the item every push in a script puts on the stack, in
+// order: the data of a data push, the empty item of OP_0, and the one-byte
+// number of OP_1NEGATE and of OP_1 to OP_16, as a witness would carry them.
+// Other opcodes are passed over. When the script ends inside a push it
 // returns the pushes before that point and ErrMalformedScript.
 func pushedData(script []byte) ([][]byte, error) {
 	var pushes [][]byte
@@ -74,6 +76,15 @@ func pushedData(script []byte) ([][]byte, error) {
 
 		var size uint64
 		switch {
+		case op == op0:
+			pushes = append(pushes, []byte{})
+			continue
+		case op == op1Negate:
+			pushes = append(pushes, []byte{0x81})
+			continue
+		case op >= op1 && op <= op16:
+			pushes = append(pushes, []byte{op - op1 + 1})
+			continue
 		case op >= 1 && op < opPushData1:
 			size = uint64(op)
 		case op >= opPushData1 && op <= opPushData4:
