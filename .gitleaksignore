@@ -11,7 +11,7 @@
 83a983867fa20ce2d8e7ac77cab05dd3e7315538:htlc/testdata/regtest_spends.json:generic-api-key:31
 
 # otherchain/testdata/vectors.json holds the example of the Decred atomic swap
-# README (lines 247 to 260 at fdc473d): its secret, the secret's hash and two
+# README (lines 247 to 283 at fdc473d): its secret, the secret's hash and two
 # public key hashes, published there and used here to check the contract's
 # bytes. The generic rule matched "secret" and "key" in the field names.
 fb1d9d0a8e810bf25658e30d4ccc2fdb8fba1704:otherchain/testdata/vectors.json:generic-api-key:17
