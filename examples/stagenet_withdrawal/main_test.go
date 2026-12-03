@@ -2,10 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/soqucoin-labs/soqucoin-sdk/address"
+	"github.com/soqucoin-labs/soqucoin-sdk/keys"
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 	"github.com/soqucoin-labs/soqucoin-sdk/utxo"
@@ -13,6 +22,7 @@ import (
 
 const (
 	tTxA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	tTxB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	tHot = "ssq1photwallet"
 )
 
@@ -73,6 +83,82 @@ func TestVsizeForNeverUndersizesTheTransactionItBudgets(t *testing.T) {
 		}
 		if budget, real := vsizeFor(n), tr.VSize(); budget < real {
 			t.Errorf("n=%d: fee target %d vB, transaction %d vB, short by %d", n, budget, real, real-budget)
+		}
+	}
+}
+
+// fundingUTXOs counts each height from one gettxout answer. A block mined
+// between two calls of the node must not move it. The fake node reports a
+// tip of 99 to getblockcount. Its gettxout answers count from best blocks at
+// heights 100 and 101.
+func TestFundingUTXOsCountsEachHeightAtTheBestBlockOfItsOwnAnswer(t *testing.T) {
+	keystore := keys.NewManager(filepath.Join(t.TempDir(), "keys.json"), "pw")
+	kp, err := keys.GenerateKeyForNetwork(types.Stagenet.HRP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keystore.ImportPrivateKey(kp.PrivateKey, kp.PublicKey, kp.Address); err != nil {
+		t.Fatal(err)
+	}
+	spk, err := address.ScriptFor(kp.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		best string
+		conf int64
+	}
+	bestA, bestB := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	answers := map[string]answer{tTxA: {bestA, 5}, tTxB: {bestB, 3}}
+	heights := map[string]int64{bestA: 100, bestB: 101}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+			Params []any  `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("node request: %v", err)
+			return
+		}
+		var result any
+		switch req.Method {
+		case "getblockcount":
+			result = 99
+		case "gettxout":
+			txid, _ := req.Params[0].(string)
+			a := answers[txid]
+			result = map[string]any{
+				"bestblock": a.best, "confirmations": a.conf, "value": "25.00000000",
+				"scriptPubKey": map[string]any{"hex": hex.EncodeToString(spk)}, "coinbase": false,
+			}
+		case "getblockheader":
+			hash, _ := req.Params[0].(string)
+			height, ok := heights[hash]
+			if !ok {
+				t.Errorf("getblockheader of %s, a block no answer named", hash)
+			}
+			result = map[string]any{"hash": hash, "height": height}
+		default:
+			t.Errorf("unexpected node call %q", req.Method)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": req.ID, "result": result, "error": nil})
+	}))
+	defer srv.Close()
+	node := rpc.NewClient(srv.URL, "u", "p", nil)
+	node.Network = types.Stagenet
+
+	funding, hot, err := fundingUTXOs(context.Background(), node, keystore, tTxA+":0,"+tTxB+":1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hot != kp.Address || len(funding) != 2 {
+		t.Fatalf("got %d inputs paying %s, want 2 paying %s", len(funding), hot, kp.Address)
+	}
+	for i, want := range []int64{96, 99} {
+		if got := funding[i].Height; got != want {
+			t.Errorf("input %d: height %d, want %d", i, got, want)
 		}
 	}
 }

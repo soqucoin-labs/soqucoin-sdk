@@ -262,7 +262,9 @@ func vsizeFor(n int) int64 { return 1100 + 976*int64(n-1) }
 
 // fundingUTXOs reads each outpoint from the node and returns them as inputs,
 // with the one keystore address they all pay. An outpoint that is spent,
-// unconfirmed or paid to any other script is refused.
+// unconfirmed or paid to any other script is refused. Each height is counted
+// at the best block of the same gettxout answer. A block mined between two
+// calls of the node cannot move it.
 func fundingUTXOs(ctx context.Context, node *rpc.Client, keystore *keys.Manager, list string) ([]types.UTXO, string, error) {
 	scripts := map[string]string{}
 	for _, addr := range keystore.GetAddresses() {
@@ -274,10 +276,6 @@ func fundingUTXOs(ctx context.Context, node *rpc.Client, keystore *keys.Manager,
 	}
 	if len(scripts) == 0 {
 		return nil, "", errors.New("the keystore holds no key; run -init first")
-	}
-	tip, err := node.GetBlockCount(ctx)
-	if err != nil {
-		return nil, "", err
 	}
 
 	var out []types.UTXO
@@ -307,15 +305,34 @@ func fundingUTXOs(ctx context.Context, node *rpc.Client, keystore *keys.Manager,
 			return nil, "", errors.New("all inputs must pay the same address")
 		}
 		hot = addr
+		best, err := heightOf(ctx, node, txout.BestBlock)
+		if err != nil {
+			return nil, "", err
+		}
 		out = append(out, types.UTXO{
 			TxID:    parts[0],
 			Vout:    uint32(vout),
 			Value:   txout.Value,
-			Height:  tip - txout.Confirmations + 1,
+			Height:  best - txout.Confirmations + 1,
 			Address: addr,
 		})
 	}
 	return out, hot, nil
+}
+
+// heightOf reads the height of a block from its header.
+func heightOf(ctx context.Context, node *rpc.Client, hash string) (int64, error) {
+	raw, err := node.Call(ctx, "getblockheader", hash)
+	if err != nil {
+		return 0, err
+	}
+	var header struct {
+		Height int64 `json:"height"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return 0, err
+	}
+	return header.Height, nil
 }
 
 // printRecord prints the fields docs/VERIFICATION.md records, read back from

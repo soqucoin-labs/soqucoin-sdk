@@ -246,8 +246,8 @@
       "package": "./integration",
       "tags": "integration",
       "test": "TestTheFakeIndexerAnswersEveryMethodTheClientSends",
-      "find": "\t\"blockchain.transaction.broadcast\":  (*fakeIndexer).handleBroadcast,",
-      "replace": "\t\"blockchain.transaction.broadcast.absent\": (*fakeIndexer).handleBroadcast,",
+      "find": "\t\"blockchain.transaction.broadcast\":          (*fakeIndexer).handleBroadcast,",
+      "replace": "\t\"blockchain.transaction.broadcast.absent\":   (*fakeIndexer).handleBroadcast,",
       "why": "The push scenarios believe the fake indexer, so it has to answer every method electrumx.Client sends. A method the client sends and the fake does not answer meets 'unknown method', which the client reads as an error from the server, so a scenario reaching that path takes the error branch and reports success without exercising what it names. A double that has drifted from its client is worse than no double, because it is believed."
     },
     {
@@ -771,7 +771,7 @@
       "file": "withdraw/engine.go",
       "package": "./withdraw",
       "test": "TestLegacyRecordWithAttemptsIsHeldOnARejection",
-      "find": "\tprior := in.MaybeRelayed || (in.Attempts > 0 && in.SentAt.IsZero())",
+      "find": "\tprior := in.MaybeRelayed || (in.Attempts > in.BuildAttempts && in.SentAt.IsZero())",
       "replace": "\tprior := in.MaybeRelayed",
       "why": "A record written before the mark existed carries attempts whose outcomes are not on record. Reading them as answered lets a rejection fail the intent and release inputs an earlier attempt may have relayed."
     },
@@ -1298,6 +1298,339 @@
       "why": "An address the indexer has never answered for is awaiting its first reply for one window, not stale; alarmed from the first pass, startup raises cache_stale on every pass until the indexer answers."
     },
     {
+      "id": "tiers-hold-does-not-count-what-it-passes",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestManySmallDepositsInOnePassAreCreditedOnlyUpToTheCeiling",
+      "find": "\tt.exposed += d.Value\n",
+      "replace": "\tt.exposed += 0\n",
+      "why": "A deposit passed below the horizon takes its value from the room under the ceiling at once. Without that, value split over many small deposits in one pass is all credited, whatever the ceiling."
+    },
+    {
+      "id": "tiers-ceiling-holds-a-deposit-that-reaches-it-exactly",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestADepositExactlyAtTheCeilingPassesAndOneShorOverWaits",
+      "find": "d.Value > t.lines.Ceiling-t.exposed {",
+      "replace": "d.Value >= t.lines.Ceiling-t.exposed {",
+      "why": "The ceiling is the most that may be credited below the horizon, so a deposit that reaches it exactly is within it."
+    },
+    {
+      "id": "tiers-a-value-below-zero-passes-the-ceiling",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestADepositExactlyAtTheCeilingPassesAndOneShorOverWaits",
+      "find": "if d.Value < 0 || d.Value > t.lines.Ceiling-t.exposed {",
+      "replace": "if d.Value > t.lines.Ceiling-t.exposed {",
+      "why": "A value below zero is no amount. Passed, it would lower the count and make room under the ceiling that is not there."
+    },
+    {
+      "id": "tiers-a-passed-deposit-is-counted-again",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestADepositPassedOnceIsCountedOnce",
+      "find": "\tif t.counted[key] {\n\t\treturn false\n\t}\n",
+      "replace": "",
+      "why": "A deposit is asked about again when its credit did not land. Counted on every ask, it would fill the ceiling by itself and then hold itself."
+    },
+    {
+      "id": "tiers-a-deposit-at-the-horizon-is-held-by-the-ceiling",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestADepositAtTheHorizonPassesWhateverTheCeiling",
+      "find": "\tif d.Confirmations >= types.MaxReorgDepth {\n\t\treturn false\n\t}\n",
+      "replace": "\tif d.Confirmations > types.MaxReorgDepth {\n\t\treturn false\n\t}\n",
+      "why": "The top tier is 288 confirmations and the safeguards of the lower tiers end there. Off by one, a deposit held under the ceiling waits a block longer than the tier it was sent to."
+    },
+    {
+      "id": "tiers-an-unsettled-chain-holds-nothing",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchOfThreeBlocksWithinTheHorizonSendsTheLowerTiersToTheHorizon",
+      "find": "\tif t.unsettled != \"\" {\n\t\treturn true\n\t}\n",
+      "replace": "",
+      "why": "While the chain is unsettled the two lower tiers wait for 288. Without the hold the fallback is read and never applied."
+    },
+    {
+      "id": "tiers-a-branch-with-more-work-holds-nothing",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchWithMoreWorkHoldsEveryDepositAtAnyDepth",
+      "find": "\tif t.ahead != \"\" {\n\t\treturn true\n\t}\n",
+      "replace": "",
+      "why": "The node follows a branch with more work once it has the blocks, and a deposit the branch leaves out is then gone. Without the hold it is credited beside that branch."
+    },
+    {
+      "id": "tiers-a-branch-with-more-work-holds-only-below-the-horizon",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchWithMoreWorkHoldsEveryDepositAtAnyDepth",
+      "find": "\tif t.holdsAtAnyDepth(d.BestBlock) {\n\t\treturn true\n\t}\n\tif d.Confirmations >= types.MaxReorgDepth {\n\t\treturn false\n\t}\n",
+      "replace": "\tif d.Confirmations >= types.MaxReorgDepth {\n\t\treturn false\n\t}\n\tif t.holdsAtAnyDepth(d.BestBlock) {\n\t\treturn true\n\t}\n",
+      "why": "A branch with more work removes a deposit at any depth, so the hold comes before the depth is read. After it, a deposit at 288 confirmations is credited beside a branch that removes it."
+    },
+    {
+      "id": "tiers-an-old-reading-decides",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestNoReadingOrAnOldOneHoldsEveryDeposit",
+      "find": "if t.readAt.IsZero() || t.clock().Sub(t.readAt) > t.maxAge() {",
+      "replace": "if t.readAt.IsZero() {",
+      "why": "A reading says what the chain was when it was taken. Past MaxAge it is no word on the chain now, and a safeguard that stopped refreshing would pass deposits on it for good."
+    },
+    {
+      "id": "tiers-a-failed-refresh-keeps-the-old-reading",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestAnySourceThatCannotBeReadDropsTheReading",
+      "find": "\t\tt.readAt = time.Time{}\n",
+      "replace": "\t\t_ = time.Time{}\n",
+      "why": "A Refresh that failed has not read the chain. Keeping the reading before it would pass deposits on a state the node may have left."
+    },
+    {
+      "id": "tiers-the-heavier-branch-is-read-by-height",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchWithMoreWorkHoldsEveryDepositAtAnyDepth",
+      "find": "if ahead == \"\" && work.Cmp(own) > 0 {",
+      "replace": "if ahead == \"\" && work.Sign() > 0 && own.Sign() > 0 && b.Height > active.Height {",
+      "why": "Which chain the node follows is decided by work. A branch of fewer blocks can carry more, so a measure by height passes every deposit beside it."
+    },
+    {
+      "id": "tiers-a-branch-with-the-same-work-holds-every-deposit",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchWithMoreWorkHoldsEveryDepositAtAnyDepth",
+      "find": "if ahead == \"\" && work.Cmp(own) > 0 {",
+      "replace": "if ahead == \"\" && work.Cmp(own) >= 0 {",
+      "why": "A block that competes with the tip at its height carries the same work, and the node does not leave its chain for it. Held on equal work, every deposit would wait each time two miners find a block together."
+    },
+    {
+      "id": "tiers-headers-on-the-tip-read-as-a-branch",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestHeadersOnTopOfTheActiveTipAreNoBranch",
+      "find": "\t\tif fork == active.Height {\n\t\t\tcontinue // headers on top of the active tip: nothing beside the chain\n\t\t}\n",
+      "replace": "",
+      "why": "Headers on top of the active tip remove nothing when the node follows them. Read as a branch, a node a few blocks behind would hold every deposit."
+    },
+    {
+      "id": "tiers-a-branch-of-three-is-not-unsettling",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchOfThreeBlocksWithinTheHorizonSendsTheLowerTiersToTheHorizon",
+      "find": "if c.BranchLen >= competingBranch && active.Height-c.Height < types.MaxReorgDepth {",
+      "replace": "if c.BranchLen > competingBranch && active.Height-c.Height < types.MaxReorgDepth {",
+      "why": "The fallback is ruled from a branch of three blocks. One block later it would miss the smallest case it is for."
+    },
+    {
+      "id": "tiers-the-unsettled-window-ends-a-block-early",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchOfThreeBlocksWithinTheHorizonSendsTheLowerTiersToTheHorizon",
+      "find": "if c.BranchLen >= competingBranch && active.Height-c.Height < types.MaxReorgDepth {",
+      "replace": "if c.BranchLen >= competingBranch && active.Height-c.Height < types.MaxReorgDepth-1 {",
+      "why": "The fallback lasts 288 blocks from the branch."
+    },
+    {
+      "id": "tiers-the-unsettled-window-never-ends",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestABranchOfThreeBlocksWithinTheHorizonSendsTheLowerTiersToTheHorizon",
+      "find": "if c.BranchLen >= competingBranch && active.Height-c.Height < types.MaxReorgDepth {",
+      "replace": "if c.BranchLen >= competingBranch {",
+      "why": "The fallback lasts 288 blocks. Without the end, every branch the node ever kept would hold the lower tiers at 288 for good."
+    },
+    {
+      "id": "tiers-half-the-hashrate-reads-as-unsettled",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestAHashrateBelowHalfOrUnreadableSendsTheLowerTiersToTheHorizon",
+      "find": "case recent < day/2:",
+      "replace": "case recent <= day/2:",
+      "why": "The rule is below half. At exactly half the chain is still read as settled."
+    },
+    {
+      "id": "tiers-a-fallen-hashrate-is-not-read",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestAHashrateBelowHalfOrUnreadableSendsTheLowerTiersToTheHorizon",
+      "find": "case recent < day/2:",
+      "replace": "case recent < day/4:",
+      "why": "A hashrate that fell below half of the day's is the sign the fallback reads. Set lower, a chain that lost most of its miners is still credited at 10."
+    },
+    {
+      "id": "tiers-an-unusable-hashrate-reads-as-settled",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestAHashrateBelowHalfOrUnreadableSendsTheLowerTiersToTheHorizon",
+      "find": "case !usable(recent) || !usable(day):",
+      "replace": "case !usable(recent):",
+      "why": "A node that gives no rate over the day has given nothing to compare the recent rate with. Read as settled, the fallback would be off whenever the node cannot say."
+    },
+    {
+      "id": "tiers-a-top-tier-credit-counts-against-the-ceiling",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestTheCeilingCountsWhatTheBookListsAsNotFinal",
+      "find": "\t\tcase d.Confirmations >= types.MaxReorgDepth: // credited at the top tier\n",
+      "replace": "",
+      "why": "A deposit credited at 288 confirmations is not one the ceiling is for. Counted, one large deposit would fill the ceiling and send every small one to 288."
+    },
+    {
+      "id": "tiers-a-deposit-listed-twice-counts-twice",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestTheCeilingCountsWhatTheBookListsAsNotFinal",
+      "find": "\t\tcase counted[key]: // listed twice, counted once\n",
+      "replace": "",
+      "why": "An outpoint is one deposit however often the book lists it."
+    },
+    {
+      "id": "tiers-the-amount-at-the-second-line-is-credited-at-30",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestTheTierOfAValueChangesAtTheTwoLines",
+      "find": "case value < 0 || value >= t.lines.LargeFrom:",
+      "replace": "case value < 0 || value > t.lines.LargeFrom:",
+      "why": "A deposit at the second value line belongs to the top tier."
+    },
+    {
+      "id": "tiers-the-amount-at-the-first-line-is-credited-at-10",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestTheTierOfAValueChangesAtTheTwoLines",
+      "find": "case value < t.lines.SmallBelow:",
+      "replace": "case value <= t.lines.SmallBelow:",
+      "why": "A deposit at the first value line belongs to the tier above it."
+    },
+    {
+      "id": "tiers-a-value-below-zero-is-credited-at-10",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestTheTierOfAValueChangesAtTheTwoLines",
+      "find": "case value < 0 || value >= t.lines.LargeFrom:",
+      "replace": "case value >= t.lines.LargeFrom:",
+      "why": "A value below zero is no amount and gets the deepest count, never the shallowest."
+    },
+    {
+      "id": "tiers-lines-out-of-order-are-taken",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestLinesThatAreNotPositiveOrOutOfOrderAreRefused",
+      "find": "\tcase l.SmallBelow > l.LargeFrom:\n\t\treturn fmt.Errorf(\"deposit: SmallBelow %d is above LargeFrom %d\", l.SmallBelow, l.LargeFrom)\n",
+      "replace": "",
+      "why": "With the first line above the second, a deposit between them would be read as large and as small at once; the lines are a mistake and are refused."
+    },
+    {
+      "id": "tiers-a-line-of-zero-is-taken",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestLinesThatAreNotPositiveOrOutOfOrderAreRefused",
+      "find": "case l.SmallBelow <= 0 || l.LargeFrom <= 0 || l.Ceiling <= 0:",
+      "replace": "case l.SmallBelow < 0 || l.LargeFrom < 0 || l.Ceiling < 0:",
+      "why": "A line of zero is a figure nobody set. A ceiling of zero holds every deposit, and a first line of zero leaves no small tier."
+    },
+    {
+      "id": "tiers-setlines-takes-lines-unchecked",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestLinesThatAreNotPositiveOrOutOfOrderAreRefused",
+      "find": "\tif err := lines.check(); err != nil {\n\t\treturn err\n\t}\n",
+      "replace": "",
+      "why": "SetLines is how the lines move when the price does, and NewTiers sets them through it. Unchecked, a mistaken figure replaces the lines in force."
+    },
+    {
+      "id": "tiers-setlines-keeps-the-old-lines",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestSetLinesMovesTheTiersAndTheCeiling",
+      "find": "\tt.lines = lines\n",
+      "replace": "\t_ = lines\n",
+      "why": "Lines that are accepted are the lines in force from then on."
+    },
+    {
+      "id": "tiers-the-work-of-a-tip-is-asked-on-every-pass",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestTheWorkOfATipIsAskedOnceAndAFailedPassKeepsWhatItRead",
+      "find": "\t\tif work, ok := t.work[hash]; ok {\n\t\t\treturn work, nil\n\t\t}\n",
+      "replace": "",
+      "why": "The work of a block never changes. Asked on every pass, a node with many old tips costs one call a tip a pass, and a pass that runs out of time over them never completes."
+    },
+    {
+      "id": "tiers-work-of-a-tip-no-longer-listed-is-kept",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestTheWorkOfATipIsAskedOnceAndAFailedPassKeepsWhatItRead",
+      "find": "\t\t\tdelete(t.work, hash) // no longer a tip\n",
+      "replace": "\t\t\t_ = hash // no longer a tip\n",
+      "why": "A tip the node no longer lists is not asked about again, so its work is dropped; kept, the record grows by one entry a block."
+    },
+    {
+      "id": "tiers-a-work-of-zero-is-taken",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestAWorkTheNodeDoesNotGiveFailsThePass",
+      "find": "if work == nil || work.Sign() <= 0 {",
+      "replace": "if work == nil || work.Sign() < 0 {",
+      "why": "Every chain carries work. A zero for the active tip would make every branch the heavier one, and a zero for a branch would hide one that is."
+    },
+    {
+      "id": "tiers-two-active-tips-are-read",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestChainTipsThatCannotBeReadFailThePass",
+      "find": "if found != 1 {",
+      "replace": "if found < 1 {",
+      "why": "The branches are measured against the one active tip. With two, the reading does not say which chain the node follows."
+    },
+    {
+      "id": "tiers-a-fork-point-above-the-tip-is-read",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestChainTipsThatCannotBeReadFailThePass",
+      "find": "if c.BranchLen <= 0 || fork < 0 || fork > active.Height {",
+      "replace": "if c.BranchLen <= 0 || fork < 0 {",
+      "why": "A branch cannot leave the active chain above its tip. A reading that says so is not the node's, and nothing is decided on it."
+    },
+    {
+      "id": "tiers-a-branch-of-no-length-is-read",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestChainTipsThatCannotBeReadFailThePass",
+      "find": "if c.BranchLen <= 0 || fork < 0 || fork > active.Height {",
+      "replace": "if fork < 0 || fork > active.Height {",
+      "why": "A tip that is not the active one is at least one block off the chain. A length of zero is a member the reader did not get, and it would read as no branch."
+    },
+    {
+      "id": "deposit-the-safeguard-is-not-asked",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestTheMonitorAsksTheSafeguardBeforeEveryCredit",
+      "find": "\t\t\tif m.Safeguard != nil && m.Safeguard.Hold(d) {\n\t\t\t\tcontinue // it waits, unalarmed, as an immature coinbase does\n\t\t\t}\n",
+      "replace": "",
+      "why": "The safeguard is asked about every deposit before it is credited. Unasked, the ceiling and the fallback are configured and never applied."
+    },
+    {
+      "id": "deposit-a-safeguard-that-cannot-read-is-passed-over",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestASafeguardThatCannotReadEndsThePassAfterTheRecheck",
+      "find": "\t\tif err := m.Safeguard.Refresh(ctx); err != nil {\n\t\t\treturn nil, fmt.Errorf(\"deposit: the safeguard could not read its state: %w\", err)\n\t\t}\n",
+      "replace": "\t\t_ = m.Safeguard.Refresh(ctx)\n",
+      "why": "A safeguard that could not read its state ends the pass, and the caller sees why nothing was credited."
+    },
+    {
+      "id": "deposit-the-safeguard-reads-before-the-recheck",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestASafeguardThatCannotReadEndsThePassAfterTheRecheck",
+      "find": "\tpending, deep, err := m.recheckPending(ctx)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\t// The safeguard reads its state after the recheck, which no reading of\n\t// its own may hold back, and before the first final mark and the first\n\t// new credit.\n\tif m.Safeguard != nil {\n\t\tif err := m.Safeguard.Refresh(ctx); err != nil {\n\t\t\treturn nil, fmt.Errorf(\"deposit: the safeguard could not read its state: %w\", err)\n\t\t}\n\t}\n",
+      "replace": "\t// The safeguard reads its state after the recheck, which no reading of\n\t// its own may hold back, and before the first final mark and the first\n\t// new credit.\n\tif m.Safeguard != nil {\n\t\tif err := m.Safeguard.Refresh(ctx); err != nil {\n\t\t\treturn nil, fmt.Errorf(\"deposit: the safeguard could not read its state: %w\", err)\n\t\t}\n\t}\n\tpending, deep, err := m.recheckPending(ctx)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n",
+      "why": "The recheck of what is already credited runs whatever the safeguard can read. Behind the safeguard, a credited deposit that vanished is not alarmed while the safeguard fails."
+    },
+    {
       "id": "rpc-null-result-quoted-as-an-empty-txid",
       "file": "rpc/client.go",
       "package": "./rpc",
@@ -1323,6 +1656,1879 @@
       "find": "!strings.EqualFold(existing.Address, address)",
       "replace": "strings.Compare(existing.Address, address) != 0",
       "why": "bech32m spells one address all-lower or all-upper and checkDestination decodes either, so the other spelling of the recorded destination under one id is the same withdrawal, not a conflict."
+    },
+    {
+      "id": "tx-sighash-script-code-is-the-input-script",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestSighashMatchesNodeVector",
+      "find": "\treturn tx.ComputeSigHashWithScriptCode(inputIndex, tx.Inputs[inputIndex].ScriptPubKey, hashType)",
+      "replace": "\treturn tx.ComputeSigHashWithScriptCode(inputIndex, nil, hashType)",
+      "why": "Every version 1 spend signs through ComputeSigHash, and the node commits to the input's scriptPubKey as the script code there. With another script code every withdrawal carries a signature the node refuses."
+    },
+    {
+      "id": "htlc-lock-height-loses-the-sign-byte",
+      "file": "htlc/template.go",
+      "package": "./htlc",
+      "test": "TestLockHeightPushAtTheBoundaryHeights",
+      "find": "\tif n[len(n)-1]&0x80 != 0 {",
+      "replace": "\tif false {",
+      "why": "A script number whose last byte has the top bit set is negative. Without the added zero byte the node reads another number. When only the top bit is set (128, 32,768, 8,388,608) it reads zero: relay refuses the refund as a non-minimal number and a block takes it at any height. Otherwise, as at 40,000, it reads a negative number and every refund fails, so the payer's coins can only leave through the claim."
+    },
+    {
+      "id": "htlc-parse-accepts-a-script-it-did-not-rebuild",
+      "file": "htlc/template.go",
+      "package": "./htlc",
+      "test": "TestParseScriptRefusesWhatIsNotTheTemplate",
+      "find": "\tif !bytes.Equal(want, script) {",
+      "replace": "\tif !bytes.Equal(want, script) && len(script) == 0 {",
+      "why": "ParseScript reads four values at fixed offsets and says nothing about the bytes between them. The comparison with the script built again is the whole of what refuses another hash function, another signature opcode, a relative lock or a missing length check."
+    },
+    {
+      "id": "htlc-refund-sequence-does-not-signal-replacement",
+      "file": "htlc/template.go",
+      "package": "./htlc",
+      "test": "TestRefundHasTheRuledShape",
+      "find": "\tRefundSequence uint32 = 0xfffffffd",
+      "replace": "\tRefundSequence uint32 = 0xfffffffe",
+      "why": "After the lock height the claim and the refund are both valid. A refund at 0xfffffffe cannot be replaced, so a refund that reaches a mempool first keeps out a later claim that has already shown the secret."
+    },
+    {
+      "id": "htlc-claim-signed-before-the-preimage-is-checked",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestBuildersRefuseBeforeTheSignerIsAsked",
+      "find": "\tif sha256.Sum256(preimage[:]) != p.Hash {\n\t\treturn nil, ErrPreimage\n\t}\n\treturn buildSpend(",
+      "replace": "\treturn buildSpend(",
+      "why": "A claim is refused before a signature exists for it. A signed claim with a wrong preimage is a transaction that can leave the process by another path, and the builder's contract is that nothing is signed for a spend the script refuses."
+    },
+    {
+      "id": "htlc-spend-signed-before-the-key-is-checked",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestBuildersRefuseBeforeTheSignerIsAsked",
+      "find": "\tif got != keyHash {",
+      "replace": "\tif got != keyHash && len(publicKey) == 0 {",
+      "why": "A claim under a key the branch does not name fails at the node after it has shown the secret. The key is compared with the branch's key hash before the signer is asked."
+    },
+    {
+      "id": "htlc-destination-on-another-network",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestBuildersRefuseBeforeTheSignerIsAsked",
+      "find": "\tif payHRP != signerHRP {",
+      "replace": "\tif false {",
+      "why": "A payment script is the same bytes on every network, so a claim paid to an address of another network confirms and pays a key that may not exist on this one. The prefix of the destination is held to the signer's."
+    },
+    {
+      "id": "htlc-fee-measured-without-the-witness",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestClaimHasTheRuledShape",
+      "find": "\tt.Inputs[0].WitnessData = witness(make([]byte, signatureItemSize), publicKey, preimage, script)\n\tfee := t.EstimateFee(feeRate)",
+      "replace": "\tfee := t.EstimateFee(feeRate)",
+      "why": "An input with no witness is sized as a two-item payment witness, about 1,470 bytes smaller than a claim's. A fee measured that way is about a quarter under the rate asked for, and under the relay floor when the rate asked is near it."
+    },
+    {
+      "id": "htlc-verify-digest-over-the-output-script",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSpendsANodeMinedAreTheBytesWrittenHereAndVerify",
+      "find": "\tdigest, err := t.ComputeSigHashWithScriptCode(0, script, uint32(hashType))",
+      "replace": "\tdigest, err := t.ComputeSigHashWithScriptCode(0, outputScript, uint32(hashType))",
+      "why": "The node signs a witness version 6 spend over the witnessScript. A verifier that recomputes the digest over the output script agrees with a builder making the same mistake and refuses every spend a node accepts; the spends a node mined are what tell the two apart."
+    },
+    {
+      "id": "htlc-verify-reads-no-hash-type",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestVerifySpendRefusesEachChange",
+      "find": "\tif hashType != tx.SigHashAll {",
+      "replace": "\tif false {",
+      "why": "The script does not hold the signer to SIGHASH_ALL, and a type that leaves the outputs out of the signature lets anyone redirect the spend. The verifier names the hash type as the fault instead of reporting a signature that does not verify."
+    },
+    {
+      "id": "htlc-key-hash-takes-the-invalid-key-marker",
+      "file": "htlc/template.go",
+      "package": "./htlc",
+      "test": "TestBuildersRefuseTheInvalidKeyMarkerBeforeTheSignerIsAsked",
+      "find": "\tif publicKey[0] == 0xff {",
+      "replace": "\tif false {",
+      "why": "The node reads a first byte of 0xff as its invalid-key marker and refuses every spend under such a key. A contract that commits to the hash of one has a branch nobody can spend, and a builder that takes the key asks the signer for a signature the node refuses."
+    },
+    {
+      "id": "htlc-spend-pays-the-signer-whatever-destination-is-named",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSpendsPayTheDestinationAtTheRateAsked",
+      "find": "\tpayScript, err := destinationScript(payToAddress, signerAddress)",
+      "replace": "\tpayScript, err := destinationScript(signerAddress, signerAddress)",
+      "why": "The destination and the signer's address are two arguments, and a caller may name a destination that is not the signing key's address. A builder that pays the signer's address sends the contract's value to a key the caller did not name."
+    },
+    {
+      "id": "htlc-fee-taken-at-one-rate-whatever-rate-is-asked",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSpendsPayTheDestinationAtTheRateAsked",
+      "find": "\tfee := t.EstimateFee(feeRate)",
+      "replace": "\tfee := t.EstimateFee(types.RecommendedFeeRate)",
+      "why": "The fee is the signed size and the margin at the rate the caller asks. At a fixed rate a caller who asks for more to outbid a refund pays no more, and one who asks for less pays more than it agreed to."
+    },
+    {
+      "id": "htlc-verify-reads-the-first-byte-of-an-empty-trailer",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestVerifySpendRefusesEachChange",
+      "find": "\tif len(trailer) != 1+len(publicKey) || trailer[0] != trailerPrefix || !bytes.Equal(trailer[1:], publicKey) {",
+      "replace": "\tif trailer[0] != trailerPrefix || !bytes.Equal(trailer[1:], publicKey) {",
+      "why": "VerifySpend reads transactions that other parties wrote. The length is compared before the first byte is read, so a transaction whose last witness item is empty is refused and does not stop the process that verifies it."
+    },
+    {
+      "id": "htlc-key-item-is-the-signers-slice",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSpendHoldsItsOwnCopyOfTheKey",
+      "find": "\tpublicKey = bytes.Clone(publicKey)\n",
+      "replace": "",
+      "why": "tx.Signer does not say who owns the slice PublicKeyFor returns. A transaction that keeps the signer's slice as its key item changes when the signer's buffer does, and a caller that edits the key item edits the signer's key."
+    },
+    {
+      "id": "htlc-verify-prints-the-selector-item",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestVerifySpendErrorsDoNotPrintTheSecret",
+      "find": "\t\treturn fmt.Errorf(\"%w: selector of %d bytes\", ErrSpendForm, len(gotSelector))",
+      "replace": "\t\treturn fmt.Errorf(\"%w: selector %x\", ErrSpendForm, gotSelector)",
+      "why": "In a transaction assembled by hand or received from another party the item at the selector's position can be the secret, and it can be of any length. An error that prints the item puts the secret in a log before the claim is sent."
+    },
+    {
+      "id": "htlc-hash-type-refusal-is-not-a-form-refusal",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestVerifySpendRefusesEachChange",
+      "find": "\t\treturn fmt.Errorf(\"%w: hashtype %#02x: %w\", ErrSpendForm, hashType, tx.ErrHashType)",
+      "replace": "\t\treturn fmt.Errorf(\"hashtype %#02x: %w\", hashType, tx.ErrHashType)",
+      "why": "The node takes other hash types on this script, so a spend signed with one is a form the node accepts and this package does not write. A caller that asks errors.Is for ErrSpendForm to tell such forms from a spend the script refuses gets that answer for a hash type too."
+    },
+    {
+      "id": "tx-sighash-script-code-length-in-one-byte",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestScriptCodeDigestCommitsToTheNamedScriptCode",
+      "find": "\twriteVarInt(&preimage, uint64(len(scriptCode)))",
+      "replace": "\tpreimage.WriteByte(byte(len(scriptCode)))",
+      "why": "The digest function is exported for any script code, and the node takes witness version 6 scripts longer than 252 bytes. From 253 bytes the length is three bytes; written as one, every signature over a longer script is one the node refuses."
+    },
+    {
+      "id": "tx-sighash-ignores-the-hash-type",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestScriptCodeDigestCommitsToTheHashType",
+      "find": "\tbinary.Write(&preimage, binary.LittleEndian, hashType)",
+      "replace": "\tbinary.Write(&preimage, binary.LittleEndian, uint32(SigHashAll))",
+      "why": "The hash type is the last field of the preimage. A digest that writes SIGHASH_ALL whatever the caller names gives one digest for two hash types, so a signature made for one verifies under the other."
+    },
+    {
+      "id": "htlc-activation-rule-one-block-early",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\t\tif info.Blocks-depth < height {",
+      "replace": "\t\tif info.Blocks-depth+1 < height {",
+      "why": "The rule is blocks >= height + depth. One block early, a funding sent at the tip can confirm in a block that a reorganisation of one block more than the depth puts below the height, where anyone who gets a block spends it."
+    },
+    {
+      "id": "htlc-activation-height-missing-reads-as-active",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\t\tif !ok || height < 0 {",
+      "replace": "\t\tif ok && height < 0 {",
+      "why": "A name the node does not report reads as height 0 from the map, which is active from genesis. A node of a build without the field, or without one of the three deployments, would then be funded against."
+    },
+    {
+      "id": "htlc-activation-rule-reads-one-deployment",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\tfor _, name := range deployments {",
+      "replace": "\tfor _, name := range deployments[:1] {",
+      "why": "The contract's script needs all three deployments. With one read, a chain that has the script path and not the key hash opcode passes, and the node takes no spend of the output until the opcode is active."
+    },
+    {
+      "id": "htlc-fund-checks-the-height-without-the-depth",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn types.UTXO{}, nil, err\n\t}\n\tif err := active(info, depth); err != nil {",
+      "replace": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn types.UTXO{}, nil, err\n\t}\n\tif err := active(info, depth*0); err != nil {",
+      "why": "Fund carries the activation rule with the swap's depth. At depth 0 it funds at the activation height itself, and the tip moving back two blocks leaves the output below it."
+    },
+    {
+      "id": "htlc-audit-checks-the-height-without-the-depth",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesAnOutputThatIsNotTheAgreedOne",
+      "find": "\tif err := active(info, depth); err != nil {\n\t\treturn Funded{}, err",
+      "replace": "\tif err := active(info, 0); err != nil {\n\t\treturn Funded{}, err",
+      "why": "The payee audits before it claims or funds its own side. An output on a chain where the rules have been active for less than the depth can still fall below the height."
+    },
+    {
+      "id": "htlc-fund-takes-a-party-that-is-not-the-payer",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\tif own != terms.Params.PayerKeyHash {",
+      "replace": "\tif false && own != terms.Params.PayerKeyHash {",
+      "why": "A party that funds a contract whose payer key hash is not the hash of a key it holds can never refund it."
+    },
+    {
+      "id": "htlc-own-key-skips-the-invalid-key-marker",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\treturn KeyHash(publicKey)\n}",
+      "replace": "\treturn sha256.Sum256(publicKey), nil\n}",
+      "why": "The node refuses a key that begins 0xff in every spend. A payer whose own key begins so funds a contract whose refund can never be spent; KeyHash is where the party's key is held to the rule."
+    },
+    {
+      "id": "htlc-own-address-of-another-network",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\tif hrp != party.Network.HRP {",
+      "replace": "\tif false && hrp != party.Network.HRP {",
+      "why": "The party names its network and the node is held to it. An address of another network is a key of another chain's keystore."
+    },
+    {
+      "id": "htlc-claim-takes-a-party-that-is-not-the-payee",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesBeforeTheSignerIsAsked",
+      "find": "\tif own != terms.Params.PayeeKeyHash {",
+      "replace": "\tif false && own != terms.Params.PayeeKeyHash {",
+      "why": "The refusal comes before the node is asked and before anything is built, so a claim that cannot be valid never reaches the signer."
+    },
+    {
+      "id": "htlc-depth-below-the-floor",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\tcase t.Depth < floor:",
+      "replace": "\tcase t.Depth < 0:",
+      "why": "The depth is a floor by amount: 30, 120 or 288. A caller that names a smaller one waits for fewer confirmations than a reorganisation of that amount's worth is taken to cost."
+    },
+    {
+      "id": "htlc-node-behind-its-headers",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\tif info.InitialSync || info.Headers > info.Blocks {\n\t\treturn nil, fmt.Errorf(",
+      "replace": "\tif info.InitialSync {\n\t\treturn nil, fmt.Errorf(",
+      "why": "A node that knows of headers it has not connected answers for an older tip: its heights, its unspent set and its confirmations are those of the past."
+    },
+    {
+      "id": "htlc-node-on-another-chain",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "\tif info.Chain != network.ChainID {",
+      "replace": "\tif false && info.Chain != network.ChainID {",
+      "why": "Regtest shares mainnet's address prefix, so the address check does not tell the two apart. The chain name the node reports does."
+    },
+    {
+      "id": "htlc-output-read-without-the-mempool",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditReturnsTheOutputAsTheNodeHoldsIt",
+      "find": "\tout, err := node.GetTxOut(ctx, txid, vout, true)",
+      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, false)",
+      "why": "With the mempool left out, an output that a transaction in the mempool already spends passes the audit, and a claim built on it shows the secret for an output that is being taken."
+    },
+    {
+      "id": "htlc-output-script-compared-by-length",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesAnOutputThatIsNotTheAgreedOne",
+      "find": "\tif out.ScriptPubKey.Hex != hex.EncodeToString(want) {",
+      "replace": "\tif len(out.ScriptPubKey.Hex) != len(hex.EncodeToString(want)) {",
+      "why": "Every version 6 output is 34 bytes. The audit holds the output to the bytes derived from the agreed parameters, which is the whole of what ties it to the contract."
+    },
+    {
+      "id": "htlc-audit-takes-a-lower-value",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesAnOutputThatIsNotTheAgreedOne",
+      "find": "\tif out.Value < terms.Amount {",
+      "replace": "\tif out.Value < 0 {",
+      "why": "The right script with less than the agreed amount is not the agreed contract."
+    },
+    {
+      "id": "htlc-audit-one-confirmation-short",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesAnOutputThatIsNotTheAgreedOne",
+      "find": "\tif out.Confirmations < need {",
+      "replace": "\tif out.Confirmations < need-1 {",
+      "why": "The depth is the number of confirmations, counted as the node counts them: the block that holds the funding is the first."
+    },
+    {
+      "id": "htlc-audit-coinbase-at-the-depth",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesAnOutputThatIsNotTheAgreedOne",
+      "find": "\tif out.Coinbase {",
+      "replace": "\tif false && out.Coinbase {",
+      "why": "A coinbase output cannot be spent before the network's maturity. A claim of one at the depth and below maturity shows the secret in a transaction no block takes."
+    },
+    {
+      "id": "htlc-audit-two-replies-at-two-tips",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesAnOutputThatIsNotTheAgreedOne",
+      "find": "\tif out.BestBlock != info.BestBlockHash {",
+      "replace": "\tif false && out.BestBlock != info.BestBlockHash {",
+      "why": "The height is from one reply and the confirmations from another. Read at two tips, the margin to the lock height is computed for a tip the output was not counted at."
+    },
+    {
+      "id": "htlc-audit-lock-margin-one-block-short",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesAnOutputThatIsNotTheAgreedOne",
+      "find": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < blocksToLock {",
+      "replace": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < blocksToLock-1 {",
+      "why": "The caller names how many blocks the tip must leave before the lock height. One fewer is a claim or a second funding one block closer to the refund."
+    },
+    {
+      "id": "htlc-fund-lock-height-at-the-tip",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRefusesBeforeTheSignerIsAsked",
+      "find": "left < max(f.LockMargin, 1) {",
+      "replace": "left < f.LockMargin {",
+      "why": "With no margin named, a lock height at or below the tip funds a contract whose refund is valid at once and whose claim Claim refuses."
+    },
+    {
+      "id": "htlc-claim-margin-without-the-depth",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesBeforeTheSignerIsAsked",
+      "find": "txid, vout, depth+inclusion)",
+      "replace": "txid, vout, inclusion)",
+      "why": "A claim shows the secret. It must lie the depth below the lock height, or the refund, valid from that height, can take the output after the secret is public."
+    },
+    {
+      "id": "htlc-claim-inclusion-overflows",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesBeforeTheSignerIsAsked",
+      "find": "\tif inclusion < 1 || inclusion > math.MaxInt64-depth {",
+      "replace": "\tif inclusion < 1 || inclusion > math.MaxInt64 {",
+      "why": "depth + inclusion past int64 is a negative margin, which every tip satisfies: the claim is sent however near the lock height is."
+    },
+    {
+      "id": "htlc-claim-preimage-checked-after-the-node",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesBeforeTheSignerIsAsked",
+      "find": "\tif sha256.Sum256(preimage[:]) != terms.Params.Hash {",
+      "replace": "\tif false && sha256.Sum256(preimage[:]) != terms.Params.Hash {",
+      "why": "A preimage that is not the contract's is refused before the node is asked; BuildClaim would refuse it later, after the audit's requests."
+    },
+    {
+      "id": "htlc-claim-built-on-the-agreed-amount",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimBuildsOnTheNodesValue",
+      "find": "\tt, err := BuildClaim(terms.Params, funded.Output, preimage,",
+      "replace": "\tt, err := BuildClaim(terms.Params, types.UTXO{TxID: funded.Output.TxID, Vout: funded.Output.Vout, Value: terms.Amount}, preimage,",
+      "why": "The signature commits to the value of the output spent. An output funded above the amount is claimed on the value the node holds, or the node refuses the signature after the secret was sent."
+    },
+    {
+      "id": "htlc-refund-one-block-early",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestRefundFromTheLockHeightOn",
+      "find": "\tif info.Blocks < int64(p.LockHeight) {",
+      "replace": "\tif info.Blocks+1 < int64(p.LockHeight) {",
+      "why": "A node takes a refund from a tip at the lock height on. One block below, it refuses it as not final."
+    },
+    {
+      "id": "htlc-broadcast-before-the-record",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRecordsThenSends",
+      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn err\n\t}\n\t_, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\treturn err",
+      "replace": "\t_, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\tif rerr := keep(t, record); rerr != nil {\n\t\treturn rerr\n\t}\n\treturn err",
+      "why": "The record comes first so that a process that dies after the broadcast leaves the bytes behind: a second run then sends the same transaction and does not build a second funding."
+    },
+    {
+      "id": "htlc-fund-sends-without-verifying",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundSendsNothingAnInputDoesNotVerifyIn",
+      "find": "\tif err := t.VerifyAll(); err != nil {\n\t\treturn types.UTXO{}, nil, err\n\t}\n",
+      "replace": "",
+      "why": "A funding with an input whose signature does not verify is refused by the node. Recorded and sent, it leaves a record of a funding that does not exist."
+    },
+    {
+      "id": "htlc-find-secret-ignores-the-output-index",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretReadsTheMinedSpendOfTheOutpoint",
+      "find": "\t\t\t\tif !strings.EqualFold(in.TxID, txid) || in.Vout != vout {",
+      "replace": "\t\t\t\tif !strings.EqualFold(in.TxID, txid) {",
+      "why": "A transaction has several outputs. The spend of another output of the funding transaction is not the spend of the contract."
+    },
+    {
+      "id": "htlc-find-secret-compares-the-id-by-case",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretReadsTheMinedSpendOfTheOutpoint",
+      "find": "\t\t\t\tif !strings.EqualFold(in.TxID, txid) || in.Vout != vout {",
+      "replace": "\t\t\t\tif strings.Compare(in.TxID, txid) != 0 || in.Vout != vout {",
+      "why": "A node takes a transaction id in either case and prints it in lower case. Compared by case, an id that passed Audit finds no spend, and the party that waits for the secret reads the claim as absent."
+    },
+    {
+      "id": "htlc-find-secret-takes-an-empty-id",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretReadsTheMinedSpendOfTheOutpoint",
+      "find": "\tif id, err := hex.DecodeString(txid); err != nil || len(id) != sha256.Size {",
+      "replace": "\tif _, err := hex.DecodeString(txid); err != nil {",
+      "why": "A coinbase input prints no id and no index, which read as the empty id and index 0. The empty id then finds the coinbase of the first block and reports it as a refund."
+    },
+    {
+      "id": "htlc-min-depth-line-at-100",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "\tcase amount <= 100*types.ShorsPerSOQ:",
+      "replace": "\tcase amount < 100*types.ShorsPerSOQ:",
+      "why": "The lines are 30 up to and including 100 SOQ and 120 up to and including 10,000 SOQ."
+    },
+    {
+      "id": "htlc-min-depth-line-at-10000",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "\tcase amount <= 10_000*types.ShorsPerSOQ:",
+      "replace": "\tcase amount <= 100_000*types.ShorsPerSOQ:",
+      "why": "Above 10,000 SOQ the depth is the chain's reorganisation depth limit, 288."
+    },
+    {
+      "id": "htlc-funding-pays-the-change-first",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestBuildFundingPaysTheContractFirst",
+      "find": "\treturn tx.BuildSendTransaction(inputs, contract, amount, change, feeRate)",
+      "replace": "\treturn tx.BuildSendTransaction(inputs, change, amount, contract, feeRate)",
+      "why": "Fund returns output 0 as the contract's. With the two scripts exchanged the amount goes to the change address and the remainder to the contract."
+    },
+    {
+      "id": "htlc-funding-change-of-another-network",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestBuildFundingPaysTheContractFirst",
+      "find": "\tif len(inputs) > 0 {\n\t\tif err := sameNetwork(changeAddress, inputs[0].Address); err != nil {",
+      "replace": "\tif false {\n\t\tif err := sameNetwork(changeAddress, inputs[0].Address); err != nil {",
+      "why": "Package tx holds the inputs to one network and takes the change as script bytes, which name no network. The change address is compared here."
+    },
+    {
+      "id": "htlc-secret-of-another-length",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestSecretFromWitnessTakesTheItemThatHashesToTheHash",
+      "find": "\t\tif len(item) == sha256.Size && sha256.Sum256(item) == p.Hash {",
+      "replace": "\t\tif len(item) >= sha256.Size && sha256.Sum256(item) == p.Hash {",
+      "why": "The secret is exactly 32 bytes; the script checks the size before it hashes. A longer item that hashes to the hash is not a secret the other chain's contract takes."
+    },
+    {
+      "id": "htlc-secret-taken-by-length-alone",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestSecretFromWitnessTakesTheItemThatHashesToTheHash",
+      "find": "\t\tif len(item) == sha256.Size && sha256.Sum256(item) == p.Hash {",
+      "replace": "\t\tif len(item) == sha256.Size {",
+      "why": "The hash is the whole acceptance. By length alone, the first 32-byte item of any witness is returned as the secret."
+    },
+    {
+      "id": "tx-sighash-masks-the-hash-type",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestScriptCodeDigestCommitsToTheHashType",
+      "find": "\tbinary.Write(&preimage, binary.LittleEndian, hashType)",
+      "replace": "\tbinary.Write(&preimage, binary.LittleEndian, hashType&0x1f)",
+      "why": "The whole hash type is the last field of the preimage. Masked to its low five bits, 0x40 and 0x00 give one digest, and the node takes 0x40 in this form."
+    },
+    {
+      "id": "htlc-item-count-refusal-prints-the-items",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestVerifySpendRefusesEachChange",
+      "find": "\t\treturn fmt.Errorf(\"%w: %d witness items\", ErrSpendForm, len(w))",
+      "replace": "\t\treturn fmt.Errorf(\"%w: %d witness items %x\", ErrSpendForm, len(w), w)",
+      "why": "A claim's witness holds the secret. A refusal that prints the items of a claim with one item too many prints the secret into whatever log the caller keeps."
+    },
+    {
+      "id": "htlc-key-copy-for-a-claim-alone",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSpendHoldsItsOwnCopyOfTheKey",
+      "find": "\tpublicKey = bytes.Clone(publicKey)",
+      "replace": "\tif preimage != nil {\n\t\tpublicKey = bytes.Clone(publicKey)\n\t}",
+      "why": "Both builders share the statement. Without the copy a refund's key item is the signer's slice, and a signer that reuses its buffer changes a transaction it already returned."
+    },
+    {
+      "id": "htlc-find-secret-no-spend-on-a-node-that-is-behind",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretReadsTheMinedSpendOfTheOutpoint",
+      "find": "\tif info.InitialSync || info.Headers > info.Blocks {\n\t\treturn [32]byte{}, \"\", fmt.Errorf(",
+      "replace": "\tif info.InitialSync {\n\t\treturn [32]byte{}, \"\", fmt.Errorf(",
+      "why": "A node that knows of headers it has not connected has not read the chain to its end. ErrNoSpend from it tells the party that waits for the secret that no claim is mined when one may be."
+    },
+    {
+      "id": "cmd-record-not-looked-for-before-the-keystore-signs",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRecordsThenSendsAndRefusesASecondRun",
+      "find": "\tif _, err := os.Lstat(path); err == nil {",
+      "replace": "\tif _, err := os.Lstat(path); false && err == nil {",
+      "why": "A record that exists means a transaction was already built under it. The refusal comes before the node is asked and before anything is signed; the exclusive create alone would refuse only after a second funding had been built and signed."
+    },
+    {
+      "id": "cmd-record-readable-by-others",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRecordsThenSendsAndRefusesASecondRun",
+      "find": "\t\treturn atomicfile.WriteFile(path, append(data, '\\n'), 0o600)",
+      "replace": "\t\treturn atomicfile.WriteFile(path, append(data, '\\n'), 0o644)",
+      "why": "The record of a claim holds the secret before the node has the claim. It is a file of its owner alone."
+    },
+    {
+      "id": "cmd-secret-file-readable-by-others",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimReadsTheSecretFromAFileOfItsOwner",
+      "find": "\tif mode := info.Mode().Perm(); mode&0o077 != 0 && runtime.GOOS != \"windows\" {",
+      "replace": "\tif mode := info.Mode().Perm(); false && mode&0o077 != 0 && runtime.GOOS != \"windows\" {",
+      "why": "Whoever reads the secret before the claim is mined can claim on the other chain. A file that others on the host can read is refused, as a private key file is."
+    },
+    {
+      "id": "cmd-secret-refusal-prints-the-file",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimReadsTheSecretFromAFileOfItsOwner",
+      "find": "\tif _, err := hex.Decode(secret[:], digits); err != nil {\n\t\treturn [32]byte{}, errors.New(\"-secret-file: want 64 hexadecimal digits\")",
+      "replace": "\tif _, err := hex.Decode(secret[:], digits); err != nil {\n\t\treturn [32]byte{}, fmt.Errorf(\"-secret-file: %q: %w\", digits, err)",
+      "why": "A file with one wrong character is a secret with a typing error. Its refusal goes to a terminal and often to a log."
+    },
+    {
+      "id": "cmd-input-of-another-script",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRefusesAnInputThatIsNotTheCallersOwn",
+      "find": " || out.ScriptPubKey.Hex != hex.EncodeToString(script) {",
+      "replace": " || len(out.ScriptPubKey.Hex) != len(hex.EncodeToString(script)) {",
+      "why": "The input is signed as an output of the caller's address. An output of another script is signed over a script the node does not hold, recorded as a funding and refused."
+    },
+    {
+      "id": "cmd-input-unconfirmed",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRefusesAnInputThatIsNotTheCallersOwn",
+      "find": "\t\tif out == nil || out.Confirmations < 1 || ",
+      "replace": "\t\tif out == nil || ",
+      "why": "A funding that spends an unconfirmed output is undone with it. The contract's depth is counted from a transaction whose own inputs are in the chain."
+    },
+    {
+      "id": "cmd-unknown-outcome-does-not-name-the-record",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestAnUnknownOutcomeNamesTheRecord",
+      "find": "\tif t == nil || errors.Is(err, htlc.ErrRecord) {",
+      "replace": "\tif t == nil || !errors.Is(err, htlc.ErrRecord) {",
+      "why": "After a lost reply the node may hold the transaction. The error says where its bytes are, so the caller sends those again and does not build a second funding."
+    },
+    {
+      "id": "cmd-flag-value-printed",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestArgumentsAreRefusedBeforeAnythingIsOpened",
+      "find": "\t\t\treturn network, p, fmt.Errorf(\"-%s: want 64 hexadecimal digits\", f.name)",
+      "replace": "\t\t\treturn network, p, fmt.Errorf(\"-%s: %q: want 64 hexadecimal digits\", f.name, f.value)",
+      "why": "The hash and the secret are both 64 digits. A secret passed as -hash by mistake is not printed back to the terminal."
+    },
+    {
+      "id": "cmd-node-address-of-the-environment-ignored",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestArgumentsAreRefusedBeforeAnythingIsOpened",
+      "find": "\tif url == \"\" {",
+      "replace": "\tif true {",
+      "why": "A caller whose node listens on another port names it in SOQ_RPC_URL. The default port could be another node's."
+    },
+    {
+      "id": "htlc-find-secret-block-not-held-to-the-one-below",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretGivesNoNegativeAnswerForAChainThatMoved",
+      "find": "\t\tmoved := below != \"\" && block.Previous != below",
+      "replace": "\t\tmoved := false && block.Previous != below",
+      "why": "A reorganisation while the blocks are read can put the claim into a height already read. A block that does not name the one read before it is of another chain, and ErrNoSpend over two chains is no answer."
+    },
+    {
+      "id": "htlc-find-secret-last-block-not-asked-again",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretGivesNoNegativeAnswerForAChainThatMoved",
+      "find": "\t\tif tip != below {",
+      "replace": "\t\tif false && tip != below {",
+      "why": "A reorganisation after the last block was read leaves every block naming the one below it. Only the hash at the last height, asked again, shows it."
+    },
+    {
+      "id": "htlc-find-secret-refund-of-a-replaced-block",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretGivesNoNegativeAnswerForAChainThatMoved",
+      "find": "\t\t\t\t\tmoved = still != hash",
+      "replace": "\t\t\t\t\tmoved = still == \"\"",
+      "why": "A refund in a block that has left the chain says nothing: the chain that replaced it may hold the claim, and the payer would stop looking for the secret."
+    },
+    {
+      "id": "cmd-input-named-twice",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRefusesAnInputNamedTwiceOrACoinbaseBelowMaturity",
+      "find": "\t\tif named[key] {",
+      "replace": "\t\tif false && named[key] {",
+      "why": "An outpoint named twice is counted twice, and the transaction is signed and recorded before the node refuses it."
+    },
+    {
+      "id": "cmd-input-named-twice-in-another-case",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRefusesAnInputNamedTwiceOrACoinbaseBelowMaturity",
+      "find": "\t\tkey := fmt.Sprintf(\"%s:%d\", strings.ToLower(txid), vout)",
+      "replace": "\t\tkey := fmt.Sprintf(\"%s:%d\", txid, vout)",
+      "why": "A node takes a transaction id in either case, so the same outpoint can be named twice with different letters."
+    },
+    {
+      "id": "cmd-coinbase-input-below-maturity",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRefusesAnInputNamedTwiceOrACoinbaseBelowMaturity",
+      "find": "\t\tif out.Coinbase && out.Confirmations < maturity {",
+      "replace": "\t\tif out.Coinbase && out.Confirmations < maturity-1 {",
+      "why": "A coinbase output one block below maturity cannot be spent. The funding would be signed and recorded, and the record's name used up, before the node refuses it."
+    },
+    {
+      "id": "cmd-parser-prints-the-refused-value",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "\tfs.SetOutput(io.Discard) // the parser prints the value it refuses",
+      "replace": "\tfs.SetOutput(e.stderr)",
+      "why": "The flag parser prints the value it refuses. A secret passed as -lock-height by mistake would be on the terminal."
+    },
+    {
+      "id": "cmd-parser-error-returned-with-the-value",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "\t\treturn flagError(fs, err)",
+      "replace": "\t\treturn err",
+      "why": "The parser's error holds the value it refused, and main prints the error."
+    },
+    {
+      "id": "cmd-outpoint-printed-back",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "\t\treturn \"\", 0, fmt.Errorf(\"-%s: want txid:vout\", name)",
+      "replace": "\t\treturn \"\", 0, fmt.Errorf(\"-%s: %q: want txid:vout\", name, s)",
+      "why": "A secret passed as -outpoint or in -inputs by mistake is not printed back."
+    },
+    {
+      "id": "cmd-argument-printed-back",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "\t\treturn errors.New(\"unexpected argument after the flags\")",
+      "replace": "\t\treturn fmt.Errorf(\"unexpected argument after the flags: %q\", fs.Arg(0))",
+      "why": "A secret left after the flags by mistake is not printed back."
+    },
+    {
+      "id": "cmd-amount-printed-back",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "\t\treturn htlc.Terms{}, fmt.Errorf(\"-amount: want a decimal number of SOQ: %w\", types.ErrAmountFormat)",
+      "replace": "\t\treturn htlc.Terms{}, fmt.Errorf(\"-amount: %w\", err)",
+      "why": "The amount parser's error holds the text it refused. A secret passed as -amount by mistake is not printed back."
+    },
+    {
+      "id": "withdraw-batch-address-named-twice",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchRefusesAndRecordsNothing",
+      "find": "\t\tif first, dup := seen[key]; dup {",
+      "replace": "\t\tif first, dup := seen[key]; dup && false {",
+      "why": "A ledger that lists one miner twice has a defect. A batch that pays the address twice hides it and pays the second line too."
+    },
+    {
+      "id": "withdraw-batch-floor-off-by-one",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchRefusesAndRecordsNothing",
+      "find": "if floor := tx.MinOutputValue(script); p.Amount < floor {",
+      "replace": "if floor := tx.MinOutputValue(script); p.Amount < floor-1 {",
+      "why": "An amount one shor under the relay floor is recorded, the builder refuses it, and the whole batch fails for one payee the submission should have named."
+    },
+    {
+      "id": "withdraw-batch-total-unchecked",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchRefusesAndRecordsNothing",
+      "find": "\t\tif total > types.MaxMoney-p.Amount {",
+      "replace": "\t\tif false {",
+      "why": "Two amounts that each pass can sum past MaxMoney, and past int64 with enough of them; the recorded total is then not the sum of what is paid."
+    },
+    {
+      "id": "withdraw-batch-cap-off-by-one",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchRefusesAndRecordsNothing",
+      "find": "if len(payees) == 0 || len(payees) > MaxBatchPayees {",
+      "replace": "if len(payees) == 0 || len(payees) > MaxBatchPayees+1 {",
+      "why": "The cap is what keeps the largest batch inside the node's standard weight; one payee over it is recorded and then refused by the builder."
+    },
+    {
+      "id": "withdraw-batch-accepted-with-no-signer",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchRefusesAndRecordsNothing",
+      "find": "\tif e.BuildSignBatch == nil {\n\t\treturn nil, false,",
+      "replace": "\tif false {\n\t\treturn nil, false,",
+      "why": "A batch recorded by an engine that cannot build it sits Created until someone notices; the caller is told at submission instead."
+    },
+    {
+      "id": "withdraw-batch-selection-without-the-outputs-fee",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestBatchIsBuiltOnceAndASecondProcessSendsNothingNew",
+      "find": "\t\ttarget += tx.BatchFeeAllowance(len(in.Payees), in.FeeRate)",
+      "replace": "\t\ttarget += 0",
+      "why": "A selector budgets the fee of two outputs. Without the allowance a wallet that holds the total and the real fee is selected short, and the batch fails for insufficient funds."
+    },
+    {
+      "id": "withdraw-batch-signer-given-part-of-the-payees",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestBatchIsBuiltOnceAndASecondProcessSendsNothingNew",
+      "find": "rawHex, txid, err = e.BuildSignBatch(ctx, inputs, slices.Clone(in.Payees), in.FeeRate)",
+      "replace": "rawHex, txid, err = e.BuildSignBatch(ctx, inputs, slices.Clone(in.Payees[:1]), in.FeeRate)",
+      "why": "The transaction must pay every recorded payee. A signer handed fewer builds a transaction the intent records as the whole batch."
+    },
+    {
+      "id": "withdraw-batch-stored-total-unchecked",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestBuildChecksTheStoredBatch",
+      "find": "\t\tif err == nil && total != in.Amount {",
+      "replace": "\t\tif err == nil && false {",
+      "why": "The selector is asked for the recorded amount. A record whose amount is not the sum of its payees selects for one figure and pays another."
+    },
+    {
+      "id": "withdraw-batch-stored-payees-unchecked",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestBuildChecksTheStoredBatch",
+      "find": "\t\ttotal, err := e.checkPayees(in.ID, in.Payees)\n",
+      "replace": "\t\ttotal, err := in.Amount, error(nil)\n",
+      "why": "Build is the transition that signs. A record written by another engine, or changed in the store, is signed as it stands unless the rules of the submission are applied to it again."
+    },
+    {
+      "id": "withdraw-batch-resubmit-ignores-the-payees",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchIsIdempotentAndConflictSafe",
+      "find": "\tif !samePayees(existing.Payees, payees) || existing.Amount != total || existing.FeeRate != feeRate {",
+      "replace": "\tif existing.Amount != total || existing.FeeRate != feeRate {",
+      "why": "An id reused for other payees with the same total is answered as the same batch, and the caller believes the second set was paid."
+    },
+    {
+      "id": "withdraw-batch-resubmit-ignores-the-amounts",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchIsIdempotentAndConflictSafe",
+      "find": "\t\tif !strings.EqualFold(a[i].Address, b[i].Address) || a[i].Amount != b[i].Amount {",
+      "replace": "\t\tif !strings.EqualFold(a[i].Address, b[i].Address) {",
+      "why": "The same payees with value moved between two of them is another payment under the same total."
+    },
+    {
+      "id": "withdraw-single-submit-accepts-a-batch-id",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchIsIdempotentAndConflictSafe",
+      "find": "\tif len(existing.Payees) != 0 || !strings.EqualFold(existing.Address, address)",
+      "replace": "\tif !strings.EqualFold(existing.Address, address) && existing.Address != \"\"",
+      "why": "A batch record has no address. A single withdrawal submitted under its id and total would be answered as already registered."
+    },
+    {
+      "id": "withdraw-batch-returned-intent-shares-the-record",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchIsIdempotentAndConflictSafe",
+      "find": "\t\tout.Payees = slices.Clone(in.Payees)\n",
+      "replace": "",
+      "why": "A store that keeps the record by reference shares the payee slice with the caller, so an edit of the returned intent changes whom Build pays."
+    },
+    {
+      "id": "tx-batch-floor-off-by-one",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchRefusals",
+      "find": "if floor := MinOutputValue(o.ScriptPubKey); o.Value < floor {",
+      "replace": "if floor := MinOutputValue(o.ScriptPubKey); o.Value < floor-1 {",
+      "why": "An output one shor under the relay floor makes the whole transaction non-standard, and no payee in it is paid."
+    },
+    {
+      "id": "tx-batch-cap-off-by-one",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchRefusals",
+      "find": "\tif len(outputs) == 0 || len(outputs) > MaxBatchOutputs {",
+      "replace": "\tif len(outputs) == 0 || len(outputs) > MaxBatchOutputs+1 {",
+      "why": "The documented weight and fee of the largest batch hold for MaxBatchOutputs recipients, not one more."
+    },
+    {
+      "id": "tx-batch-total-unchecked",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchRefusals",
+      "find": "\t\tif total > MaxMoney-o.Value {",
+      "replace": "\t\tif false {",
+      "why": "Outputs that each pass can sum past MaxMoney, which the node refuses, and past int64, where the change is computed from a wrapped total."
+    },
+    {
+      "id": "tx-batch-fee-not-deducted-from-the-change",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchPaysEveryRecipientExactlyInOrder",
+      "find": "\tchange := totalInput - total - fee",
+      "replace": "\tchange := totalInput - total",
+      "why": "The change takes the whole remainder and the transaction pays no fee, so no node relays it."
+    },
+    {
+      "id": "tx-batch-last-recipient-dropped",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchPaysEveryRecipientExactlyInOrder",
+      "find": "\ttx.Outputs = tx.Outputs[:len(outputs)]",
+      "replace": "\ttx.Outputs = tx.Outputs[:len(outputs)-1]",
+      "why": "The measurement placeholder is removed by truncating the outputs; one too many removes the last payee, whose amount goes to the change."
+    },
+    {
+      "id": "tx-batch-change-floor-off-by-one",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchChangeAtTheRelayFloor",
+      "find": "\tif change >= MinOutputValue(changeScriptPubKey) {",
+      "replace": "\tif change > MinOutputValue(changeScriptPubKey) {",
+      "why": "A remainder exactly at the floor is a spendable output; folding it into the fee gives it away."
+    },
+    {
+      "id": "tx-batch-one-shor-short-accepted",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchChangeAtTheRelayFloor",
+      "find": "\tif change < 0 {",
+      "replace": "\tif change < -1 {",
+      "why": "Inputs one shor short of the total and the fee build a transaction that pays less fee than was measured, under the floor the margin exists to clear."
+    },
+    {
+      "id": "tx-batch-allowance-counts-one-output-too-many",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestLargestBatchIsStandardAndTheAllowanceIsExact",
+      "find": "\tvbytes := int64(recipients-1) * (EstimatedOutputWeight / 4)",
+      "replace": "\tvbytes := int64(recipients) * (EstimatedOutputWeight / 4)",
+      "why": "The allowance is the fee of the outputs beyond the one a selector already budgets. Counting that one again asks a wallet for funds the batch does not need."
+    },
+    {
+      "id": "tx-batch-signed-but-not-verified",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBuildSignedBatchVerifiesEveryInput",
+      "find": "\tif err := t.VerifyAll(); err != nil {\n\t\treturn nil, err\n\t}\n\treturn t, nil\n}\n\n// BuildAndSignBatch",
+      "replace": "\treturn t, nil\n}\n\n// BuildAndSignBatch",
+      "why": "A signer that returns a signature over another digest, or the wrong key, produces a batch the node refuses; the builder says so before the bytes are persisted."
+    },
+    {
+      "id": "tx-batch-allowance-omits-the-output-count-bytes",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchFeeAllowanceFundsTheBatchAtEverySize",
+      "find": "\tif recipients+1 >= 0xfd {",
+      "replace": "\tif false {",
+      "why": "From 252 recipients the output count takes three bytes. A selector that budgets the fee exactly is two vBytes short, the builder refuses the inputs, and a funded batch fails."
+    },
+    {
+      "id": "tx-batch-allowance-count-boundary-off-by-one",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchFeeAllowanceFundsTheBatchAtEverySize",
+      "find": "\tif recipients+1 >= 0xfd {",
+      "replace": "\tif recipients+1 > 0xfd {",
+      "why": "The count grows at 253 outputs, which is 252 recipients and the change. One later leaves exactly that batch two vBytes short."
+    },
+    {
+      "id": "tx-batch-output-with-no-script",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchRefusals",
+      "find": "\t\tif len(o.ScriptPubKey) == 0 {",
+      "replace": "\t\tif false {",
+      "why": "An output with an empty script passes the relay floor and the node accepts it. Nobody holds a key for it."
+    },
+    {
+      "id": "tx-batch-change-with-no-script",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchRefusals",
+      "find": "\tif len(changeScriptPubKey) == 0 {",
+      "replace": "\tif false {",
+      "why": "A caller that passes no change script sends the remainder of its inputs to an empty script."
+    },
+    {
+      "id": "withdraw-store-shares-payees-with-the-caller",
+      "file": "withdraw/store.go",
+      "package": "./withdraw",
+      "test": "TestStoresShareNoPayeesOrInputsWithTheCaller",
+      "find": "\tcp.Payees = slices.Clone(in.Payees)\n",
+      "replace": "",
+      "why": "A caller that edits an intent a store handed out changes the stored payees with no Update, and Build signs a payment to them under the original id."
+    },
+    {
+      "id": "withdraw-store-shares-inputs-with-the-caller",
+      "file": "withdraw/store.go",
+      "package": "./withdraw",
+      "test": "TestStoresShareNoPayeesOrInputsWithTheCaller",
+      "find": "\tcp.Inputs = slices.Clone(in.Inputs)\n",
+      "replace": "",
+      "why": "The inputs of a record are what Recover marks spent again. A caller's edit of a returned intent must not reach them."
+    },
+    {
+      "id": "withdraw-batch-fee-rate-unbounded",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchRefusesAndRecordsNothing",
+      "find": "\tif feeRate > tx.MaxFeeRateShorsPerVB {",
+      "replace": "\tif false {",
+      "why": "The fee allowance multiplies the rate by the payee count. An unbounded rate wraps it, and the selector is asked for a wrong target."
+    },
+    {
+      "id": "withdraw-attempts-before-build-count-as-sent",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestBatchThatWaitedBeforeBuildFailsOnAFirstRejection",
+      "find": "\tin.State, in.BuildAttempts = StateBuilt, in.Attempts",
+      "replace": "\tin.State = StateBuilt",
+      "why": "An intent that waited while Created has sent nothing. Counting those attempts as sends holds its inputs for an operator when the node refuses the first send."
+    },
+    {
+      "id": "withdraw-batch-store-written-as-version-one",
+      "file": "withdraw/store.go",
+      "package": "./withdraw",
+      "test": "TestFileStoreWithABatchIsVersionTwo",
+      "find": "\t\t\treturn batchFileVersion\n",
+      "replace": "\t\t\treturn 1\n",
+      "why": "A release from before batches opens a version 1 file and writes every batch back without its payees. Version 2 is what makes it refuse."
+    },
+    {
+      "id": "withdraw-batch-stored-fee-rate-unchecked",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestBuildChecksTheStoredBatch",
+      "find": "\t\tif err == nil && (in.FeeRate <= 0 || in.FeeRate > tx.MaxFeeRateShorsPerVB) {",
+      "replace": "\t\tif err == nil && false {",
+      "why": "The allowance multiplies the stored rate before any signer sees it. A record whose rate was not set by SubmitBatch asks the selector for a wrong target and reserves inputs for it."
+    },
+    {
+      "id": "resilience-batch-refusals-count-as-systemic",
+      "file": "resilience/circuit_breaker.go",
+      "package": "./resilience",
+      "test": "TestRecordResultIgnoresPerRequestErrors",
+      "find": "\ttx.ErrNoOutputs, tx.ErrTooHeavy, tx.ErrEmptyScript,\n",
+      "replace": "",
+      "why": "A batch the builder refuses is a fact about that batch. Counted as systemic, three of them open the breaker and stop every other payment."
+    },
+    {
+      "id": "htlc-claim-sends-on-the-first-read-alone",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record",
+      "replace": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; false && left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record",
+      "why": "The signer and the record are not bounded in time. A claim sent on the tip read before them can reach the network at or past the lock height, where the refund is valid and the secret is public."
+    },
+    {
+      "id": "htlc-claim-second-read-one-block-late",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "- info.Blocks; left < depth+inclusion {\n\t\treturn t,",
+      "replace": "- info.Blocks; left < depth+inclusion-1 {\n\t\treturn t,",
+      "why": "The second read holds the claim to the same margin as the first. One block late, a claim goes out with one block fewer than the depth between it and the lock height."
+    },
+    {
+      "id": "htlc-claim-second-read-before-the-record",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n",
+      "replace": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n",
+      "why": "The record is the last step that takes time. A second read made before it does not see a tip that moves while the record is written."
+    },
+    {
+      "id": "htlc-claim-second-read-of-a-node-that-is-behind",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t,",
+      "replace": "\tinfo, err := node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn t,",
+      "why": "A node behind its headers, or on another chain, reports a tip below the real one, which reads as a margin that holds. The second read refuses such a node as the first does."
+    },
+    {
+      "id": "htlc-claim-failed-second-read-is-not-the-margin-error",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)",
+      "replace": "\t\treturn t, err",
+      "why": "After a read that failed the margin is not known to hold. The caller tells a claim that was held back from a broadcast that failed by ErrLockTooNear, and sends the recorded bytes again only after the latter."
+    },
+    {
+      "id": "cmd-claim-held-back-is-told-to-send-again",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimHeldBackAfterTheRecordSaysNothingWasSent",
+      "find": "\tif errors.Is(err, htlc.ErrLockTooNear) {",
+      "replace": "\tif false && errors.Is(err, htlc.ErrLockTooNear) {",
+      "why": "A claim held back after the record was not sent, and its bytes show the secret at a tip from which the refund can win. The text for an unknown outcome tells the caller to send them."
+    },
+    {
+      "id": "htlc-find-secret-reads-a-spend-without-witness-as-a-refund",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSecretNamesASpendPrintedWithoutItsWitness",
+      "find": "\t\t\t\tif len(in.Witness) == 0 {",
+      "replace": "\t\t\t\tif false && len(in.Witness) == 0 {",
+      "why": "A node that has discarded the witness data of a block prints a mined claim with no items. Read as a witness that shows no secret, the claim is reported as a refund."
+    },
+    {
+      "id": "htlc-output-read-under-any-spelling-of-the-id",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAnOutpointIdIsSixtyFourHexadecimalDigitsWhereverAnOutputIsRead",
+      "find": "\tif err := outpointID(txid); err != nil {\n\t\treturn nil, err\n\t}\n\tout, err := node.GetTxOut(ctx, txid, vout, true)",
+      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, true)",
+      "why": "A node reads 0x before an id and characters after it as the id alone. Audit then passes and returns an id the builders and FindSecret refuse."
+    },
+    {
+      "id": "htlc-terms-take-an-amount-no-claim-spends",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
+      "find": "\tif t.Amount < MinAmount {",
+      "replace": "\tif false && t.Amount < MinAmount {",
+      "why": "An output below MinAmount is funded and then spent by no claim of the package: the claim would leave its one output below the relay floor. A refund takes it back from 418,500 shors up."
+    },
+    {
+      "id": "htlc-min-amount-one-shor-low",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
+      "find": "const MinAmount = 419_300",
+      "replace": "const MinAmount = 419_299",
+      "why": "MinAmount is the least value BuildClaim takes at the least relay fee rate. One shor lower, the terms pass an amount whose claim the builder refuses."
+    },
+    {
+      "id": "htlc-min-amount-one-shor-high",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
+      "find": "const MinAmount = 419_300",
+      "replace": "const MinAmount = 419_301",
+      "why": "The constant is pinned from both sides: one shor higher, the terms refuse an amount a claim can spend."
+    },
+    {
+      "id": "rpc-null-height-read-as-zero",
+      "file": "rpc/client.go",
+      "package": "./htlc",
+      "test": "TestAHeightPrintedAsNullIsNoActivationHeight",
+      "find": "\t\tif height != nil {\n\t\t\theights[name] = *height\n\t\t}",
+      "replace": "\t\tif height == nil {\n\t\t\theight = new(int64)\n\t\t}\n\t\theights[name] = *height",
+      "why": "A height printed as null and read as 0 is the height of a deployment active from genesis. Fund then signs and sends on a node that reports no height."
+    },
+    {
+      "id": "cmd-record-looked-at-under-another-spelling",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheRecordAndTheSecretFileAreOneFileUnderEverySpelling",
+      "find": "\tpath = filepath.Clean(path) // one spelling for the look, the create and the write\n\tif _, err := os.Lstat(path); err == nil {",
+      "replace": "\tgiven := path\n\tpath = filepath.Clean(path)\n\tif _, err := os.Lstat(given); err == nil {",
+      "why": "Through a symbolic link followed by .. the path as given and the cleaned path are two files. A look at one and a create at the other refuses a record that exists only after the keystore has signed."
+    },
+    {
+      "id": "cmd-secret-file-mode-read-under-another-spelling",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheRecordAndTheSecretFileAreOneFileUnderEverySpelling",
+      "find": "\tpath = filepath.Clean(path) // one spelling for the look and the read\n\tinfo, err := os.Stat(path)",
+      "replace": "\tgiven := path\n\tpath = filepath.Clean(path)\n\tinfo, err := os.Stat(given)",
+      "why": "The mode is the check that others cannot read the secret. Read at one file while the bytes come from another, it passes a file that others can read."
+    },
+    {
+      "id": "cmd-result-line-error-is-bare",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestAResultLineThatCannotBeWrittenNamesTheSentTransaction",
+      "find": "\t\treturn fmt.Errorf(\"the node took transaction %s, recorded in %s, and the result line could not be written: %w; build no second one\", t.TxID(), path, err)",
+      "replace": "\t\treturn err",
+      "why": "The step fails with status 1 after the node took the transaction. An error that names neither the transaction nor the record reads as a refusal, and a caller funds a second time."
+    },
+    {
+      "id": "cmd-secret-file-refusal-prints-the-path",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "\tinfo, err := os.Stat(path)\n\tif err != nil {\n\t\treturn secret, fmt.Errorf(\"-secret-file: %w\", withoutPath(err))",
+      "replace": "\tinfo, err := os.Stat(path)\n\tif err != nil {\n\t\treturn secret, fmt.Errorf(\"-secret-file: %w\", err)",
+      "why": "The secret passed in place of its file's name is a path that does not exist, and the file error holds the path."
+    },
+    {
+      "id": "cmd-secret-file-mode-refusal-prints-the-path",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimReadsTheSecretFromAFileOfItsOwner",
+      "find": "fmt.Errorf(\"-secret-file: the file has mode %04o, open to others; want 0600\", mode)",
+      "replace": "fmt.Errorf(\"-secret-file: %s has mode %04o, open to others; want 0600\", path, mode)",
+      "why": "No refusal of -secret-file holds its value: the flag is the one a secret is most likely passed to by mistake."
+    },
+    {
+      "id": "htlc-audit-coinbase-needs-maturity-and-not-the-depth",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditHoldsACoinbaseOutputToTheDepthAndToItsNetworksMaturity",
+      "find": "\t\tneed = max(need, maturity)",
+      "replace": "\t\tneed = maturity",
+      "why": "A coinbase output at maturity is spendable and no deeper than that. Under terms with a depth above the maturity it is below the depth both parties agreed."
+    },
+    {
+      "id": "htlc-audit-coinbase-held-to-mainnets-maturity",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditHoldsACoinbaseOutputToTheDepthAndToItsNetworksMaturity",
+      "find": "\t\tmaturity := network.CoinbaseMaturity\n\t\tif maturity <= 0 {",
+      "replace": "\t\tmaturity := types.Mainnet.CoinbaseMaturity\n\t\tif maturity <= 0 {",
+      "why": "The maturity is the network's. Mainnet's figure on regtest refuses an output the node lets its owner spend."
+    },
+    {
+      "id": "htlc-claim-audits-at-the-floor",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesBeforeTheSignerIsAsked",
+      "find": "\tfunded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion)",
+      "replace": "\tfunded, err := audit(ctx, node, party.Network, terms, MinDepth(terms.Amount), script, txid, vout, depth+inclusion)",
+      "why": "A party that agreed a depth above the floor shows the secret only on a funding that deep. Audited at the floor, the claim goes out on a shallower one."
+    },
+    {
+      "id": "cmd-claim-drops-the-depth",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestEveryCommandPassesOnARefusal",
+      "find": "\tt, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,",
+      "replace": "\tterms.Depth = 0\n\tt, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,",
+      "why": "-depth is the caller's own floor for the claim. Dropped, the claim is sent on a funding below it."
+    },
+    {
+      "id": "cmd-input-value-is-not-the-nodes",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked",
+      "find": "types.UTXO{TxID: txid, Vout: vout, Value: out.Value, Address: addr})",
+      "replace": "types.UTXO{TxID: txid, Vout: vout, Value: out.Value + 1, Address: addr})",
+      "why": "The signature of an input commits to its value. A value that is not the node's is signed, recorded and refused by the node."
+    },
+    {
+      "id": "cmd-claim-drops-the-fee-rate",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked",
+      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)",
+      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate}, o.inclusion, record)",
+      "why": "A claim does not signal replacement, so the fee it starts with is the fee it has. The rate the caller named for the blocks left is the one that is paid."
+    },
+    {
+      "id": "cmd-refund-drops-the-fee-rate",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked",
+      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)",
+      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate}, record)",
+      "why": "The refund pays the rate the caller named."
+    },
+    {
+      "id": "cmd-node-user-and-password-exchanged",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestArgumentsAreRefusedBeforeAnythingIsOpened",
+      "find": "\treturn e.dial(url, e.getenv(\"SOQ_RPC_USER\"), e.getenv(\"SOQ_RPC_PASSWORD\"), network)",
+      "replace": "\treturn e.dial(url, e.getenv(\"SOQ_RPC_PASSWORD\"), e.getenv(\"SOQ_RPC_USER\"), network)",
+      "why": "The node's user and password reach the client as the environment names them."
+    },
+    {
+      "id": "cmd-lock-height-cut-to-32-bits",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestArgumentsAreRefusedBeforeAnythingIsOpened",
+      "find": "\tif o.lockHeight > math.MaxUint32 {",
+      "replace": "\tif false && o.lockHeight > math.MaxUint32 {",
+      "why": "A lock height above 32 bits cut to its low bits is another contract: 4294967297 becomes the lock height 1."
+    },
+    {
+      "id": "cmd-dial-takes-a-remote-node",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestDialHoldsTheClientToTheNetwork",
+      "find": "\tc.Network = network\n\treturn c",
+      "replace": "\tc.Network = network\n\tc.AllowRemote = true\n\treturn c",
+      "why": "The node's answers are taken as given because the node is the caller's own, on this machine."
+    },
+    {
+      "id": "cmd-claim-error-after-the-record-is-bare",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestAnUnknownOutcomeNamesTheRecord",
+      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
+      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)\n\tif err != nil {\n\t\treturn err",
+      "why": "After an unknown outcome the record holds the one copy of a claim the node may have. The error names it."
+    },
+    {
+      "id": "cmd-refund-error-after-the-record-is-bare",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestAnUnknownOutcomeNamesTheRecord",
+      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
+      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)\n\tif err != nil {\n\t\treturn err",
+      "why": "After an unknown outcome the record holds the one copy of a refund the node may have. The error names it."
+    },
+    {
+      "id": "cmd-secret-file-of-its-group-is-read",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimReadsTheSecretFromAFileOfItsOwner",
+      "find": "mode&0o077 != 0 && runtime.GOOS",
+      "replace": "mode&0o007 != 0 && runtime.GOOS",
+      "why": "The secret file is its owner's alone. A file the group can read is refused like one everyone can."
+    },
+    {
+      "id": "cmd-secret-file-others-can-write-is-read",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimReadsTheSecretFromAFileOfItsOwner",
+      "find": "mode&0o077 != 0 && runtime.GOOS",
+      "replace": "mode&0o004 != 0 && runtime.GOOS",
+      "why": "Every bit of the group and of others refuses the file, the write bits among them."
+    },
+    {
+      "id": "cmd-range-refusal-of-the-parser-is-not-named",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestArgumentsAreRefusedBeforeAnythingIsOpened",
+      "find": "\t\tcase strings.HasSuffix(msg, refused+\"parse error\"), strings.HasSuffix(msg, refused+\"value out of range\"):",
+      "replace": "\t\tcase strings.HasSuffix(msg, refused+\"parse error\"):",
+      "why": "A number out of range is refused under the name of its flag, as one that does not parse is."
+    },
+    {
+      "id": "rpc-height-that-is-no-integer-fails-the-reply",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestNoFormOfTheActivationHeightsFailsTheReply",
+      "find": "\t\tif json.Unmarshal(raw, &height) != nil {\n\t\t\tcontinue\n\t\t}\n",
+      "replace": "\t\tif err := json.Unmarshal(raw, &height); err != nil {\n\t\t\treturn err\n\t\t}\n",
+      "why": "GetBlockchainInfo decodes the whole reply, and RequireSynced and RequireChain read it. An error for one height stops the deposit and withdrawal paths of a caller that never asks for a height."
+    },
+    {
+      "id": "rpc-member-that-is-no-object-fails-the-reply",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestNoFormOfTheActivationHeightsFailsTheReply",
+      "find": "\tif json.Unmarshal(data, &printed) != nil || printed == nil {\n\t\t*h = nil\n\t\treturn nil\n\t}",
+      "replace": "\tif err := json.Unmarshal(data, &printed); err != nil {\n\t\treturn err\n\t}\n\tif printed == nil {\n\t\t*h = nil\n\t\treturn nil\n\t}",
+      "why": "A member printed as an array or a string says nothing about a height. As an error it fails every function that reads the reply for the chain and the synchronisation."
+    },
+    {
+      "id": "rpc-unreadable-height-read-as-zero",
+      "file": "rpc/client.go",
+      "package": "./htlc",
+      "test": "TestAHeightTheClientCannotReadIsNoActivationHeight",
+      "find": "\t\tif json.Unmarshal(raw, &height) != nil {\n\t\t\tcontinue\n\t\t}\n",
+      "replace": "\t\t_ = json.Unmarshal(raw, &height)\n",
+      "why": "A height the decoder cannot read leaves a zero behind. Kept, it is the height of a deployment active from genesis, and Fund signs and sends on a node whose height is unknown."
+    },
+    {
+      "id": "rpc-null-height-drops-every-height",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestNoFormOfTheActivationHeightsFailsTheReply",
+      "find": "\t\tif height != nil {\n\t\t\theights[name] = *height\n\t\t}\n",
+      "replace": "\t\tif height == nil {\n\t\t\t*h = nil\n\t\t\treturn nil\n\t\t}\n\t\theights[name] = *height\n",
+      "why": "A null height leaves out its own name. The names printed beside it keep their heights."
+    },
+    {
+      "id": "rpc-a-hashrate-below-zero-is-taken",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetNetworkHashPSRefusesAReplyThatIsNoRate",
+      "find": "if rate == nil || *rate < 0 {",
+      "replace": "if rate == nil {",
+      "why": "A rate below zero is no rate. Passed on, it is compared with half of another as though the node had measured it."
+    },
+    {
+      "id": "rpc-two-active-chain-tips-are-taken",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetChainTipsRefusesAReplyItCannotReadWhole",
+      "find": "if active != 1 {",
+      "replace": "if active < 1 {",
+      "why": "A node follows one chain. A reply with two active tips does not say which, and every branch is measured against it."
+    },
+    {
+      "id": "rpc-a-chain-tip-below-zero-is-taken",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetChainTipsRefusesAReplyItCannotReadWhole",
+      "find": "p.Status == nil || *p.Height < 0 || *p.BranchLen < 0 {",
+      "replace": "p.Status == nil {",
+      "why": "A height or a length below zero is not the node's. Taken, the fork point computed from them is a block that does not exist."
+    },
+    {
+      "id": "rpc-a-chainwork-of-zero-is-taken",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetChainWorkRefusesAReplyWithoutAPositiveWork",
+      "find": "if !ok || work.Sign() <= 0 {",
+      "replace": "if !ok || work.Sign() < 0 {",
+      "why": "Every chain carries work. A zero would make every other chain the heavier one."
+    },
+    {
+      "id": "rpc-a-block-off-the-best-blocks-chain-gives-a-count",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestTxConfirmationsRefusesABlockOffTheBestBlocksChain",
+      "find": "if hash != tx.BlockHash {",
+      "replace": "if hash == \"\" {",
+      "why": "The end of the walk is what shows the transaction's block is on the best block's chain. Without it a block on a branch the best block does not hold gets the count the two heights give."
+    },
+    {
+      "id": "rpc-the-walk-stops-a-block-short",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestTxConfirmationsPairsTheCountWithTheBestBlockWhenTheWalkEndsAtTheBlock",
+      "find": "for h := info.Blocks; h > height; h-- {",
+      "replace": "for h := info.Blocks; h > height+1; h-- {",
+      "why": "The walk must stop at the height of the transaction's block. A block short, it compares the block above it, and a block on the chain gets no count."
+    },
+    {
+      "id": "rpc-the-count-is-one-too-many",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestTxConfirmationsPairsTheCountWithTheBestBlockWhenTheWalkEndsAtTheBlock",
+      "find": "return info.Blocks - height + 1, info.BestBlockHash, nil",
+      "replace": "return info.Blocks - height + 2, info.BestBlockHash, nil",
+      "why": "The block that holds the transaction is its first confirmation and the best block its last. One more would take a sweep off the list a block before the horizon."
+    },
+    {
+      "id": "rpc-a-block-the-node-reports-off-its-chain-is-walked",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestTxConfirmationsPairsTheCountWithTheBestBlockWhenTheWalkEndsAtTheBlock",
+      "find": "if offChain {",
+      "replace": "if offChain && false {",
+      "why": "A block the node reports off its active chain gets 0 with no walk. Walked, a sweep whose block left the chain costs one more header read with every block mined, for as long as it stays on the list."
+    },
+    {
+      "id": "htlc-claim-second-read-only-with-a-record",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n",
+      "replace": "\tif record != nil {\n\t\tinfo, err := chain(ctx, node, party.Network)\n\t\tif err != nil {\n\t\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t\t}\n\t\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t\t}\n\t}\n",
+      "why": "The signer is not bounded in time either. A caller that sets no record gets the second read all the same."
+    },
+    {
+      "id": "htlc-claim-broadcasts-under-another-id",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimBuildsOnTheNodesValue",
+      "find": "\t_, err = node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\treturn t, err\n}",
+      "replace": "\t_, err = node.Broadcast(ctx, t.SerializeHex(), txid)\n\treturn t, err\n}",
+      "why": "The client resolves a lost reply by the id it is handed. Under the id of the funding it finds that transaction and reports the claim as accepted."
+    },
+    {
+      "id": "cmd-secret-file-bytes-read-under-another-spelling",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheRecordAndTheSecretFileAreOneFileUnderEverySpelling",
+      "find": "\tpath = filepath.Clean(path) // one spelling for the look and the read\n\tinfo, err := os.Stat(path)\n\tif err != nil {\n\t\treturn secret, fmt.Errorf(\"-secret-file: %w\", withoutPath(err))\n\t}\n\tif mode := info.Mode().Perm(); mode&0o077 != 0 && runtime.GOOS != \"windows\" {\n\t\treturn secret, fmt.Errorf(\"-secret-file: the file has mode %04o, open to others; want 0600\", mode)\n\t}\n\tdata, err := os.ReadFile(path)\n",
+      "replace": "\tgiven := path\n\tpath = filepath.Clean(path) // one spelling for the look and the read\n\tinfo, err := os.Stat(path)\n\tif err != nil {\n\t\treturn secret, fmt.Errorf(\"-secret-file: %w\", withoutPath(err))\n\t}\n\tif mode := info.Mode().Perm(); mode&0o077 != 0 && runtime.GOOS != \"windows\" {\n\t\treturn secret, fmt.Errorf(\"-secret-file: the file has mode %04o, open to others; want 0600\", mode)\n\t}\n\tdata, err := os.ReadFile(given)\n",
+      "why": "The mode checked at the cleaned name says nothing about the file the kernel reads the name as. Read from there, a file that others can read passes."
+    },
+    {
+      "id": "cmd-secret-file-read-error-prints-the-path",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimReadsTheSecretFromAFileOfItsOwner",
+      "find": "\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn secret, fmt.Errorf(\"-secret-file: %w\", withoutPath(err))",
+      "replace": "\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn secret, fmt.Errorf(\"-secret-file: %w\", err)",
+      "why": "A file that passes the look can still fail the read, as a directory does. The file error holds the path, and no refusal of -secret-file holds its value."
+    },
+    {
+      "id": "cmd-fund-error-names-the-record-as-given",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestEveryTextNamesTheFileTheRecordIsIn",
+      "find": "\t\treturn recorded(err, t, path)\n\t}\n\treturn e.result(t, path, \"funded",
+      "replace": "\t\treturn recorded(err, t, o.record)\n\t}\n\treturn e.result(t, path, \"funded",
+      "why": "The record of the fund is at the cleaned path. Through a symbolic link followed by .. the flag as given is another file, and a text that names it sends the caller to a file the transaction is not in."
+    },
+    {
+      "id": "cmd-fund-result-names-the-record-as-given",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestEveryTextNamesTheFileTheRecordIsIn",
+      "find": "\treturn e.result(t, path, \"funded",
+      "replace": "\treturn e.result(t, o.record, \"funded",
+      "why": "After a result line that cannot be written the error is all the caller has of a fund the node took. It names the file the record is in."
+    },
+    {
+      "id": "cmd-claim-error-names-the-record-as-given",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestEveryTextNamesTheFileTheRecordIsIn",
+      "find": "\t\treturn recorded(err, t, path)\n\t}\n\treturn e.result(t, path, \"claim %s sent",
+      "replace": "\t\treturn recorded(err, t, o.record)\n\t}\n\treturn e.result(t, path, \"claim %s sent",
+      "why": "The record of the claim is at the cleaned path. Through a symbolic link followed by .. the flag as given is another file, and a text that names it sends the caller to a file the transaction is not in."
+    },
+    {
+      "id": "cmd-claim-result-names-the-record-as-given",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestEveryTextNamesTheFileTheRecordIsIn",
+      "find": "\treturn e.result(t, path, \"claim %s sent",
+      "replace": "\treturn e.result(t, o.record, \"claim %s sent",
+      "why": "After a result line that cannot be written the error is all the caller has of a claim the node took. It names the file the record is in."
+    },
+    {
+      "id": "cmd-refund-error-names-the-record-as-given",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestEveryTextNamesTheFileTheRecordIsIn",
+      "find": "\t\treturn recorded(err, t, path)\n\t}\n\treturn e.result(t, path, \"refund %s sent",
+      "replace": "\t\treturn recorded(err, t, o.record)\n\t}\n\treturn e.result(t, path, \"refund %s sent",
+      "why": "The record of the refund is at the cleaned path. Through a symbolic link followed by .. the flag as given is another file, and a text that names it sends the caller to a file the transaction is not in."
+    },
+    {
+      "id": "cmd-refund-result-names-the-record-as-given",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestEveryTextNamesTheFileTheRecordIsIn",
+      "find": "\treturn e.result(t, path, \"refund %s sent",
+      "replace": "\treturn e.result(t, o.record, \"refund %s sent",
+      "why": "After a result line that cannot be written the error is all the caller has of a refund the node took. It names the file the record is in."
+    },
+    {
+      "id": "cmd-empty-record-cleaned-to-the-working-directory",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestArgumentsAreRefusedBeforeAnythingIsOpened",
+      "find": "\tif o.record == \"\" {\n\t\treturn \"\"\n\t}\n\treturn filepath.Clean(o.record)",
+      "replace": "\treturn filepath.Clean(o.record)",
+      "why": "The empty path cleans to the working directory, which exists. The refusal then says a transaction was already built under it, where no record was named."
+    },
+    {
+      "id": "cmd-empty-secret-file-cleaned-to-the-working-directory",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestArgumentsAreRefusedBeforeAnythingIsOpened",
+      "find": "\tif path == \"\" {\n\t\treturn secret, errors.New(\"-secret-file: name",
+      "replace": "\tif false && path == \"\" {\n\t\treturn secret, errors.New(\"-secret-file: name",
+      "why": "The empty path cleans to the working directory, and the refusal names its mode or says it is a directory, where no secret file was named."
+    },
+    {
+      "id": "cmd-claim-held-back-text-is-for-one-party",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimHeldBackAfterTheRecordSaysNothingWasSent",
+      "find": ". If the other chain already shows the secret, there is nothing to keep private: send those bytes at once with the node's sendrawtransaction\", err, t.TxID(), path)",
+      "replace": "\", err, t.TxID(), path)",
+      "why": "A payee whose secret the other chain already shows loses the output when it leaves the recorded claim unsent. The text for a claim held back says what that party does."
+    },
+    {
+      "id": "electrumx-bounded-list-shorter-than-the-count-accepted",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestABoundedReplyThatDoesNotAddUpIsRefused",
+      "find": "if want := min(total, int64(limit)); listed != want {",
+      "replace": "if want := min(total, int64(limit)); listed > want {",
+      "why": "A list shorter than min(total, limit) leaves out outputs the server could have listed. A caller that sweeps the listed outputs of an address would take the list for the largest of it while the server held back the ones it chose."
+    },
+    {
+      "id": "electrumx-bounded-list-longer-than-the-limit-accepted",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestABoundedReplyThatDoesNotAddUpIsRefused",
+      "find": "if want := min(total, int64(limit)); listed != want {",
+      "replace": "if want := min(total, int64(limit)); listed < want {",
+      "why": "The limit is what bounds the memory one read costs the caller. A server that lists more than was asked for, or more than its own count, is refused whole; accepting it hands the caller a list the two figures do not describe."
+    },
+    {
+      "id": "electrumx-bounded-total-value-below-the-list-accepted",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestABoundedReplyThatDoesNotAddUpIsRefused",
+      "find": "if value < sum || ceilings(extra) > rest {",
+      "replace": "if ceilings(extra) > rest {",
+      "why": "The listed outputs are part of the address, so its value is at least their sum. A total value below it, a negative one included, is a figure a caller would report as the balance of an address whose listed outputs alone are worth more."
+    },
+    {
+      "id": "electrumx-bounded-total-value-above-what-is-left-out-accepted",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestABoundedReplyThatDoesNotAddUpIsRefused",
+      "find": "if value < sum || ceilings(extra) > rest {",
+      "replace": "if value < sum || ceilings(extra) > rest+1 {",
+      "why": "An output left out of the list is worth at most the per-output ceiling, so the value past the listed sum is bounded by the count left out. One ceiling of slack accepts a total value above the list when nothing is left out, which is a balance no output accounts for."
+    },
+    {
+      "id": "electrumx-bounded-ceiling-count-rounds-down",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestABoundedReplyThatDoesNotAddUpIsRefused",
+      "find": "\tif v%types.MaxMoney > 0 {\n\t\tn++\n\t}\n",
+      "replace": "",
+      "why": "The count of outputs needed to hold a value rounds up: one shor past the listed sum needs one output left out. Rounding down accepts any excess below one ceiling with nothing left out."
+    },
+    {
+      "id": "electrumx-bounded-limit-above-the-servers-not-refused",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestListUnspentBoundedRefusesALimitOutsideOneToAThousand",
+      "find": "if limit < 1 || limit > MaxBoundedLimit {",
+      "replace": "if limit < 1 {",
+      "why": "The indexer serves 1 to 1,000 and answers an error for anything else. The client refuses such a limit before a request goes out, so a wrong limit costs no round trip and reads as the caller's error instead of the server's."
+    },
+    {
+      "id": "electrumx-size-refusal-matched-anywhere-in-the-message",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestTheSizeRefusalIsErrReplyTooLargeOnTheAddressRecord",
+      "find": "strings.HasPrefix(e.Message, tooLargePrefix)",
+      "replace": "strings.Contains(e.Message, tooLargePrefix)",
+      "why": "ErrReplyTooLarge tells an operator that no retry ends the failure and the address has to be consolidated. A message that merely carries the phrase is some other error, and matching it sends the operator to consolidate an address that is not over the limit."
+    },
+    {
+      "id": "electrumx-size-refusal-matches-every-sentinel",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestTheSizeRefusalIsErrReplyTooLargeOnTheAddressRecord",
+      "find": "return target == ErrReplyTooLarge && strings.HasPrefix(e.Message, tooLargePrefix)",
+      "replace": "return strings.HasPrefix(e.Message, tooLargePrefix)",
+      "why": "ServerError.Is answers for one sentinel. Answering for every target makes a size refusal match ErrNotConnected as well, which callers read as a lost connection and answer with a reconnect."
+    },
+    {
+      "id": "electrumx-server-error-returned-as-text",
+      "file": "electrumx/conn.go",
+      "package": "./electrumx",
+      "test": "TestTheSizeRefusalIsErrReplyTooLargeOnTheAddressRecord",
+      "find": "return nil, newServerError(in.Error)",
+      "replace": "return nil, fmt.Errorf(\"electrumx error: %s\", string(in.Error))",
+      "why": "The error member reaches the caller as a *ServerError, so errors.Is finds the size refusal through RefreshAll and on the address record. As formatted text the refusal can be told from other failures only by matching the string."
+    },
+    {
+      "id": "electrumx-reply-check-accepts-any-prefix-the-connection-was-checked-against",
+      "file": "electrumx/conn.go",
+      "package": "./electrumx",
+      "test": "TestAReadUnderOnePrefixTakesNoAnswerFromAServerCheckedAgainstAnother",
+      "find": "case c.genesisHRP != hrp:",
+      "replace": "case c.genesisHRP == \"\":",
+      "why": "The genesis gate checks the server against the prefix the client holds when the request goes out. An address the client does not track is checked against the prefix held when the call began, and SetHRP can change it in between. A check that asks only whether the connection was verified returns a stagenet server's outputs under a mainnet address."
+    },
+    {
+      "id": "electrumx-reply-check-accepts-a-reply-of-a-replaced-connection",
+      "file": "electrumx/conn.go",
+      "package": "./electrumx",
+      "test": "TestAReplyIsAcceptedOnlyOnTheCheckOfItsOwnConnectionAndPrefix",
+      "find": "case gen == 0 || c.genesisGen != gen:",
+      "replace": "case gen == 0:",
+      "why": "The record holds one check, of the latest connection verified. Once the connection is replaced the record says nothing about the server an earlier reply came from, so a matching prefix alone would accept a reply from a server the record does not describe."
+    },
+    {
+      "id": "electrumx-reply-check-accepts-the-empty-record",
+      "file": "electrumx/conn.go",
+      "package": "./electrumx",
+      "test": "TestAReplyIsAcceptedOnlyOnTheCheckOfItsOwnConnectionAndPrefix",
+      "find": "case gen == 0 || c.genesisGen != gen:",
+      "replace": "case c.genesisGen != gen:",
+      "why": "A client never checked holds generation 0 and no prefix. Read as a record, that pair equals the pair of a reply with no connection and no prefix, and the one check that guards an untracked address would pass with no server verified."
+    },
+    {
+      "id": "electrumx-bounded-read-checked-against-the-prefix-of-the-moment",
+      "file": "electrumx/bounded.go",
+      "package": "./electrumx",
+      "test": "TestAReadUnderOnePrefixTakesNoAnswerFromAServerCheckedAgainstAnother",
+      "find": "if err := c.replyIsFor(ctx, gen, hrp); err != nil {",
+      "replace": "if err := c.replyIsFor(ctx, gen, c.hrp()); err != nil {",
+      "why": "The address was decoded under one reading of the prefix. Checking the reply against a second reading compares the server with whatever the prefix has become, which is what the gate already did, and the outputs of another network's server come back under the address."
+    },
+    {
+      "id": "electrumx-history-read-checked-against-the-prefix-of-the-moment",
+      "file": "electrumx/client.go",
+      "package": "./electrumx",
+      "test": "TestAReadUnderOnePrefixTakesNoAnswerFromAServerCheckedAgainstAnother",
+      "find": "if err := c.replyIsFor(ctx, gen, hrp); err != nil {",
+      "replace": "if err := c.replyIsFor(ctx, gen, c.hrp()); err != nil {",
+      "why": "GetHistory takes an untracked address as the bounded read does. Checked against a second reading of the prefix, the history of another network's server for the same script comes back under the address."
+    },
+    {
+      "id": "electrumx-tracked-refresh-reply-not-checked-against-its-prefix",
+      "file": "electrumx/client.go",
+      "package": "./electrumx",
+      "test": "TestARefreshOfATrackedAddressTakesNoSetFromAServerCheckedAgainstAnotherPrefix",
+      "find": "if rerr := c.replyIsFor(ctx, gen, hrp); rerr != nil {",
+      "replace": "if rerr := error(nil); rerr != nil {",
+      "why": "The script hash of a tracked address is derived under one reading of the prefix and the gate reads it again. With the tracked set emptied, the prefix changed and the address tracked again during the call, the gate verifies another network's server; unchecked, that server's set for the script is committed under the address."
+    },
+    {
+      "id": "electrumx-tracked-refresh-refusal-leaves-no-record",
+      "file": "electrumx/client.go",
+      "package": "./electrumx",
+      "test": "TestARefreshOfATrackedAddressTakesNoSetFromAServerCheckedAgainstAnotherPrefix",
+      "find": "return c.recordRefreshFailure(addr, gen, seqBefore, ticket, rerr)",
+      "replace": "return rerr",
+      "why": "The refusal goes on the address's record, which is what the deposit monitor reads to skip an address the indexer has not answered for. Returned to the caller alone, the record keeps its last clean verdict and the address is credited from a set that was never refreshed."
+    },
+    {
+      "id": "electrumx-context-ended-at-the-reply-check-recorded-as-a-refusal",
+      "file": "electrumx/client.go",
+      "package": "./electrumx",
+      "test": "TestAContextThatEndsAtTheReplyCheckKeepsTheVerdictOfTheAddress",
+      "find": "if endedErr(rerr) {",
+      "replace": "if false {",
+      "why": "A context that ends while the check of the reply waits for the connection lock says nothing about the indexer. Sent to recordRefreshFailure, it is recorded as the replacement when the reply's connection was replaced meanwhile: the caller gets a lost-connection error in place of its own context's, and an address the server had answered clean carries that error on its record."
+    },
+    {
+      "id": "electrumx-tracked-subscribe-reply-not-checked-against-its-prefix",
+      "file": "electrumx/subscribe.go",
+      "package": "./electrumx",
+      "test": "TestASubscribeOfATrackedAddressTakesNoStatusFromAServerCheckedAgainstAnotherPrefix",
+      "find": "err = c.replyIsFor(ctx, gen, hrp)",
+      "replace": "err = nil",
+      "why": "A status equal to the last one seen marks the address's set current with no listunspent. Unchecked, the status another network's server holds for the script is recorded for the address, and the address reads as subscribed on that server's connection."
+    },
+    {
+      "id": "electrumx-subscribe-reply-of-a-replaced-connection-is-an-error",
+      "file": "electrumx/subscribe.go",
+      "package": "./electrumx",
+      "test": "TestAReplyOfAReplacedConnectionIsHandledAsTheCommitHandlesIt",
+      "find": "if errors.Is(err, ErrNotConnected) {",
+      "replace": "if errors.Is(err, ErrNetworkMismatch) {",
+      "why": "A subscribe reply whose connection was replaced during the call commits nothing and is no error: the next pass subscribes on the live connection. Taken as a failure, every reconnect during a pass puts a lost-connection error on the record of an address the live server has not been asked about, and a refusal for another network's server is returned as success."
+    },
+    {
+      "id": "harness-fake-indexer-bounded-selection-walks-pending-first",
+      "file": "integration/fake_electrumx_test.go",
+      "package": "./integration",
+      "tags": "integration",
+      "test": "TestTheFakeIndexersBoundedSelectionIsTheIndexers",
+      "find": "\tordered := append(confirmed, pending...)\n",
+      "replace": "\tordered := append(pending, confirmed...)\n",
+      "why": "The double answers listunspent_bounded with the indexer's selection, which walks confirmed outputs before pending ones. A double that chooses otherwise hands a scenario a list no server sends, and the scenario's result is believed."
+    },
+    {
+      "id": "tiers-a-deposit-read-at-another-tip-is-passed",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestADepositReadAtATipTheReadingDidNotSeeWaitsForTheNextPass",
+      "find": "\treturn best == \"\" || best != t.tipHash // counted from a tip the reading was not taken at\n",
+      "replace": "\treturn false\n",
+      "why": "The reading is taken once in a pass. A deposit the node reports under a later best block is judged against a chain state the reading never saw, and a branch the node took with that block is in no reading yet."
+    },
+    {
+      "id": "tiers-a-deposit-at-the-horizon-skips-the-tip",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestADepositReadAtATipTheReadingDidNotSeeWaitsForTheNextPass",
+      "find": "\tif t.holdsAtAnyDepth(d.BestBlock) {\n\t\treturn true\n\t}\n\tif d.Confirmations >= types.MaxReorgDepth {\n\t\treturn false\n\t}\n",
+      "replace": "\tif d.Confirmations >= types.MaxReorgDepth {\n\t\treturn false\n\t}\n\tif t.holdsAtAnyDepth(d.BestBlock) {\n\t\treturn true\n\t}\n",
+      "why": "A deposit at 288 confirmations is covered because the reading and its depth are at one tip: a branch that removes it then forks 288 or more below that tip. Read after the depth, the tip rule leaves the top tier to a reading of another tip."
+    },
+    {
+      "id": "tiers-a-deposit-with-no-best-block-is-passed",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestHoldAsksForTheTipOfTheReading",
+      "find": "return best == \"\" || best != t.tipHash",
+      "replace": "return best != t.tipHash",
+      "why": "A deposit that carries no best block is bound to no tip. Beside a reading whose tip has no hash the two would compare equal and the deposit would pass unbound."
+    },
+    {
+      "id": "tiers-the-reading-keeps-no-tip",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestHoldAsksForTheTipOfTheReading",
+      "find": "t.tip, t.tipHash = active.Height, active.Hash",
+      "replace": "t.tip, t.tipHash = active.Height, \"\"",
+      "why": "The tip a reading was taken at is what a deposit's best block is compared with. A reading that keeps none holds every deposit on every pass."
+    },
+    {
+      "id": "deposit-the-deposit-carries-no-best-block",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestADepositReadAtATipTheReadingDidNotSeeWaitsForTheNextPass",
+      "find": "CreditedAt: m.clock(), BestBlock: out.BestBlock,",
+      "replace": "CreditedAt: m.clock(),",
+      "why": "The best block of gettxout is the tip the node counted the depth from. A Deposit without it cannot be bound to a safeguard's reading, and Tiers then credits nothing."
+    },
+    {
+      "id": "tiers-a-credit-is-released-by-the-height-in-its-record",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestACreditedDepositAReorganisationMovedCountsUntilTheNodePutsItPastTheHorizon",
+      "find": "\t\tcase counted[key]: // listed twice, counted once\n",
+      "replace": "\t\tcase d.Height > 0 && active.Height-d.Height+1 > types.MaxReorgDepth: // past the horizon by its record\n\t\tcase counted[key]: // listed twice, counted once\n",
+      "why": "The height in the exchange's record is the one a deposit was credited at. A reorganisation can move the deposit to a later block, and released by the old height it leaves the ceiling while the node has it far inside the horizon."
+    },
+    {
+      "id": "example-one-page-for-both-holds",
+      "file": "examples/exchange_deposit/main.go",
+      "package": "./examples/exchange_deposit",
+      "test": "TestThePageFollowsEachHoldOnItsOwn",
+      "find": "return (paged.Ahead != \"\") != (now.Ahead != \"\") || (paged.Unsettled != \"\") != (now.Unsettled != \"\")",
+      "replace": "return (paged.Ahead != \"\" || paged.Unsettled != \"\") != (now.Ahead != \"\" || now.Unsettled != \"\")",
+      "why": "A branch with more work can appear while the chain is already unsettled. Read as one condition, the two holds give no page when every deposit starts to wait, and none when that ends."
+    },
+    {
+      "id": "tiers-a-reading-is-stamped-when-it-ends",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestAReadingIsAsOldAsItsFirstQuestion",
+      "find": "\tt.readAt = began\n",
+      "replace": "\tbegan = t.clock()\n\tt.readAt = began\n",
+      "why": "A reading is as old as its first question. Stamped when it ends, a reading whose chain tips are older than MaxAge is kept as fresh and decides for another MaxAge."
+    },
+    {
+      "id": "tiers-the-final-mark-is-never-held",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestHoldFinalFollowsTheReadingAndNothingElse",
+      "find": "\treturn t.holdsAtAnyDepth(d.BestBlock)\n",
+      "replace": "\treturn false\n",
+      "why": "The node's count alone does not rule out a branch it took the headers of earlier. Without the hold a credited deposit is marked final beside such a branch and no pass asks about it again."
+    },
+    {
+      "id": "tiers-the-final-mark-waits-on-an-unsettled-chain",
+      "file": "deposit/tiers.go",
+      "package": "./deposit",
+      "test": "TestHoldFinalFollowsTheReadingAndNothingElse",
+      "find": "\treturn t.holdsAtAnyDepth(d.BestBlock)\n",
+      "replace": "\treturn t.holdsAtAnyDepth(d.BestBlock) || t.unsettled != \"\"\n",
+      "why": "An unsettled chain sends the lower tiers to the horizon and holds nothing at it. Held there too, no credited deposit becomes final while a branch stands beside the chain, and the ceiling keeps counting all of them."
+    },
+    {
+      "id": "deposit-the-final-mark-does-not-ask-the-safeguard",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestACreditedDepositIsNotMarkedFinalWhileABranchWithMoreWorkIsKnown",
+      "find": "\t\tif m.holdFinal(d) {\n\t\t\tcontinue\n\t\t}\n",
+      "replace": "",
+      "why": "A deposit the safeguard holds stays pending: rechecked, alarmed if it is gone, and counted. Marked on the count alone, it leaves the watch beside a branch that can still remove it."
+    },
+    {
+      "id": "deposit-a-held-final-mark-stops-the-ones-after-it",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestAHeldFinalMarkDoesNotKeepAnotherDepositFromItsMark",
+      "find": "\t\tif m.holdFinal(d) {\n\t\t\tcontinue\n\t\t}\n",
+      "replace": "\t\tif m.holdFinal(d) {\n\t\t\tbreak\n\t\t}\n",
+      "why": "Each deposit is asked about on its own. One whose depth was counted at another tip would otherwise keep every deposit listed after it from its mark."
+    },
+    {
+      "id": "deposit-the-final-set-does-not-ask-the-safeguard",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestACreditedDepositOutsidePendingEntersTheFinalSetOnlyWhenTheSafeguardPassesIt",
+      "find": "\t\t\t\t\t\tif !m.holdFinal(reported) {\n\t\t\t\t\t\t\tm.markFinal(u.TxID, u.Vout, addr)\n\t\t\t\t\t\t}\n",
+      "replace": "\t\t\t\t\t\t_ = reported\n\t\t\t\t\t\tm.markFinal(u.TxID, u.Vout, addr)\n",
+      "why": "The Monitor's own final set ends every question about an outpoint. Entered on the count alone, a credited deposit outside Pending is asked about no more beside a branch that can still remove it."
+    },
+    {
+      "id": "deposit-the-final-mark-is-given-before-the-reading",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestASafeguardThatCannotReadEndsThePassAfterTheRecheck",
+      "find": "\tif m.Safeguard != nil {\n\t\tif err := m.Safeguard.Refresh(ctx); err != nil {\n\t\t\treturn nil, fmt.Errorf(\"deposit: the safeguard could not read its state: %w\", err)\n\t\t}\n\t}\n\tif err := m.finalise(ctx, deep); err != nil {\n\t\treturn nil, err\n\t}\n",
+      "replace": "\tif err := m.finalise(ctx, deep); err != nil {\n\t\treturn nil, err\n\t}\n\tif m.Safeguard != nil {\n\t\tif err := m.Safeguard.Refresh(ctx); err != nil {\n\t\t\treturn nil, fmt.Errorf(\"deposit: the safeguard could not read its state: %w\", err)\n\t\t}\n\t}\n",
+      "why": "The mark is decided on the reading of the same pass. Given before it, the safeguard answers from the pass before, and a pass whose safeguard reads nothing still marks deposits final."
+    },
+    {
+      "id": "deposit-the-final-question-carries-the-record",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestTheMonitorAsksTheSafeguardBeforeItMarksADepositFinal",
+      "find": "\t\t\tdeep = append(deep, Deposit{TxID: d.TxID, Vout: d.Vout, Address: d.Address, Value: d.Value,\n\t\t\t\tConfirmations: out.Confirmations, BestBlock: out.BestBlock})\n",
+      "replace": "\t\t\tdeep = append(deep, d)\n",
+      "why": "The safeguard compares the tip the node counted the depth from with the tip of its reading. The record carries the depth and the tip of the pass that credited the deposit, which say nothing about now."
+    },
+    {
+      "id": "deposit-the-final-set-question-carries-no-best-block",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestACreditedDepositOutsidePendingEntersTheFinalSetOnlyWhenTheSafeguardPassesIt",
+      "find": "Confirmations: out.Confirmations, BestBlock: out.BestBlock}\n",
+      "replace": "Confirmations: out.Confirmations}\n",
+      "why": "Without the best block the safeguard cannot tell what tip the depth was counted from, and Tiers then holds the mark of every credited deposit outside Pending for good."
+    },
+    {
+      "id": "deposit-a-pending-deposit-is-marked-final-at-the-horizon",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestTheMonitorAsksTheSafeguardBeforeItMarksADepositFinal",
+      "find": "\t\tif out.Confirmations > types.MaxReorgDepth {\n\t\t\tdeep = append(",
+      "replace": "\t\tif out.Confirmations >= types.MaxReorgDepth {\n\t\t\tdeep = append(",
+      "why": "The horizon covers a deposit from 288 confirmations and the watch ends one block later. At 288 the mark would end it a block early."
+    },
+    {
+      "id": "deposit-the-final-set-takes-a-deposit-at-the-horizon",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestACreditedDepositOutsidePendingEntersTheFinalSetOnlyWhenTheSafeguardPassesIt",
+      "find": "if out != nil && out.Confirmations > types.MaxReorgDepth {",
+      "replace": "if out != nil && out.Confirmations >= types.MaxReorgDepth {",
+      "why": "The final set takes an outpoint one block past the horizon, as the ledger's mark does. At 288 the questions about it would end a block early."
+    },
+    {
+      "id": "deposit-a-ledger-that-cannot-mark-final-is-passed-over",
+      "file": "deposit/monitor.go",
+      "package": "./deposit",
+      "test": "TestALedgerThatCannotMarkFinalEndsThePassAfterTheRecheck",
+      "find": "\t\t\tm.alert(AlertLedgerError, \"MarkFinal %s:%d: %v\", d.TxID, d.Vout, err)\n\t\t\treturn err\n",
+      "replace": "\t\t\tm.alert(AlertLedgerError, \"MarkFinal %s:%d: %v\", d.TxID, d.Vout, err)\n\t\t\tcontinue\n",
+      "why": "A final mark the ledger did not record is a failure of the exchange's own book. Passed over, the pass reports success while the book still lists the deposit as pending."
     }
   ]
 }
