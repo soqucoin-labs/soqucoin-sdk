@@ -197,3 +197,19 @@ func TestSecretFromScriptSigReportsATruncatedScript(t *testing.T) {
 		}
 	}
 }
+
+// A scriptSig that ends inside a push after the secret still yields the
+// secret: it proves itself by its hash, whatever follows it.
+func TestSecretFromScriptSigReadsTheSecretBeforeACut(t *testing.T) {
+	v := loadVectors(t)
+	contract := mustHex(t, v.Contract.Script)
+	secret := mustHex(t, v.Contract.Secret)
+	var hash [32]byte
+	copy(hash[:], mustHex(t, v.Contract.SecretHash))
+	honest := testClaimScriptSig(testPush(secret), []byte{0x51}, contract)
+
+	got, err := SecretFromScriptSig(honest[:len(honest)-10], hash)
+	if err != nil || !bytes.Equal(got[:], secret) {
+		t.Fatalf("got %x, %v; want the secret and no error", got, err)
+	}
+}
