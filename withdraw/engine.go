@@ -1322,9 +1322,9 @@ func (e *Engine) inputs(in *Intent) []types.UTXO {
 	return out
 }
 
-// RPCConfirmer implements Confirmer over the node: getrawtransaction verbose
-// (without -txindex the node serves a mined transaction only while one of its
-// outputs is unspent), falling back to gettxout on the first output.
+// RPCConfirmer implements Confirmer over the node. It asks getrawtransaction
+// verbose, then gettxout on output 0. Without -txindex the node may not find
+// a mined transaction whose outputs are all spent.
 type RPCConfirmer struct{ Client *rpc.Client }
 
 // Confirmations implements Confirmer.
@@ -1354,8 +1354,9 @@ func (c RPCConfirmer) Confirmations(ctx context.Context, txid string) (int64, er
 // since a "no" from a node behind its headers would let Abandon free the
 // inputs of a transaction the network has. KnowsTransaction is
 // getrawtransaction, then gettxout on output 0; Unspent is gettxout with the
-// mempool included. Without -txindex a spent-out mined transaction is unknown
-// to the first; the inputs check refuses the abandon.
+// mempool included. Without -txindex KnowsTransaction may not find a mined
+// transaction whose outputs are all spent. The inputs check then refuses the
+// abandon.
 type RPCChain struct{ Client *rpc.Client }
 
 // KnowsTransaction implements Chain.

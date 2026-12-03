@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -57,6 +58,10 @@ func (l *memLedger) MarkFinal(_ context.Context, txid string, vout uint32) error
 	l.final[okey(txid, vout)] = true
 	return nil
 }
+
+// NotFinal makes the book a deposit.Book: it sweeps nothing, so what is not
+// final is what Pending lists.
+func (l *memLedger) NotFinal(ctx context.Context) ([]deposit.Deposit, error) { return l.Pending(ctx) }
 
 // fixture: a node with a funded hot wallet (mature coinbase) and a deposit
 // address, plus the scanner tracking both.
@@ -390,6 +395,15 @@ func TestRefusedInputsNeverReachTheNode(t *testing.T) {
 // inside the horizon (the chain is ~250 blocks tall, the horizon is 288), so
 // the node accepts it, and a coinbase cannot return to the mempool, so the
 // deposit is simply gone.
+//
+// deposit.Tiers reads the same node at each step: nothing held back on the
+// chain as mined, where the best block of a credit is the tip it read; a
+// deposit reported at a tip it has not read held until it reads again; every
+// deposit held while the node keeps a branch with more work than the chain it
+// follows; and the lower tiers sent to the horizon once the chain has passed
+// that branch and it still stands beside it. The final mark of a credited
+// deposit is held in the second and third of those steps, and not in the
+// first or the last.
 func TestReorgRemovingACreditedDepositIsAlarmed(t *testing.T) {
 	f := setup(t)
 	led := newLedger()
@@ -398,6 +412,41 @@ func TestReorgRemovingACreditedDepositIsAlarmed(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("initial credit: %v %+v", err, got)
 	}
+	tiers, err := deposit.NewTiers(f.n.rpc, led, deposit.TierLines{SmallBelow: 1, LargeFrom: 2, Ceiling: types.MaxMoney})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reading := func(step string) deposit.TiersStatus {
+		t.Helper()
+		if err := tiers.Refresh(context.Background()); err != nil {
+			t.Fatalf("%s: Tiers could not read the node: %v", step, err)
+		}
+		st := tiers.Status()
+		if st.Tip != f.n.height() {
+			t.Fatalf("%s: Tiers reads the tip at %d, the node is at %d", step, st.Tip, f.n.height())
+		}
+		return st
+	}
+	// at is a deposit at that many confirmations whose depth the node
+	// reported at its tip of the moment.
+	at := func(txid string, confs int64) deposit.Deposit {
+		t.Helper()
+		best, err := f.n.rpc.GetBlockHash(context.Background(), f.n.height())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return deposit.Deposit{TxID: strings.Repeat(txid, 32), Value: 1, Height: 1, Confirmations: confs, BestBlock: best}
+	}
+	if st := reading("the chain as mined"); st.Ahead != "" || st.Unsettled != "" {
+		t.Fatalf("on the chain as mined Tiers holds back: ahead %q, unsettled %q", st.Ahead, st.Unsettled)
+	}
+	// The node names one tip in gettxout and in getchaintips: the best block
+	// of the Monitor's own credit is the tip Tiers read.
+	deep := at("ab", 400)
+	if got[0].BestBlock != deep.BestBlock || tiers.Hold(deep) || tiers.HoldFinal(deep) {
+		t.Fatalf("the credit carries best block %q, the tip is %q, and Tiers holds a deposit at 400 confirmations there: credit %v, final mark %v",
+			got[0].BestBlock, deep.BestBlock, tiers.Hold(deep), tiers.HoldFinal(deep))
+	}
 	depositBlock, err := f.n.rpc.GetBlockHash(context.Background(), got[0].Height)
 	if err != nil {
 		t.Fatal(err)
@@ -405,7 +454,34 @@ func TestReorgRemovingACreditedDepositIsAlarmed(t *testing.T) {
 	if _, err := f.n.rpc.Call(context.Background(), "invalidateblock", depositBlock); err != nil {
 		t.Fatalf("invalidateblock: %v", err)
 	}
-	f.n.mine(f.hot, int(types.Regtest.CoinbaseMaturity)+10) // a longer chain without the deposit
+	// The node is back at block 5 and still holds the 66 blocks it left, which
+	// it lists as invalid. They extend its tip, so following them would remove
+	// nothing from its chain, and Tiers holds nothing back for them.
+	if st := reading("on the block below the branch"); st.Ahead != "" || st.Unsettled != "" {
+		t.Fatalf("with the branch on top of the tip Tiers holds back: ahead %q, unsettled %q", st.Ahead, st.Unsettled)
+	}
+	// Three blocks on, the branch stands beside the chain and carries more
+	// work than it: every deposit waits, at any depth.
+	f.n.mine(f.hot, 3)
+	// Until Tiers reads again, its reading is of the tip three blocks back,
+	// and a deposit the node reports at the new tip waits for that alone.
+	deep = at("ab", 400)
+	if st := tiers.Status(); st.Ahead != "" || !tiers.Hold(deep) || !tiers.HoldFinal(deep) {
+		t.Fatalf("before the next reading (ahead %q) a deposit reported at a tip Tiers has not read was passed, or marked final", st.Ahead)
+	}
+	if st := reading("beside the longer branch"); !strings.Contains(st.Ahead, "more work") || !tiers.Hold(deep) || !tiers.HoldFinal(deep) {
+		t.Fatalf("with a longer branch beside the chain Tiers reads ahead %q and holds a deposit at 400 confirmations: credit %v, final mark %v",
+			st.Ahead, tiers.Hold(deep), tiers.HoldFinal(deep))
+	}
+	f.n.mine(f.hot, int(types.Regtest.CoinbaseMaturity)+7) // a longer chain without the deposit
+	// The chain has passed the branch, which ends inside the horizon: nothing
+	// is ahead, the chain is unsettled, and only the lower tiers wait.
+	if st := reading("past the branch"); st.Ahead != "" || !strings.Contains(st.Unsettled, "beside the active chain") {
+		t.Fatalf("past the branch Tiers reads ahead %q, unsettled %q", st.Ahead, st.Unsettled)
+	}
+	if tiers.Hold(at("ab", 400)) || tiers.HoldFinal(at("ab", 400)) || !tiers.Hold(at("cd", 10)) {
+		t.Fatal("on the unsettled chain a deposit at 400 confirmations was held or kept from its final mark, or one at 10 was passed")
+	}
 	if err := f.scan.RefreshAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -660,5 +736,138 @@ func TestCancelledBroadcastPaysOnce(t *testing.T) {
 	}
 	if got := rs.GetUTXOs(recipient); len(got) != 1 || got[0].Value != amount {
 		t.Fatalf("recipient has %+v; a cancelled broadcast must never produce a second payment", got)
+	}
+}
+
+// 14. A deposit swept into the hot wallet is final when the sweep is past the
+// horizon. Once the hot wallet spends the sweep's one output, gettxout has
+// nothing of the sweep left to report. TxConfirmations gives its count and the
+// best block it was counted at, and Tiers.HoldFinal answers for that block.
+func TestASweepWhoseOutputsAreAllSpentIsCountedPastTheHorizon(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	depKeys, depAddr := newKey(t)
+	// sendWhole spends one output whole to an address and has the node take it.
+	sendWhole := func(step string, in types.UTXO, to string, signer tx.Signer) *tx.Transaction {
+		t.Helper()
+		spk, err := address.ScriptFor(to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		built, err := tx.BuildSignedSweep([]types.UTXO{in}, spk, types.RecommendedFeeRate, signer)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got, err := f.n.rpc.SendRawTransaction(ctx, built.SerializeHex()); err != nil || got != built.TxID() {
+			t.Fatalf("%s: the node took %q, %v; want %s", step, got, err, built.TxID())
+		}
+		return built
+	}
+	var coin types.UTXO
+	for _, u := range f.scan.GetUTXOs(f.hot) {
+		if u.Height <= 5 { // the first coinbases, past maturity
+			coin = u
+			break
+		}
+	}
+	if coin.TxID == "" {
+		t.Fatal("no mature coinbase in the hot wallet")
+	}
+	dep := sendWhole("the deposit", coin, depAddr, f.hotKeys)
+	f.n.mine(f.hot, 1)
+	sweep := sendWhole("the sweep", types.UTXO{TxID: dep.TxID(), Vout: 0, Value: dep.Outputs[0].Value, Address: depAddr}, f.hot, depKeys)
+	if n, best, err := f.n.rpc.TxConfirmations(ctx, sweep.TxID()); err != nil || n != 0 || best != "" {
+		t.Fatalf("the sweep in the mempool: %d confirmations at %q, %v; want 0 and no best block", n, best, err)
+	}
+	f.n.mine(f.hot, 1)
+	sweptAt := f.n.height()
+	sendWhole("the spend of the sweep", types.UTXO{TxID: sweep.TxID(), Vout: 0, Value: sweep.Outputs[0].Value, Address: f.hot}, f.hot, f.hotKeys)
+	f.n.mine(f.hot, int(types.MaxReorgDepth)-1)
+	if out, err := f.n.rpc.GetTxOut(ctx, sweep.TxID(), 0, true); err != nil || out != nil {
+		t.Fatalf("gettxout on the sweep's one output: %+v, %v; want nothing, the output is spent", out, err)
+	}
+	tiers, err := deposit.NewTiers(f.n.rpc, newLedger(), deposit.TierLines{SmallBelow: 1, LargeFrom: 2, Ceiling: types.MaxMoney})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// counted reads the pair and checks it against the node. Then Tiers takes
+	// its reading, after the count, as the guide asks.
+	counted := func(step string) (int64, string) {
+		t.Helper()
+		n, best, err := f.n.rpc.TxConfirmations(ctx, sweep.TxID())
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		height := f.n.height()
+		tip, err := f.n.rpc.GetBlockHash(ctx, height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != height-sweptAt+1 || best != tip {
+			t.Fatalf("%s: %d confirmations at %s; the sweep is at %d and the tip at %d is %s", step, n, best, sweptAt, height, tip)
+		}
+		if err := tiers.Refresh(ctx); err != nil {
+			t.Fatalf("%s: Tiers could not read the node: %v", step, err)
+		}
+		return n, best
+	}
+	n, best := counted("at the horizon")
+	if n != types.MaxReorgDepth || tiers.HoldFinal(deposit.Deposit{BestBlock: best}) {
+		t.Fatalf("at the horizon: %d confirmations, and HoldFinal holds the tip Tiers read: %v", n, tiers.HoldFinal(deposit.Deposit{BestBlock: best}))
+	}
+	f.n.mine(f.hot, 1)
+	if err := tiers.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The pair read a block ago names a tip that is no longer the node's.
+	if !tiers.HoldFinal(deposit.Deposit{BestBlock: best}) {
+		t.Fatal("HoldFinal passed a best block one block below the tip Tiers read")
+	}
+	if n, best = counted("past the horizon"); n <= types.MaxReorgDepth || tiers.HoldFinal(deposit.Deposit{BestBlock: best}) {
+		t.Fatalf("past the horizon: %d confirmations, and HoldFinal holds the tip Tiers read: %v", n, tiers.HoldFinal(deposit.Deposit{BestBlock: best}))
+	}
+	// In a block off the chain of the best block the sweep has no count and no
+	// best block. Invalidating the block of the coinbase the deposit spends
+	// takes the deposit, the sweep and its spend out of the mempool, and the
+	// txindex still names the sweep's block. A chain mined to another address
+	// then passes the sweep's height, and the node reports the sweep's block
+	// off its active chain.
+	swept, err := f.n.rpc.GetBlockHash(ctx, sweptAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	funded, err := f.n.rpc.GetBlockHash(ctx, coin.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.n.rpc.Call(ctx, "invalidateblock", funded); err != nil {
+		t.Fatalf("invalidateblock: %v", err)
+	}
+	f.n.mine(f.dep, int(sweptAt+2-f.n.height()))
+	if now, err := f.n.rpc.GetBlockHash(ctx, sweptAt); err != nil || now == swept {
+		t.Fatalf("the block at the sweep's height is %s, %v; want another block than the sweep's", now, err)
+	}
+	raw, err := f.n.rpc.Call(ctx, "getrawtransaction", sweep.TxID(), true)
+	if err != nil {
+		t.Fatalf("getrawtransaction: %v", err)
+	}
+	var found struct {
+		BlockHash string `json:"blockhash"`
+	}
+	if err := json.Unmarshal(raw, &found); err != nil || found.BlockHash != swept {
+		t.Fatalf("the node names block %q, %v, for the sweep; want its block off the chain, %s", found.BlockHash, err, swept)
+	}
+	raw, err = f.n.rpc.Call(ctx, "getblockheader", swept, true)
+	if err != nil {
+		t.Fatalf("getblockheader: %v", err)
+	}
+	var printed struct {
+		Confirmations int64 `json:"confirmations"`
+	}
+	if err := json.Unmarshal(raw, &printed); err != nil || printed.Confirmations != -1 {
+		t.Fatalf("the node prints %d confirmations, %v, with the sweep's block; want -1, off its active chain", printed.Confirmations, err)
+	}
+	if n, best, err := f.n.rpc.TxConfirmations(ctx, sweep.TxID()); err != nil || n != 0 || best != "" {
+		t.Fatalf("the sweep in a block off the chain of the best block: %d confirmations at %q, %v; want 0 and no best block", n, best, err)
 	}
 }

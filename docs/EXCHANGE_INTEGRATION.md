@@ -74,24 +74,26 @@ and we would rather you choose than discover it later:
 
 **We recommend Option A, and the software is published:**
 
-> **https://github.com/soqucoin-labs/electrumx**, branch `soqucoin`, tag **`soqucoin-1.19.0-2`** (18 October 2026)
+> **https://github.com/soqucoin-labs/electrumx**, branch `soqucoin`, tag **`soqucoin-1.19.0-3`** (22 November 2026)
 
 Upstream ElectrumX ships no Soqucoin coin definition, so that fork is what you need. It is based on
 a pinned upstream commit rather than tracking `master`, so the entire Soqucoin delta is reviewable
 in one command:
 
 ```bash
-git diff 24865dc..soqucoin-1.19.0-2 -- src/
+git diff 24865dc..soqucoin-1.19.0-3 -- src/
 ```
 
-Roughly 250 lines across five files: the coin definitions (AuxPoW-aware headers), the AuxPoW
+Roughly 550 lines across eight files: the coin definitions (AuxPoW-aware headers), the AuxPoW
 transaction deserializer, asset and visibility derivation from the witness version, UTXO records
-carrying that metadata, and one protocol extension (`get_multi_balance`) for per-asset balances.
+carrying that metadata, and three protocol extensions. `get_multi_balance` answers per-asset balances
+and `listunspent_by_asset` answers the unspent outputs of one asset. `listunspent_bounded` answers at
+most 1,000 outputs of an address that holds many, with a cache of its answers.
 
 You can confirm a clean checkout works before committing any effort to it:
 
 ```bash
-git clone -b soqucoin-1.19.0-2 https://github.com/soqucoin-labs/electrumx && cd electrumx
+git clone -b soqucoin-1.19.0-3 https://github.com/soqucoin-labs/electrumx && cd electrumx
 pip install .
 cd /tmp && python -c "
 from electrumx.lib.coins import Coin
@@ -106,7 +108,26 @@ in that repository documents the configuration. The mainnet coin class carries t
 ElectrumX client refuses a server whose reported genesis is not the chain its addresses belong to.
 Upstream `LICENCE` is unchanged.
 
-Tags name the revisions our own instances run. `soqucoin-1.19.0-2` (18 October 2026) carries the
+Tags name the revisions our own instances run. `soqucoin-1.19.0-3` (22 November 2026) adds
+`blockchain.scripthash.listunspent_bounded`. It answers at most 1,000 of an address's unspent outputs,
+with the count and value of all of them. When the address holds more than the limit asked for, it
+chooses in a fixed order: confirmed outputs largest first, then pending ones largest first. It takes
+a transaction's outputs together when all of them still fit. A transaction with more outputs than the
+places left is passed over, so the list can hold pending outputs while confirmed ones are left out.
+Read `height` on each entry. For an address of 1,000 outputs or more it keeps an answer until the
+next block is indexed or the address changes in the mempool. It may drop an answer sooner to stay
+within its memory.
+
+By default the indexer refuses a reply over 10,000,000 bytes (`MAX_SEND`). An output takes about 160
+bytes of a reply, so it refuses a `listunspent` of more than about 60,000 outputs. The SDK's client
+refreshes a tracked address with `listunspent`, so keep an address under that count by consolidating
+its outputs ([UTXO Consolidation](#utxo-consolidation)). An address over it is refused on every
+refresh. The error matches `electrumx.ErrReplyTooLarge` under `errors.Is`, from `RefreshAll` and on
+the address's record (`LastRefreshOf`). `Client.ListUnspentBounded` reads such an address through
+`listunspent_bounded`: at most 1,000 outputs, with the count and the value of all of them. Its answer
+stays out of the client's cache, so the balance and the coin selector do not see it.
+
+`soqucoin-1.19.0-2` (18 October 2026) carries the
 fix for the reorg undo path: a checkout from before it stops at the first mainnet reorg, height
 7,434, and recovers on restart at the tag with no reindex. A running instance moves to a newer tag
 with a fetch of the tags, a checkout of the tag, a reinstall of the package into the environment its
@@ -131,12 +152,12 @@ SDK reads or broadcasts goes through them.
 
 | | |
 |---|---|
-| Software | `soqucoind` from [github.com/soqucoin/soqucoin](https://github.com/soqucoin/soqucoin) at tag **`v2.6.1`**, the current release (published 29 October 2026). The release carries one consensus rule on mainnet, scheduled in 2.6.0: from block 67,000, expected about 26 November 2026 at the block rate of the week the release was tagged, every block must carry the chain id 0x5351 in its version. The rule changes nothing for a current node: every block in mainnet history from block 1 carries the id and every template a Soqucoin Core node builds carries it. A node still on 2.5.x at the height follows a block the upgraded network refuses, if such a block appears, for as long as that branch is the heavier one. Once that node's own chain is 288 or more blocks past the fork, every release refuses the network's headers however heavy the network's chain becomes, and a late upgrade alone does not recover the node. The operator runs `invalidateblock` on the hash of the block without the chain id, or replays the block files with `-reindex`; rebuilding the chainstate alone does neither. Upgrade every mainnet node before the height. The height can move later once, by a point release published no later than 16 November 2026; install it the day it appears. The peer-to-peer protocol version and the on-disk formats are those of 2.5.3, and the RPC interface gains one field (`chainid_required_height` in `getblockchaininfo`, 67000 on mainnet), so the upgrade is a replacement of the two programs with no reindex. A node on 2.6.0 moves to 2.6.1 by the same replacement. An explicit `blockmaxsize=750000`, the old default, should be removed: release 2.6.0 raised the default to 3000000 and an explicit value wins (the 2.6.0 release notes, "The default block template"). The release page carries Linux x64 and arm64 archives with `SHA256SUMS`; they bundle every library except glibc (2.35 or newer, per its `INSTALL.md`; on an older distribution, build from source). Install an archive after checking it against `SHA256SUMS`, or build the `v2.6.1` tag yourself per its `INSTALL.md` or `Dockerfile`. Every mainnet node we operate has run 2.6.1 since 31 October 2026. The golden transaction vector in the tests is the v2.3.0 node's decode; the integration harness ran against a build of the `v2.5.0` tag commit (`9d3ceb4f2d0fe41`) before this SDK tag. Our own builds carry no published digest; one would identify our build machine as much as the software. |
-| `txindex=1` | **Required, and set before the first start**; adding it later means rebuilding the chainstate with `-reindex-chainstate`. `withdraw.RPCConfirmer` and the lost-reply check in `rpc.Client` ask the node for a transaction by id with `getrawtransaction`. Without the index the node finds a mined transaction only through its UTXO set (`src/validation.cpp`, `GetTransaction` with `fAllowSlow`), so once every output has been spent, the recipient's and then your change, the transaction reads as unknown and the withdrawal never settles in the engine's view. |
+| Software | `soqucoind` from [github.com/soqucoin/soqucoin](https://github.com/soqucoin/soqucoin) at tag **`v2.6.1`**, the current release (published 29 October 2026). The release carries one consensus rule on mainnet, scheduled in 2.6.0: from block 67,000, expected about 28 November 2026 at the block rate of the two weeks to 22 November, every block must carry the chain id 0x5351 in its version. The rule changes nothing for a current node: every block in mainnet history from block 1 carries the id and every template a Soqucoin Core node builds carries it. A node still on 2.5.x at the height follows a block the upgraded network refuses, if such a block appears, for as long as that branch is the heavier one. Once that node's own chain is 288 or more blocks past the fork, every release refuses the network's headers however heavy the network's chain becomes, and a late upgrade alone does not recover the node. The operator runs `invalidateblock` on the hash of the block without the chain id, or replays the block files with `-reindex`; rebuilding the chainstate alone does neither. Upgrade every mainnet node before the height. The height can move later once, by a point release published no later than 16 November 2026; install it the day it appears. The peer-to-peer protocol version and the on-disk formats are those of 2.5.3, and the RPC interface gains one field (`chainid_required_height` in `getblockchaininfo`, 67000 on mainnet), so the upgrade is a replacement of the two programs with no reindex. A node on 2.6.0 moves to 2.6.1 by the same replacement. An explicit `blockmaxsize=750000`, the old default, should be removed: release 2.6.0 raised the default to 3000000 and an explicit value wins (the 2.6.0 release notes, "The default block template"). The release page carries Linux x64 and arm64 archives with `SHA256SUMS`; they bundle every library except glibc (2.35 or newer, per its `INSTALL.md`; on an older distribution, build from source). Install an archive after checking it against `SHA256SUMS`, or build the `v2.6.1` tag yourself per its `INSTALL.md` or `Dockerfile`. Every mainnet node we operate has run 2.6.1 since 31 October 2026. The golden transaction vector in the tests is the v2.3.0 node's decode; the integration harness ran against a build of the `v2.5.0` tag commit (`9d3ceb4f2d0fe41`) before this SDK tag. Our own builds carry no published digest; one would identify our build machine as much as the software. |
+| `txindex=1` | **Required, and set before the first start**; adding it later means rebuilding the chainstate with `-reindex-chainstate`. `withdraw.RPCConfirmer`, `rpc.Client.TxConfirmations` and the lost-reply check in `rpc.Client` ask the node for a transaction by id with `getrawtransaction`. Without the index the node finds a mined transaction through the coin record of its outputs. The lookup is `GetTransaction` with `fAllowSlow` in `src/validation.cpp`. Once every output is spent, the record can go at once. It is gone after the node's next coin cache flush (`src/coins.cpp` and `src/txdb.cpp`). Then the node may not find the transaction. It reads as unknown and the withdrawal may never settle in the engine's view. |
 | `disablewallet=1` | The node's wallet is not part of this integration (see [Integration model](#integration-model-read-this-first)). Every mainnet node we operate runs with it. |
 | `server=1` plus `rpcauth` (or `rpcuser` and `rpcpassword`) | The node's RPC is plaintext. Bind it to localhost, where `rpc.Client` connects with no further setting. For a node on another host the client refuses the URL until `AllowRemote` is set (`rpc.ErrRemoteNode`), and with the flag set refuses `http://` to it (`rpc.ErrPlaintextRemote`); the route is a tunnel that ends on this machine or an `https://` TLS terminator in front of the node ([Security Guide](SECURITY.md#network-security)). Loopback is read from the URL as written, the name `localhost` or a dotted-quad or bracketed IPv6 literal in `127.0.0.0/8` or `::1`, and nothing is resolved: a Docker service name, `host.docker.internal` or a Kubernetes service is a remote host to the client and needs the same route. |
 | `stagenet=1` | For the staging network. Omit it for mainnet. |
-| `dbcache` | Our nodes run 512 MB; the node's default is 450. |
+| `dbcache` | The nodes in [Sizing, measured](#sizing-measured) run 512 MB; the node's default is 450. |
 
 Ports, as `types.Mainnet`, `types.Stagenet` and `types.Regtest` carry them (node
 `src/chainparams.cpp` and `src/chainparamsbase.cpp`):
@@ -156,7 +177,7 @@ rules without the check.
 ### The indexer
 
 The ElectrumX fork at [github.com/soqucoin-labs/electrumx](https://github.com/soqucoin-labs/electrumx),
-branch `soqucoin`, tag `soqucoin-1.19.0-2`, the revision our own instances run (the indexer section
+branch `soqucoin`, tag `soqucoin-1.19.0-3`, the revision our own instances run (the indexer section
 above). Configuration is in its `SOQUCOIN.md`:
 `COIN=Soqucoin`, `NET=stagenet` or `mainnet`, `DAEMON_URL` at your node's RPC. The default TCP
 service port is 50001 (`types.Network.ElectrumPort`); TLS is whatever port you terminate it on.
@@ -175,20 +196,23 @@ the largest address history.
 
 ### Sizing, measured
 
-Stagenet on 2026-09-14 UTC at height 82,061, read from our nodes (`getblockchaininfo`,
-`systemctl show -p MemoryCurrent`, `du`):
+Mainnet on 2026-11-22 UTC at height 58,347, 39 days after block 1. The figures are read from the
+two hosts of ours that each run a mainnet node and an indexer (`getblockchaininfo`, `VmRSS` and
+`VmHWM` in `/proc/<pid>/status`, `du`). The indexers ran `soqucoin-1.19.0-2` at that reading. The
+cache that `soqucoin-1.19.0-3` adds holds at most 50,000 outputs, about 25 MB:
 
 | | |
 |---|---|
-| Node data directory with `txindex=1` | 425 MB (`size_on_disk`), of which the chainstate is 532 KB |
-| `soqucoind` resident memory | 110 MB on a node serving RPC only, 340 MB on one also feeding an indexer, both at `dbcache=512` |
-| ElectrumX database (LevelDB) | 64 MB |
-| ElectrumX resident memory | 110 MB |
-| Hosts these were read from | 4 vCPU with 8 GB running node plus indexer; 8 vCPU with 16 GB |
+| Node data directory with `txindex=1` | 1,532 MiB (`du`). Block and undo files are 1,463 MiB of it (`size_on_disk`), the block and transaction index 27 MiB and the chainstate 28 MiB |
+| `soqucoind` resident memory | 1,001 MiB on one host and 1,439 MiB on the other. Each node had run 12 days at `dbcache=512`, feeding an indexer and serving RPC. The highest either reached is 1,983 MiB |
+| ElectrumX database (LevelDB) | 85 MiB |
+| ElectrumX resident memory | 124 MiB and 361 MiB. The highest either reached is 448 MiB |
+| Hosts these were read from | 4 vCPU with 8 GB running two nodes and two indexers, for mainnet and stagenet; 8 vCPU with 16 GB |
 
-Blocks arrive one a minute (`nPowTargetSpacing = 60`). Mainnet starts from its genesis block at
-launch, so it stays smaller than stagenet for months; plan storage from the stagenet figures and
-the growth you observe. We have not timed an initial sync on a reference host.
+Blocks arrive one a minute (`nPowTargetSpacing = 60`). Mainnet's block files grew by about 37 MiB
+a day on average over those 39 days. The rate follows transaction volume: a block that carries
+only its coinbase is about 1 KB. Plan storage from the growth you observe. We have not timed an
+initial sync on a reference host.
 
 ### Signing, measured
 
@@ -221,14 +245,15 @@ SOQUCOIND=/path/to/soqucoind make integration   # a soqucoind build, v2.3.0 or l
 ```
 
 The harness starts a throwaway regtest node, mines to SDK-generated addresses, and drives the same
-`deposit` and `withdraw` packages this guide uses through sixteen scenarios. Nine cover deposits and withdrawals: a deposit credited only
-after the node confirms it, a withdrawal built, signed, broadcast, mined and confirmed, a lost
-broadcast reply survived with exactly one payment, two withdrawals that cannot share an input,
-refused inputs (a USDSOQ-form destination, an amount below the relay floor, a fee-rate typo) that
-never reach the node, a reorganisation that removes a credited deposit and raises the alarm,
-retries past the reservation TTL that keep their inputs, a node that accepts the bytes under a
-different txid with the inputs held, and a broadcast whose context is cancelled while the node
-holds the reply, recovered after a restart with exactly one payment.
+`deposit` and `withdraw` packages this guide uses through seventeen scenarios. Ten cover deposits
+and withdrawals. A deposit is credited only after the node confirms it. A withdrawal is built,
+signed, broadcast, mined and confirmed. A lost broadcast reply is survived with exactly one payment.
+Two withdrawals cannot share an input. Refused inputs (a USDSOQ-form destination, an amount below
+the relay floor, a fee-rate typo) never reach the node. A reorganisation that removes a credited
+deposit raises the alarm. Retries past the reservation TTL keep their inputs. A node that accepts
+the bytes under a different txid leaves the inputs held. A broadcast whose context is cancelled
+while the node holds the reply is recovered after a restart with exactly one payment. A swept
+deposit whose outputs are all spent is counted past the horizon with `TxConfirmations`.
 
 Four more cover the push model the `electrumx` client uses: a deposit the indexer pushes, credited
 after the node check with exactly one `listunspent` behind it; a notification the indexer never
@@ -247,6 +272,11 @@ fake ElectrumX over that scanner, so the harness needs no ElectrumX build. The m
 answers are checked against the client's own call sites, because a double that has drifted from its
 client is believed rather than noticed. The ElectrumX client's wire behaviour is exercised by its
 own protocol tests against a scripted server.
+
+The harness also holds ten cases for the swap contract of the `htlc` package, which this guide does
+not cover. They need a node that reports the activation heights of witness version 6. A node does
+that from commit `8de57e851` of `main`, and no release carries that commit yet. On a release the
+harness skips the ten and prints the reason.
 
 ---
 
@@ -494,19 +524,16 @@ import (
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
 
-// largeDeposit is the value line from Step 4, in shors. The figure is a
-// placeholder: set it to the amount of SOQ worth about 1,000 USD at your own
-// price, and move it when the price moves.
-const largeDeposit = 10_000_000 * types.ShorsPerSOQ
-
-// requiredConfirmations is the policy from Step 4: 100 below the value line,
-// types.MaxReorgDepth (288) at or above it. A deposit is final in the
-// consensus sense one block later, at types.MaxReorgDepth + 1.
-func requiredConfirmations(value int64) int64 {
-	if value < largeDeposit {
-		return 100
-	}
-	return types.MaxReorgDepth
+// lines are the two value lines and the ceiling from Step 4, in shors. The
+// figures are placeholders: set them to the amounts of SOQ worth about 100 USD,
+// about 1,000 USD and about 10,000 USD at your own price, and move them with
+// Tiers.SetLines when the price moves. A deposit below the first line is
+// credited at 10 confirmations, one below the second at 30, and one at or
+// above it at types.MaxReorgDepth (288).
+var lines = deposit.TierLines{
+	SmallBelow: 500_000 * types.ShorsPerSOQ,
+	LargeFrom:  5_000_000 * types.ShorsPerSOQ,
+	Ceiling:    50_000_000 * types.ShorsPerSOQ,
 }
 
 // memLedger stands in for your database. Credit must be idempotent on the
@@ -551,6 +578,20 @@ func (l *memLedger) MarkFinal(_ context.Context, txid string, vout uint32) error
 	l.final[key(txid, vout)] = true
 	return nil
 }
+// NotFinal is what the ceiling counts: every credited deposit that is not
+// final yet, whether or not it is still in Pending. A ledger that sweeps a
+// deposit early takes it out of Pending and keeps it here; see below.
+func (l *memLedger) NotFinal(context.Context) ([]deposit.Deposit, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []deposit.Deposit
+	for k, d := range l.credited {
+		if !l.final[k] {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
 
 func main() {
 	depositAddresses := []string{"sq1p...", "sq1p..."} // one per user, from your database
@@ -581,13 +622,20 @@ func main() {
 	node.Network = types.Mainnet // RequireSynced refuses a node on any other chain
 
 	ledger := &memLedger{credited: map[string]deposit.Deposit{}, final: map[string]bool{}}
+	// The three tiers of Step 4 and their safeguards. Set both fields below:
+	// Required alone is the tiers without the safeguards.
+	tiers, err := deposit.NewTiers(node, ledger, lines)
+	if err != nil {
+		log.Fatalf("deposit tiers: %v", err)
+	}
 	monitor := &deposit.Monitor{
 		Cache:     elx,
 		Node:      node,
 		Network:   types.Mainnet, // coinbase maturity 288; Scan refuses a node on any other chain
 		Ledger:    ledger,
 		Addresses: func(context.Context) []string { return depositAddresses },
-		Required:  requiredConfirmations,
+		Required:  tiers.Required,
+		Safeguard: tiers,
 		OnAlert: func(kind deposit.AlertKind, msg string) {
 			// Route to your paging. Every alert here is a human's problem:
 			// indexer and node disagreeing, a credited deposit that vanished,
@@ -597,11 +645,18 @@ func main() {
 		Logger: logger, // receives the alerts when OnAlert is nil
 	}
 
+	var ahead, unsettled bool // what the last page said is held back
 	for range time.Tick(30 * time.Second) {
 		// Bound each pass so one stalled node call cannot outlive the interval.
 		passCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		credited, err := monitor.Scan(passCtx)
 		cancel()
+		// Page when either hold begins and when it ends, each on its own: a
+		// branch with more work can appear while the chain is already unsettled.
+		if st := tiers.Status(); (st.Ahead != "") != ahead || (st.Unsettled != "") != unsettled {
+			ahead, unsettled = st.Ahead != "", st.Unsettled != ""
+			log.Printf("ALERT deposit_safeguard: every deposit waits: %q; the lower tiers wait for 288: %q", st.Ahead, st.Unsettled)
+		}
 		if err != nil {
 			log.Printf("scan: %v", err) // deposit.ErrPaused while the node or indexer is not current
 			continue
@@ -622,6 +677,64 @@ was final looks to the node exactly like one a reorganisation removed, gone from
 `Monitor` cannot tell the two apart: a swept output still in `Pending` raises `AlertDepositVanished`
 on every scan. Record the sweep in the ledger and leave the output out of `Pending`, or mark it
 final once the sweep transaction is.
+
+`deposit.Tiers` is the confirmation policy of Step 4 together with its safeguards. `Tiers.Required`
+gives the tier of a value: 10, 30 or 288 confirmations. As the Monitor's `Safeguard`, the same
+`Tiers` reads your node and your records once in every pass. It then holds back a deposit that has
+reached its tier in five cases:
+
+- **The ceiling.** A deposit below 288 confirmations waits when it would take the value credited
+  below 288 over `TierLines.Ceiling`. It is credited at 288. A credited deposit counts until it is
+  final. The Monitor marks it final when your node has it more than 288 deep and `Tiers` does not
+  hold the mark, as described below the list.
+- **An unsettled chain.** Every deposit below 288 confirmations waits while the chain is unsettled.
+  It is unsettled while your node's chain tips (`getchaintips`) show a branch of three or more
+  blocks beside the active chain, ending within the last 288 blocks. It is also unsettled while the
+  hashrate of the last 120 blocks is below half that of the last 1,440, or the node reports none.
+- **A branch with more work.** Every deposit waits, at any depth, while your node holds the headers
+  of a branch with more work than its chain. The branch is one that leaves the chain below the tip,
+  and its work is the `chainwork` of `getblockheader`. Your node follows such a branch once it has
+  the blocks.
+- **A reading of another tip.** A deposit waits when your node reported its depth at another tip
+  than the one the reading was taken at (`Deposit.BestBlock`, the `bestblock` of `gettxout`). A
+  block arrived between the two, and a branch that came with it is in no reading yet. Keep a pass
+  shorter than the time between two blocks.
+- **No reading.** Every deposit waits while the node or your records cannot be read, or the last
+  reading is older than `Tiers.MaxAge` (5 minutes by default). The age is counted from the moment
+  the reading began.
+
+A held deposit raises no alert and is asked about again on the next pass. `Tiers.Status` says what
+is held back and why. Page when it changes, as the loop above does: a branch with more work that
+stays is a condition a human should see.
+
+The same reading decides when a credited deposit is final. The Monitor asks `Tiers.HoldFinal`
+before it marks one. The mark waits in three of the five cases: a branch with more work, a reading
+of another tip, and no reading. A count of 289 alone would end the watch on a deposit beside a
+branch your node already holds the headers of. Until the mark the deposit stays in `Pending`. It is
+rechecked on every pass, alarmed if your node no longer has it, and counted against the ceiling. A
+deposit marked final in one pass leaves the ceiling's count at the next.
+
+The ceiling reads your records through `deposit.Book`, which has one method. `NotFinal` returns
+every credited deposit that is not final yet, as it was credited. If you spend no deposit before it
+is final, the list holds what `Pending` holds. A deposit you sweep earlier leaves `Pending` and
+stays in this list: a reorganisation that removes the deposit takes the sweep with it. Take it off
+when the sweep transaction has more than 288 confirmations on your node and `Tiers.HoldFinal` does
+not hold it. `client.TxConfirmations(ctx, sweepTxID)` returns the count and the best block your
+node counted it at, whether or not the outputs of the sweep are spent. For a sweep whose outputs
+are all spent the node needs `txindex=1`, which this guide requires. Ask with that best block:
+`tiers.HoldFinal(deposit.Deposit{BestBlock: best})`. Read the counts before `monitor.Scan`, which
+refreshes the reading, and ask only after a Scan that returns no error. The reading then lists
+every branch your node held while it counted. A sweep in the mempool or in a block off your node's
+active chain gives a count of 0 and no best block. Ask again on the next pass. With no best block
+`HoldFinal` holds. The method reads the header of the sweep's block and, when your node reports
+that block on its active chain, one header for each height above it up to the best block. So ask
+once a pass for each sweep transaction, however many deposits it swept. Build the list on its own and not from
+`Pending`, so a swept deposit you forget keeps counting. The count is read from your records on
+every pass, so a restart loses nothing.
+
+The height in a record is not read. A reorganisation can move a credited deposit to a later block,
+and the Monitor marks it final from your node's own count of its depth. A deposit your node no
+longer has keeps counting until you settle its record.
 
 ---
 
@@ -1018,7 +1131,7 @@ re-broadcasts, and re-broadcasting is the broadcaster's job.
 go run ./examples/exchange_split/watcher      -dir state -network stagenet -hot ssq1p... -electrumx 127.0.0.1:50001
 go run ./examples/exchange_split/signer       -dir state -network stagenet -state signer-state
 go run ./examples/exchange_split/broadcaster  -dir state -network stagenet -state broadcaster-state -confirmations 1
-# -confirmations 1 so the walk-through finishes in a minute; the default is types.MaxReorgDepth (288), Step 4's figure for withdrawal release
+# -confirmations 1 so the walk-through finishes in a minute; the default is types.MaxReorgDepth (288), Step 4's figure for a withdrawal you have sent
 ```
 
 ---
@@ -1030,7 +1143,7 @@ than to a rule of thumb carried over from another chain:
 
 | Parameter | Value | Meaning |
 |-----------|:-----:|---------|
-| `nMaxReorgDepth` | **288 blocks** (~4.8 h) | The chain's own finality horizon, exposed as `types.MaxReorgDepth`. Nodes reject headers building on a fork deeper than this, once they have finished initial download |
+| `nMaxReorgDepth` | **288 blocks** (~4.8 h) | The chain's own finality horizon, exposed as `types.MaxReorgDepth`. Once it has finished initial download, a node refuses a new header on a branch that forks from its chain 288 or more blocks below the tip |
 | `nCoinbaseMaturity` | **288 blocks** (~4.8 h) | Newly mined coins are unspendable until this depth, enforced by consensus. Exposed per network as `types.Network.CoinbaseMaturity` (mainnet 288, stagenet 288, regtest 60); `rpc.Client` and `deposit.Monitor` apply it from their `Network` field, mainnet when unset. `Monitor.Scan` asks the node for that chain on every pass and refuses one that reports another, mainnet included when `Network` is unset; `RequireChain` is part of `deposit.Node`, so a wrapper of your own around `*rpc.Client` forwards it or does not compile |
 
 Recommended thresholds:
@@ -1038,37 +1151,69 @@ Recommended thresholds:
 | Use Case | Confirmations | Approximate Time | Rationale |
 |----------|:-------------:|:----------------:|-----------|
 | Zero-confirmation display | 0 | instant | Show as *pending only*. Never credit |
-| Standard deposits, below your value line | 100 | ~1.7 h | The loss if one is reorganised is bounded by the line |
-| Large deposits, at or above your value line | **288** | ~4.8 h | The chain's finality horizon; final in the consensus sense at 289 |
+| Small deposits, below your first value line | 10 | ~10 min | The loss if one is reorganised is bounded by the line |
+| Standard deposits, below your second value line | 30 | ~30 min | The same bound at a higher line and a deeper count |
+| Large deposits, at or above your second value line | **288** | ~4.8 h | The chain's finality horizon: a synced node refuses a new header on a branch that would remove the deposit |
 | Mining / coinbase payouts | **288 minimum** | ~4.8 h | Consensus-enforced; the output cannot be spent earlier regardless of policy |
-| Withdrawal release | 288 | ~4.8 h | Do not release outbound value against inbound funds the chain does not yet treat as final |
+| A withdrawal against a deposit | that deposit's tier | | Outbound value is released once the deposit behind it has reached its own tier |
+| A withdrawal you have sent | 288 | ~4.8 h | `withdraw.Engine` marks it Confirmed at `RequiredConfirmations`. The split example sets that to `types.MaxReorgDepth` |
 
-The value line is yours to set. We suggest the amount of SOQ worth about 1,000 USD at your own
-price, moved when the price moves. State the line by value: a fixed number of SOQ drifts with the
-price until every deposit falls in one tier.
+The two value lines are yours to set. We suggest the amounts of SOQ worth about 100 USD and about
+1,000 USD at your own price, moved when the price moves. State each line by value: a fixed number of
+SOQ drifts with the price until every deposit falls in one tier. A system that takes one figure can
+use 30 and hold deposits above the second line to 288.
 
-288 is the credit count for a large deposit. It is not the wait for every deposit. It is also one
-short of the consensus guarantee: a synced node refuses a fork deeper than 288 blocks, so a deposit
-is final at 289 confirmations (`types.MaxReorgDepth + 1`). Use 289 where you need that guarantee.
+Below 288 confirmations a reorganisation remains possible, and the value lines bound what one could
+cost. We suggest three safeguards with the two lower tiers:
 
-**Set your own thresholds against value at risk. The table is a floor, not a ceiling.**
+1. **A ceiling on the value credited below 288 at one time.** About 10,000 USD across every deposit
+   that is credited and not yet 288 deep. A deposit that would pass the ceiling waits for 288.
+2. **288 for every deposit while the chain is unsettled.** That is the 288 blocks after a
+   reorganisation of three or more blocks. It is also any time the hashrate of the last 120 blocks is
+   below half that of the last 1,440 (`getnetworkhashps 120` against `getnetworkhashps 1440`).
+3. **A withdrawal waits for the tier of the deposit behind it.**
 
-### Why these are higher than a typical Bitcoin-style table
+`deposit.Tiers` applies the three tiers and the first two safeguards (Step 2), and
+`examples/exchange_deposit` runs it. It reads a branch of three or more blocks beside the active
+chain as a reorganisation of that size, whether or not your node followed the branch. One header
+added on top of a branch the node left changes how the node lists it, so the two cannot be told
+apart. The third safeguard is in your own books.
 
-Two reasons, both worth understanding before tuning them down:
+These figures are our recommendation for today. They follow how mining is distributed across pools
+now. We plan to lower the 288 tier as more pools mine SOQ, and this guide will carry the new figures
+when they change.
 
-1. **The chain declares its own finality at 288 blocks.** Crediting a large deposit at 6
-   confirmations means accepting reorganisation risk the protocol itself does not consider settled.
-   Below 288 you are taking a position the chain has not taken.
-2. **Absolute hashrate matters more than block interval on a young chain.** Confirmation count is a
-   proxy for accumulated work. Early in a chain's life, and while hashrate is concentrated among a
-   small number of mining participants, producing a competing chain of N blocks costs far less than
-   the same N blocks would cost on a mature network. Prefer depth over speed until sustained
-   third-party hashrate exists.
+288 is the credit count for a large deposit. It is not the wait for every deposit. It is the depth
+of the consensus rule. A synced node refuses a new header on a branch that forks from its chain 288
+or more blocks below the tip (node `src/validation.cpp`, `ContextualCheckBlockHeader`:
+`nReorgDepth >= nMaxReorgDepth`). A branch that would remove a deposit with 288 confirmations forks
+that far down. The node applies the rule once, when a header is first accepted, and not during
+initial block download. A header it accepted while its branch was shallower is not judged again
+when its block arrives. 288 confirmations are therefore the depth of this rule. They are not
+unconditional finality. `deposit.Tiers` covers that case: it credits nothing while your node holds
+the headers of a branch with more work than the chain it follows. It takes that reading at the tip
+your node counted the deposit's depth from. `deposit.Monitor` marks a
+credited deposit final one block later, at 289 confirmations (`types.MaxReorgDepth + 1`). With
+`Tiers` as its safeguard it gives that mark only on such a reading with no branch ahead.
 
-If low-latency credit matters to your product, raise the value line or lower the standard count
-against your own risk budget and hold larger amounts to 288, rather than lowering the threshold
-uniformly.
+**Set your own thresholds against value at risk. The counts in the table are a floor.**
+
+### Why the tiers are by value
+
+1. **The chain's own reorganisation rule is at 288 blocks.** Below 288 you are taking a position the
+   chain has not taken. Crediting a large deposit earlier means accepting reorganisation risk the
+   protocol itself does not consider settled.
+2. **Below 288, what a count is worth depends on the share of hashrate against it.** The catch-up
+   probability of Nakamoto 2008, section 11, gives the figures. With a fifth of the hashrate, the
+   chance of overtaking 10 blocks is about 0.1 percent, and for 30 blocks it is about 3 in a billion.
+   With two fifths, it is about 36 percent at 10 blocks, 7.6 percent at 30 and 0.04 percent at 100.
+   Against a party with most of the hashrate, no count below 288 protects.
+3. **So value is what bounds a loss in the two lower tiers.** A count of 10 or 30 does not make a
+   deposit safe against a party with a large share. Hashrate is still concentrated among a small
+   number of mining participants, and hashrate of the same algorithm exists outside this chain. The
+   ladder therefore puts small amounts at small counts, holds large amounts to the chain's own rule,
+   and caps the total exposed at one time. An exchange that prefers depth to speed can raise the two
+   lower counts. Each added block lowers the odds against any minority share.
 
 ---
 
@@ -1105,7 +1250,7 @@ Every package carries unit tests. The figures below are one run of `go test -cov
 commit this document ships with, library packages only: the `examples/` programs, `cmd/soq-htlc` and
 `internal/atomicfile` are in that run too and are not part of the API you integrate against.
 Re-run the command to check any row. Ten of the eleven reproduce exactly. The `electrumx`
-figure moved between 89.7 and 90.4 across fourteen runs on this commit, because several of its tests drive
+figure moved between 91.9 and 92.4 across fourteen runs on this commit, because several of its tests drive
 the reader goroutine, the ping loop and the refresher at once, and which branches run
 depends on how those are scheduled.
 
@@ -1113,9 +1258,9 @@ depends on how those are scheduled.
 |---------|:--------:|-----------------|
 | `address` | **98.5%** | Bech32m encoding, checksum, v1/32-byte destination rule, network detection, node-derived vectors |
 | `utxo` | **91.1%** | Coin selection, smallest-first selection and its named empty result, persistent spent set, reservations and who holds them, restart survival of unconfirmed spends |
-| `rpc` | **86.1%** | Error kinds, outcome-resolving broadcast, synced-node gate, stale-UTXO filtering, loopback guard, fee estimate conversion and clamp, exact output values |
-| `deposit` | **93.9%** | Node cross-check before credit, pause conditions, per-address staleness, vanished-credit alarm |
-| `electrumx` | **90.1%** | Id-matched replies, notification routing, merge, refresh failures, a pass ending on a reply timeout, reply validation, per-address freshness, network inference, genesis check, TLS and the plaintext refusal |
+| `rpc` | **88.1%** | Error kinds, outcome-resolving broadcast, synced-node gate, stale-UTXO filtering, loopback guard, fee estimate conversion and clamp, exact output values, the chain tips, their work and the hashrate |
+| `deposit` | **97.2%** | Node cross-check before credit, pause conditions, per-address staleness, vanished-credit alarm, the three tiers with their ceiling, the unsettled chain, a branch with more work, the tip of the reading and the hold on the final mark |
+| `electrumx` | **92.2%** | Id-matched replies, notification routing, merge, refresh failures, a pass ending on a reply timeout, reply validation, per-address freshness, network inference, genesis check, TLS and the plaintext refusal |
 | `tx` | **92.0%** | Serialized weight, output floor, amount checks, fee caps, one-output sweep, txid byte order, BIP143 sighash, witness format, consensus format vectors |
 | `htlc` | **99.1%** | Swap contract template against the node's vector, lock height encoding, parser refusals, claim and refund, spend verification, two spends a node mined, the funding builder, the activation rule and each refusal of the functions that ask a node |
 | `keys` | **89.3%** | Keypair generation with the 0xFF guard, record consistency, keystore encryption under a passphrase and under an external key, the version 2 header's floor and tamper-evidence, a version 1 file read and rewritten, network-bound derivation, fail-closed load, node-derived vectors |
