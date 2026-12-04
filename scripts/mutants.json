@@ -4422,6 +4422,33 @@
       "why": "A refund of an output the node no longer holds, or one that does not pay to the contract, is signed and sent and only fails at the node."
     },
     {
+      "id": "otherchain-refund-counts-the-mempool",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundRaisesARefundThatWaits",
+      "find": "out, err := unspent(ctx, n, l.OutPoint, script, tip, false)",
+      "replace": "out, err := unspent(ctx, n, l.OutPoint, script, tip, true)",
+      "why": "A refund that waits in the mempool makes the output read as spent, so a second Refund at a higher rate is refused before anything is sent and a refund sent too low cannot be raised."
+    },
+    {
+      "id": "otherchain-refund-unconfirmed-read-as-spent",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundRaisesARefundThatWaits",
+      "find": "\tif errors.Is(err, ErrSpent) {\n\t\tif _, err := unspent(ctx, n, l.OutPoint, script, tip, true); err == nil {",
+      "replace": "\tif errors.Is(err, ErrSpent) && false {\n\t\tif _, err := unspent(ctx, n, l.OutPoint, script, tip, true); err == nil {",
+      "why": "A funding not yet confirmed is reported as spent, and a caller that takes ErrSpent for a claim or a refund already mined stops watching an output that is still there."
+    },
+    {
+      "id": "otherchain-refund-second-read-error-dropped",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundRaisesARefundThatWaits",
+      "find": "\t\t} else if !errors.Is(err, ErrSpent) {\n\t\t\treturn \"\", err\n\t\t}",
+      "replace": "\t\t} else if !errors.Is(err, ErrSpent) {\n\t\t\t_ = err\n\t\t}",
+      "why": "An error of the mempool read, another script or a moved tip, is reported as ErrSpent, an output gone, when the node answered something else."
+    },
+    {
       "id": "otherchain-redeem-inclusion-bound-one-short",
       "file": "otherchain/node.go",
       "package": "./otherchain",
