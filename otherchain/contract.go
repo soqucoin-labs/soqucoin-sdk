@@ -13,6 +13,11 @@
 // The package holds no key and signs nothing. It gives the contract script,
 // the output script that pays to it, the address of that output on each
 // network, and the secret read from a spend that claimed it.
+//
+// An address string does not name its chain: Bitcoin testnet and regtest,
+// Dogecoin testnet and regtest, and the two Litecoin test networks share
+// script-hash version bytes, so one contract has the same P2SH address on
+// several of them. A caller keeps the chain and network with the address.
 package otherchain
 
 import "fmt"
