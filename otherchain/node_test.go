@@ -288,6 +288,7 @@ func TestRefundWaitsForTheLockHeight(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	var sent string
 	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
+		"gettxout":           txout(t, f, 6, "1.0", nil),
 		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return echoID(p) },
 	}}
 	onChain(n, regtestAt(f, int64(f.lock.Contract.LockTime)-1))

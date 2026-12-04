@@ -213,26 +213,9 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	if err != nil {
 		return Lock{}, 0, err
 	}
-	var out *struct {
-		BestBlock     string      `json:"bestblock"`
-		Confirmations int64       `json:"confirmations"`
-		Value         json.Number `json:"value"`
-		Coinbase      bool        `json:"coinbase"`
-		ScriptPubKey  struct {
-			Hex string `json:"hex"`
-		} `json:"scriptPubKey"`
-	}
-	if err := call(ctx, n, &out, "gettxout", at.TxID, at.Index, true); err != nil {
+	out, err := unspent(ctx, n, at, script, tip)
+	if err != nil {
 		return Lock{}, 0, err
-	}
-	if out == nil {
-		return Lock{}, 0, fmt.Errorf("%w: %s:%d", ErrSpent, at.TxID, at.Index)
-	}
-	if out.BestBlock != tip.hash {
-		return Lock{}, 0, fmt.Errorf("%w: %s, then %s", ErrTipMoved, tip.hash, out.BestBlock)
-	}
-	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
-		return Lock{}, 0, fmt.Errorf("%w: %s:%d pays to %s", ErrWrongScript, at.TxID, at.Index, out.ScriptPubKey.Hex)
 	}
 	if out.Coinbase {
 		return Lock{}, 0, fmt.Errorf("%w: %s:%d", ErrCoinbase, at.TxID, at.Index)
@@ -290,7 +273,9 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 // identifier as Redeem does. It refuses a contract not locked to a height
 // before the node is asked, then a node of another chain or not
 // synchronised, as Audit does, and refuses with ErrLocked, building nothing,
-// while the node's tip is below the lock height.
+// while the node's tip is below the lock height. It then reads l's output
+// from the node as Redeem does, refuses with ErrSpent, ErrTipMoved or
+// ErrWrongScript, and builds on the value the node holds, not on l.Value.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
 	if l.Contract.LockUnit != Height {
 		return "", ErrNotHeight
@@ -302,6 +287,19 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 	if tip.height < int64(l.Contract.LockTime) {
 		return "", fmt.Errorf("%w: the tip is %d and the lock height %d", ErrLocked, tip.height, l.Contract.LockTime)
 	}
+	script, err := l.Contract.OutputScript(p, P2SH)
+	if err != nil {
+		return "", err
+	}
+	out, err := unspent(ctx, n, l.OutPoint, script, tip)
+	if err != nil {
+		return "", err
+	}
+	value, err := baseUnits(out.Value)
+	if err != nil {
+		return "", err
+	}
+	l.Value = value
 	tx, err := BuildRefund(p, l, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
@@ -376,6 +374,38 @@ func checkNode(ctx context.Context, n Node, p Params) (nodeTip, error) {
 		return nodeTip{}, fmt.Errorf("%w (blocks %d, headers %d)", ErrNodeSyncing, info.Blocks, info.Headers)
 	}
 	return nodeTip{height: info.Blocks, hash: info.BestBlockHash}, nil
+}
+
+// txOut is a node's gettxout answer.
+type txOut struct {
+	BestBlock     string      `json:"bestblock"`
+	Confirmations int64       `json:"confirmations"`
+	Value         json.Number `json:"value"`
+	Coinbase      bool        `json:"coinbase"`
+	ScriptPubKey  struct {
+		Hex string `json:"hex"`
+	} `json:"scriptPubKey"`
+}
+
+// unspent reads the output at from the node (gettxout, the mempool
+// included) and refuses with ErrSpent an output the node does not hold,
+// with ErrTipMoved an answer given at another tip than the one checkNode
+// returned, and with ErrWrongScript an output that does not pay to script.
+func unspent(ctx context.Context, n Node, at OutPoint, script []byte, tip nodeTip) (*txOut, error) {
+	var out *txOut
+	if err := call(ctx, n, &out, "gettxout", at.TxID, at.Index, true); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, fmt.Errorf("%w: %s:%d", ErrSpent, at.TxID, at.Index)
+	}
+	if out.BestBlock != tip.hash {
+		return nil, fmt.Errorf("%w: %s, then %s", ErrTipMoved, tip.hash, out.BestBlock)
+	}
+	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
+		return nil, fmt.Errorf("%w: %s:%d pays to %s", ErrWrongScript, at.TxID, at.Index, out.ScriptPubKey.Hex)
+	}
+	return out, nil
 }
 
 // send sends a spend and returns its identifier, also with an error, since

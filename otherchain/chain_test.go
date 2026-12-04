@@ -259,6 +259,12 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 			t.Errorf("inclusion %d: got %v after %v, want ErrLockTooNear before the node", inclusion, err, n.calls)
 		}
 	}
+	// The largest inclusion the bound accepts reaches the node and is
+	// refused by the margin, with no overflow.
+	n, _, err = redeem(100, math.MaxInt64-6, atDepth)
+	if !errors.Is(err, ErrLockTooNear) || !called(n, "gettxout") || called(n, "sendrawtransaction") {
+		t.Errorf("inclusion MaxInt64 - MinDepth: got %v after %v, want ErrLockTooNear from the margin", err, n.calls)
+	}
 	n = onChain(&fakeNode{}, regtestAt(f, 100))
 	if _, err := Redeem(context.Background(), n, Params{}, f.lock, f.secret, f.claim, f.payTo, testRate, 1); err == nil || errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
 		t.Errorf("zero Params: %v after %v", err, n.calls)
