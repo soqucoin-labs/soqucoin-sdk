@@ -243,3 +243,40 @@ func TestPushDataIsMinimal(t *testing.T) {
 		t.Errorf("76 bytes: %x", got[:2])
 	}
 }
+
+// A witness program is anyone-can-spend on a chain that does not enforce
+// witness programs, so Dogecoin refuses one as the payee and Bitcoin takes it.
+func TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness(t *testing.T) {
+	h := make([]byte, 20)
+	for name, payTo := range map[string][]byte{
+		"version 0, 20 bytes": append([]byte{op0, 20}, h...),
+		"version 1, 32 bytes": append([]byte{op1, 32}, make([]byte, 32)...),
+		"version 16, 2 bytes": {op16, 2, 0, 0},
+		"version 0, 40 bytes": append([]byte{op0, 40}, make([]byte, 40)...),
+	} {
+		doge := newFixture(t, Dogecoin)
+		if _, err := BuildRefund(doge.p, doge.lock, doge.refund, payTo, testRate); err == nil {
+			t.Errorf("Dogecoin, %s: built", name)
+		}
+		btc := newFixture(t, Bitcoin)
+		if _, err := BuildRefund(btc.p, btc.lock, btc.refund, payTo, testRate); err != nil {
+			t.Errorf("Bitcoin, %s: %v", name, err)
+		}
+	}
+	for name, script := range map[string][]byte{
+		"a key hash":             newFixture(t, Dogecoin).payTo,
+		"one byte of program":    {op0, 1, 0},
+		"41 bytes of program":    append([]byte{op0, 41}, make([]byte, 41)...),
+		"a push length too long": {op0, 3, 0, 0},
+		"OP_1NEGATE":             {op1Negate, 2, 0, 0},
+		"OP_PUSHDATA1":           {opPushData1, 2, 0, 0},
+	} {
+		if isWitnessProgram(script) {
+			t.Errorf("%s: read as a witness program", name)
+		}
+	}
+	doge := newFixture(t, Dogecoin)
+	if _, err := BuildRefund(doge.p, doge.lock, doge.refund, doge.payTo, testRate); err != nil {
+		t.Errorf("Dogecoin, a key hash: %v", err)
+	}
+}

@@ -4087,6 +4087,33 @@
       "find": "if !strings.EqualFold(txid, id) {",
       "replace": "if false {",
       "why": "A node that names another identifier means the package names transactions the chain does not; the caller would audit an outpoint that never exists."
+    },
+    {
+      "id": "otherchain-witness-payee-on-dogecoin",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "if p.witnessHRP == \"\" && isWitnessProgram(payTo) {",
+      "replace": "if false {",
+      "why": "A payout to a witness program on Dogecoin, which enforces none, can be spent by anyone once mined."
+    },
+    {
+      "id": "otherchain-witness-program-length-bound",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "if len(script) < 4 || len(script) > 42 {",
+      "replace": "if len(script) < 4 || len(script) > 43 {",
+      "why": "A 41-byte program is not a witness program; reading it as one refuses a payee a chain would protect."
+    },
+    {
+      "id": "otherchain-witness-version-16-missed",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "if script[0] != op0 && (script[0] < op1 || script[0] > op16) {",
+      "replace": "if script[0] != op0 && (script[0] < op1 || script[0] >= op16) {",
+      "why": "Version 16 is a witness version; missing it lets a Dogecoin payout go to an output anyone can spend."
     }
   ]
 }

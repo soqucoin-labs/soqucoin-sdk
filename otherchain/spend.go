@@ -117,6 +117,9 @@ func buildSpend(p Params, l Lock, k Key, keyHash [20]byte, branch []byte, lockTi
 	if len(payTo) == 0 {
 		return nil, errors.New("otherchain: the spend pays to no script")
 	}
+	if p.witnessHRP == "" && isWitnessProgram(payTo) {
+		return nil, fmt.Errorf("otherchain: %s has no witness outputs, so anyone could spend this one", p.chain)
+	}
 	if feePerKB <= 0 {
 		return nil, fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is not positive", feePerKB)
 	}
@@ -149,6 +152,18 @@ func buildSpend(p Params, l Lock, k Key, keyHash [20]byte, branch []byte, lockTi
 	}
 	tx.Inputs[0].ScriptSig = scriptSig(k.Sign(digest), pub, branch, contract)
 	return tx, nil
+}
+
+// isWitnessProgram reports the output form of BIP 141: a version opcode,
+// OP_0 or OP_1 to OP_16, then one push of 2 to 40 bytes and nothing else.
+func isWitnessProgram(script []byte) bool {
+	if len(script) < 4 || len(script) > 42 {
+		return false
+	}
+	if script[0] != op0 && (script[0] < op1 || script[0] > op16) {
+		return false
+	}
+	return int(script[1]) == len(script)-2
 }
 
 func scriptSig(sig, pub, branch, contract []byte) []byte {
