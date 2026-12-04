@@ -102,7 +102,7 @@ func buildSpend(p Params, l Lock, k Key, keyHash [20]byte, branch []byte, lockTi
 		return nil, errors.New("otherchain: the parameters did not come from ParamsFor")
 	}
 	if l.Contract.LockUnit != Height {
-		return nil, errors.New("otherchain: the package spends only a contract locked to a height")
+		return nil, errNotHeight
 	}
 	contract, err := l.Contract.Script()
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -33,6 +34,21 @@ var (
 	// ErrLocked reports a refund asked for while the node's tip is below the
 	// contract's lock height.
 	ErrLocked = errors.New("otherchain: the contract's lock height has not been reached")
+	// ErrWrongChain reports a node of another chain or network than the
+	// Params name, read from its chain name and its genesis block.
+	ErrWrongChain = errors.New("otherchain: the node is on another chain or network")
+	// ErrNodeSyncing reports a node in initial block download or behind its
+	// headers, whose answers are not the chain's.
+	ErrNodeSyncing = errors.New("otherchain: the node is in initial block download or behind its headers")
+	// ErrTipMoved reports a node whose answers were given at two different
+	// tips; ask again.
+	ErrTipMoved = errors.New("otherchain: the node's tip moved between two answers")
+	// ErrLockTooNear reports a claim asked for when the tip leaves fewer than
+	// MinDepth + inclusion blocks before the lock height, or an inclusion
+	// below 1 or whose sum with MinDepth leaves int64.
+	ErrLockTooNear = errors.New("otherchain: the lock height is too near to claim")
+
+	errNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
 )
 
 // Node is the JSON-RPC of a Bitcoin Core, Litecoin Core or Dogecoin Core node.
@@ -78,6 +94,9 @@ func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, cla
 	}
 	addr := base58Check(p.scriptVersion, hash)
 	script := append(append([]byte{opHash160, 20}, hash...), opEqual)
+	if _, err := checkNode(ctx, n, p); err != nil {
+		return Lock{}, err
+	}
 
 	var raw string
 	if err := call(ctx, n, &raw, "createrawtransaction", []interface{}{}, map[string]json.Number{addr: coins(amount)}); err != nil {
@@ -131,24 +150,37 @@ func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, cla
 // Audit reads the output at from the node (gettxout, the mempool included)
 // and returns the Lock it funds when it pays to want's pay-to-script-hash
 // output, holds at least amount base units and has at least MinDepth
-// confirmations. It refuses with ErrSpent, ErrWrongScript, ErrCoinbase,
-// ErrAmount or ErrShallow, in that order, and refuses a contract not locked
-// to a height.
+// confirmations. It first refuses a node of another chain or network than p
+// (ErrWrongChain) and one that is not synchronised (ErrNodeSyncing), then
+// refuses with ErrSpent, ErrTipMoved, ErrWrongScript, ErrCoinbase, ErrAmount
+// or ErrShallow, in that order. A contract not locked to a height is refused
+// before the node is asked.
 func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint) (Lock, error) {
+	l, _, err := audit(ctx, n, p, want, amount, at)
+	return l, err
+}
+
+// audit is Audit, also returning the tip the output was read at.
+func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint) (Lock, int64, error) {
 	if want.LockUnit != Height {
-		return Lock{}, errors.New("otherchain: the package spends only a contract locked to a height")
+		return Lock{}, 0, errNotHeight
 	}
 	if amount <= 0 {
-		return Lock{}, fmt.Errorf("otherchain: amount %d is not positive", amount)
+		return Lock{}, 0, fmt.Errorf("otherchain: amount %d is not positive", amount)
 	}
 	script, err := want.OutputScript(p, P2SH)
 	if err != nil {
-		return Lock{}, err
+		return Lock{}, 0, err
 	}
 	if _, err := txidBytes(at.TxID); err != nil {
-		return Lock{}, err
+		return Lock{}, 0, err
+	}
+	tip, err := checkNode(ctx, n, p)
+	if err != nil {
+		return Lock{}, 0, err
 	}
 	var out *struct {
+		BestBlock     string      `json:"bestblock"`
 		Confirmations int64       `json:"confirmations"`
 		Value         json.Number `json:"value"`
 		Coinbase      bool        `json:"coinbase"`
@@ -157,35 +189,63 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 		} `json:"scriptPubKey"`
 	}
 	if err := call(ctx, n, &out, "gettxout", at.TxID, at.Index, true); err != nil {
-		return Lock{}, err
+		return Lock{}, 0, err
 	}
 	if out == nil {
-		return Lock{}, fmt.Errorf("%w: %s:%d", ErrSpent, at.TxID, at.Index)
+		return Lock{}, 0, fmt.Errorf("%w: %s:%d", ErrSpent, at.TxID, at.Index)
+	}
+	if out.BestBlock != tip.hash {
+		return Lock{}, 0, fmt.Errorf("%w: %s, then %s", ErrTipMoved, tip.hash, out.BestBlock)
 	}
 	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
-		return Lock{}, fmt.Errorf("%w: %s:%d pays to %s", ErrWrongScript, at.TxID, at.Index, out.ScriptPubKey.Hex)
+		return Lock{}, 0, fmt.Errorf("%w: %s:%d pays to %s", ErrWrongScript, at.TxID, at.Index, out.ScriptPubKey.Hex)
 	}
 	if out.Coinbase {
-		return Lock{}, fmt.Errorf("%w: %s:%d", ErrCoinbase, at.TxID, at.Index)
+		return Lock{}, 0, fmt.Errorf("%w: %s:%d", ErrCoinbase, at.TxID, at.Index)
 	}
 	value, err := baseUnits(out.Value)
 	if err != nil {
-		return Lock{}, err
+		return Lock{}, 0, err
 	}
 	if value < amount {
-		return Lock{}, fmt.Errorf("%w: %d, agreed %d", ErrAmount, value, amount)
+		return Lock{}, 0, fmt.Errorf("%w: %d, agreed %d", ErrAmount, value, amount)
 	}
 	if out.Confirmations < MinDepth(p.chain) {
-		return Lock{}, fmt.Errorf("%w: %d confirmations of %d", ErrShallow, out.Confirmations, MinDepth(p.chain))
+		return Lock{}, 0, fmt.Errorf("%w: %d confirmations of %d", ErrShallow, out.Confirmations, MinDepth(p.chain))
 	}
-	return Lock{Contract: want, OutPoint: at, Value: value}, nil
+	return Lock{Contract: want, OutPoint: at, Value: value}, tip.height, nil
 }
 
-// Redeem builds the claim of l with BuildClaim and sends it, returning its
-// identifier, also with an error from the node: the claim may have reached
-// it, and a claim that reached any node has shown the secret.
-func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (string, error) {
-	tx, err := BuildClaim(p, l, secret, k, payTo, feePerKB)
+// Redeem audits l's output again, then builds the claim with BuildClaim on
+// the value the node holds and sends it, returning its identifier, also with
+// an error from the node: the claim may have reached it, and a claim that
+// reached any node has shown the secret.
+//
+// The claim shows the secret, and from the lock height on the funder's
+// refund is valid. So before anything is signed, Redeem refuses whatever
+// Audit refuses for l's contract and value, and refuses with
+// ErrLockTooNear when the tip leaves fewer than MinDepth + inclusion blocks
+// before the lock height. inclusion is the number of blocks allowed for the
+// claim to get into a block, at least 1; the claim then lies at least
+// MinDepth deep when the refund becomes valid. An inclusion below 1, or whose
+// sum with MinDepth leaves int64, is refused with the same error before the
+// node is asked.
+func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB, inclusion int64) (string, error) {
+	if _, ok := legs[p.chain]; !ok {
+		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
+	}
+	depth := MinDepth(p.chain)
+	if inclusion < 1 || inclusion > math.MaxInt64-depth {
+		return "", fmt.Errorf("%w: inclusion of %d blocks, want 1 or more and a sum with the depth that int64 holds", ErrLockTooNear, inclusion)
+	}
+	funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint)
+	if err != nil {
+		return "", err
+	}
+	if left := int64(l.Contract.LockTime) - tip; left < depth+inclusion {
+		return "", fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, tip, depth+inclusion)
+	}
+	tx, err := BuildClaim(p, funded, secret, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
 	}
@@ -193,15 +253,20 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 }
 
 // Refund builds the refund of l with BuildRefund and sends it, returning its
-// identifier as Redeem does. It refuses with ErrLocked, and builds nothing,
+// identifier as Redeem does. It refuses a contract not locked to a height
+// before the node is asked, then a node of another chain or not
+// synchronised, as Audit does, and refuses with ErrLocked, building nothing,
 // while the node's tip is below the lock height.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
-	var tip int64
-	if err := call(ctx, n, &tip, "getblockcount"); err != nil {
+	if l.Contract.LockUnit != Height {
+		return "", errNotHeight
+	}
+	tip, err := checkNode(ctx, n, p)
+	if err != nil {
 		return "", err
 	}
-	if tip < int64(l.Contract.LockTime) {
-		return "", fmt.Errorf("%w: the tip is %d and the lock height %d", ErrLocked, tip, l.Contract.LockTime)
+	if tip.height < int64(l.Contract.LockTime) {
+		return "", fmt.Errorf("%w: the tip is %d and the lock height %d", ErrLocked, tip.height, l.Contract.LockTime)
 	}
 	tx, err := BuildRefund(p, l, k, payTo, feePerKB)
 	if err != nil {
@@ -213,9 +278,13 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 // ExtractSecret reads the transaction spendTxID from the node
 // (getrawtransaction: the node needs -txindex unless the transaction is in
 // its mempool) and returns the secret its spend of l's output revealed. It
+// refuses a node of another chain or not synchronised, as Audit does, and
 // refuses with ErrNoSecret a transaction that does not spend that output and
 // a spend that is a refund.
-func ExtractSecret(ctx context.Context, n Node, spendTxID string, l Lock) ([32]byte, error) {
+func ExtractSecret(ctx context.Context, n Node, p Params, spendTxID string, l Lock) ([32]byte, error) {
+	if _, err := checkNode(ctx, n, p); err != nil {
+		return [32]byte{}, err
+	}
 	var raw string
 	if err := call(ctx, n, &raw, "getrawtransaction", spendTxID); err != nil {
 		return [32]byte{}, err
@@ -230,6 +299,49 @@ func ExtractSecret(ctx context.Context, n Node, spendTxID string, l Lock) ([32]b
 		}
 	}
 	return [32]byte{}, fmt.Errorf("%w: %s does not spend %s:%d", ErrNoSecret, spendTxID, l.OutPoint.TxID, l.OutPoint.Index)
+}
+
+// nodeTip is the tip a node reported when its chain was checked.
+type nodeTip struct {
+	height int64
+	hash   string
+}
+
+// checkNode asks the node which chain it is on (getblockchaininfo and
+// getblockhash 0) and refuses one whose chain name and genesis block are
+// not a pair p's network accepts (ErrWrongChain), and one in initial block
+// download, behind its headers or not saying (ErrNodeSyncing). Every call
+// that reads the node makes it first. It returns the node's tip.
+func checkNode(ctx context.Context, n Node, p Params) (nodeTip, error) {
+	accepted, ok := nodeChains[p.chain][p.network]
+	if !ok {
+		return nodeTip{}, errors.New("otherchain: the parameters did not come from ParamsFor")
+	}
+	var info struct {
+		Chain                string `json:"chain"`
+		Blocks               int64  `json:"blocks"`
+		Headers              int64  `json:"headers"`
+		BestBlockHash        string `json:"bestblockhash"`
+		InitialBlockDownload *bool  `json:"initialblockdownload"`
+	}
+	if err := call(ctx, n, &info, "getblockchaininfo"); err != nil {
+		return nodeTip{}, err
+	}
+	var genesis string
+	if err := call(ctx, n, &genesis, "getblockhash", 0); err != nil {
+		return nodeTip{}, err
+	}
+	known := false
+	for _, c := range accepted {
+		known = known || (info.Chain == c.name && genesis == c.genesis)
+	}
+	if !known {
+		return nodeTip{}, fmt.Errorf("%w: the node reports chain %q with genesis %s; the parameters are %s %s", ErrWrongChain, info.Chain, genesis, p.chain, p.network)
+	}
+	if info.InitialBlockDownload == nil || *info.InitialBlockDownload || info.Headers > info.Blocks {
+		return nodeTip{}, fmt.Errorf("%w (blocks %d, headers %d)", ErrNodeSyncing, info.Blocks, info.Headers)
+	}
+	return nodeTip{height: info.Blocks, hash: info.BestBlockHash}, nil
 }
 
 // send sends a spend and returns its identifier, also with an error, since

@@ -81,6 +81,52 @@ var networks = map[Chain]map[Network]Params{
 	},
 }
 
+// nodeChain is what a node of one network says about its chain: the name
+// getblockchaininfo gives in "chain", and the hash of its genesis block,
+// which getblockhash 0 gives.
+type nodeChain struct {
+	name, genesis string
+}
+
+// The nodes each Params accepts. A pay-to-script-hash output script is the
+// same bytes on every chain and network, so only these tell a node of
+// another chain or network apart.
+//
+// Bitcoin Core v32.1: the names in src/util/chaintype.cpp lines 16 to 24;
+// the genesis hashes in src/kernel/chainparams.cpp lines 160 (main), 285
+// (testnet3), 400 (testnet4), 540 (signet; every signet shares it) and 633
+// (regtest).
+//
+// Litecoin Core v0.21.5.8: the names in src/chainparamsbase.cpp lines 14 to
+// 17; the genesis hashes in src/chainparams.cpp lines 131 (main), 247
+// (testnet4, named "test") and 348 (regtest). Its -signet runs the testnet
+// parameters (line 457), so it answers as testnet.
+//
+// Dogecoin Core v1.14.9, src/chainparams.cpp: the names at lines 76, 230
+// and 383; the genesis hashes at lines 160 (main), 320 (testnet) and 450
+// (regtest).
+var nodeChains = map[Chain]map[Network][]nodeChain{
+	Bitcoin: {
+		Mainnet: {{"main", "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"}},
+		Testnet: {
+			{"test", "000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943"},
+			{"testnet4", "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043"},
+			{"signet", "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"},
+		},
+		Regtest: {{"regtest", "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"}},
+	},
+	Litecoin: {
+		Mainnet: {{"main", "12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2"}},
+		Testnet: {{"test", "4966625a4b2851d9fdee139e56211a0d88575f59ed816ff5e6a63deb4e3e29a0"}},
+		Regtest: {{"regtest", "530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9"}},
+	},
+	Dogecoin: {
+		Mainnet: {{"main", "1a91e3dace36e2be3bf030a65679fe821aa1d6ef92e7c9902eb318182c355691"}},
+		Testnet: {{"test", "bb0a78264637406b6360aad926284d544d7049f45189db5664f3c4d07350559e"}},
+		Regtest: {{"regtest", "3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5"}},
+	},
+}
+
 // ParamsFor returns the parameters of a network of a chain.
 func ParamsFor(chain Chain, network Network) (Params, error) {
 	p, ok := networks[chain][network]
