@@ -4384,6 +4384,51 @@
       "find": "_, _ = rand.Read(secret[:])",
       "replace": "_ = rand.Reader",
       "why": "NewSecret returns 32 zero bytes, a preimage everyone knows."
+    },
+    {
+      "id": "otherchain-fund-margin-one-short",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestFundingsRefuseALockInsideTheAuditDepth",
+      "find": "left <= depth {",
+      "replace": "left < depth {",
+      "why": "A funding whose lock height the tip leaves MinDepth blocks before reaches MinDepth confirmations at the lock height, where every honest Audit refuses it; it only spends fees."
+    },
+    {
+      "id": "otherchain-fund-passes-at-the-lock-height",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestFundingsRefuseALockInsideTheAuditDepth",
+      "find": "left <= depth {",
+      "replace": "left < 0 {",
+      "why": "A funding sent at a tip that has reached the lock height has its refund valid at once and is refused by every honest Audit."
+    },
+    {
+      "id": "otherchain-refund-on-the-callers-value",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundBuildsOnTheOutputTheNodeHolds",
+      "find": "\tl.Value = value\n",
+      "replace": "\t_ = value\n",
+      "why": "A refund built on a Lock.Value above the output's is refused by the node; one below it overpays the fee by the difference."
+    },
+    {
+      "id": "otherchain-refund-reads-no-output",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundBuildsOnTheOutputTheNodeHolds",
+      "find": "out, err := unspent(ctx, n, l.OutPoint, script, tip)",
+      "replace": "out, err := &txOut{Value: coins(l.Value)}, error(nil); _ = script",
+      "why": "A refund of an output the node no longer holds, or one that does not pay to the contract, is signed and sent and only fails at the node."
+    },
+    {
+      "id": "otherchain-redeem-inclusion-bound-one-short",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesInsideTheLockMargin",
+      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < 1 || inclusion >= math.MaxInt64-depth {",
+      "why": "The largest inclusion whose sum with MinDepth int64 holds is refused before the node, unlike htlc.Claim's bound."
     }
   ]
 }
