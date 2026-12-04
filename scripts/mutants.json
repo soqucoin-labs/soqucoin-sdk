@@ -3709,6 +3709,15 @@
       "find": "\t\tcase op >= op1 && op <= op16:\n\t\t\tpushes = append(pushes, []byte{op - op1 + 1})\n\t\t\tcontinue\n",
       "replace": "",
       "why": "OP_1 to OP_16 put an item on the stack. Skipped, a scriptSig and a witness that carry the same preimage of another length report different errors."
+    },
+    {
+      "id": "otherchain-one-byte-push-not-parsed",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretSurvivesReencoding",
+      "find": "\t\tcase op >= 1 && op < opPushData1:\n",
+      "replace": "\t\tcase op > 1 && op < opPushData1:\n",
+      "why": "Anyone can put a one-byte push in front of a claim before it confirms. Passed over, its data byte is read as an opcode, and the reader reports a malformed script or no secret while the secret is on the chain."
     }
   ]
 }
