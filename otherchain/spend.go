@@ -120,6 +120,9 @@ func buildSpend(p Params, l Lock, k Key, keyHash [20]byte, branch []byte, lockTi
 	if p.witnessHRP == "" && isWitnessProgram(payTo) {
 		return nil, fmt.Errorf("otherchain: %s has no witness outputs, so anyone could spend this one", p.chain)
 	}
+	if unenforcedWitness(payTo) {
+		return nil, fmt.Errorf("otherchain: no node of %s enforces a witness program of this version and length, so anyone could spend it", p.chain)
+	}
 	if feePerKB <= 0 {
 		return nil, fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is not positive", feePerKB)
 	}
@@ -164,6 +167,14 @@ func isWitnessProgram(script []byte) bool {
 		return false
 	}
 	return int(script[1]) == len(script)-2
+}
+
+// unenforcedWitness reports a witness program of version 2 to 16, or of
+// version 1 and other than 32 bytes. No release of the three chains enforces
+// one, so any miner can spend it. A version is taken once its chain enforces
+// it, by a change here and a regtest case on a release that does.
+func unenforcedWitness(script []byte) bool {
+	return isWitnessProgram(script) && (script[0] > op1 || (script[0] == op1 && len(script) != 34))
 }
 
 func scriptSig(sig, pub, branch, contract []byte) []byte {

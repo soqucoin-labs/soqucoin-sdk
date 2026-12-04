@@ -244,23 +244,43 @@ func TestPushDataIsMinimal(t *testing.T) {
 	}
 }
 
-// A witness program is anyone-can-spend on a chain that does not enforce
-// witness programs, so Dogecoin refuses one as the payee and Bitcoin takes it.
+// A witness program is anyone-can-spend where no node enforces it. Dogecoin
+// enforces none, so it refuses every one as the payee. Bitcoin and Litecoin
+// enforce version 0 and version 1 of 32 bytes, and refuse the rest: versions
+// 2 to 16, and version 1 of another length, the anchor form included.
 func TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness(t *testing.T) {
 	h := make([]byte, 20)
-	for name, payTo := range map[string][]byte{
+	enforced := map[string][]byte{
 		"version 0, 20 bytes": append([]byte{op0, 20}, h...),
 		"version 1, 32 bytes": append([]byte{op1, 32}, make([]byte, 32)...),
-		"version 16, 2 bytes": {op16, 2, 0, 0},
 		"version 0, 40 bytes": append([]byte{op0, 40}, make([]byte, 40)...),
-	} {
-		doge := newFixture(t, Dogecoin)
-		if _, err := BuildRefund(doge.p, doge.lock, doge.refund, payTo, testRate); err == nil {
-			t.Errorf("Dogecoin, %s: built", name)
+	}
+	unenforced := map[string][]byte{
+		"version 16, 2 bytes":        {op16, 2, 0, 0},
+		"version 2, 32 bytes":        append([]byte{op1 + 1, 32}, make([]byte, 32)...),
+		"version 1, 20 bytes":        append([]byte{op1, 20}, h...),
+		"version 1, 33 bytes":        append([]byte{op1, 33}, make([]byte, 33)...),
+		"version 1, the anchor form": {op1, 2, 0x4e, 0x73},
+		"version 16, 40 bytes":       append([]byte{op16, 40}, make([]byte, 40)...),
+	}
+	for _, chain := range []Chain{Bitcoin, Litecoin, Dogecoin} {
+		f := newFixture(t, chain)
+		for name, payTo := range enforced {
+			_, err := BuildRefund(f.p, f.lock, f.refund, payTo, testRate)
+			if chain == Dogecoin && err == nil {
+				t.Errorf("%s, %s: built", chain, name)
+			}
+			if chain != Dogecoin && err != nil {
+				t.Errorf("%s, %s: %v", chain, name, err)
+			}
 		}
-		btc := newFixture(t, Bitcoin)
-		if _, err := BuildRefund(btc.p, btc.lock, btc.refund, payTo, testRate); err != nil {
-			t.Errorf("Bitcoin, %s: %v", name, err)
+		for name, payTo := range unenforced {
+			if _, err := BuildRefund(f.p, f.lock, f.refund, payTo, testRate); err == nil {
+				t.Errorf("%s, %s: built", chain, name)
+			}
+			if _, err := BuildClaim(f.p, f.lock, f.secret, f.claim, payTo, testRate); err == nil {
+				t.Errorf("%s, %s: claim built", chain, name)
+			}
 		}
 	}
 	for name, script := range map[string][]byte{
