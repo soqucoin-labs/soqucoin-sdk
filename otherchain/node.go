@@ -48,8 +48,9 @@ var (
 	// reports a blocksToLock or an inclusion below 1, and an inclusion whose
 	// sum with MinDepth leaves int64.
 	ErrLockTooNear = errors.New("otherchain: the lock height is too near to claim")
-
-	errNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
+	// ErrNotHeight reports a contract locked to a time, which the package
+	// does not audit or spend; asking again does not change the answer.
+	ErrNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
 )
 
 // Node is the JSON-RPC of a Bitcoin Core, Litecoin Core or Dogecoin Core node.
@@ -183,7 +184,7 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 // audit is Audit, also returning the tip the output was read at.
 func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint) (Lock, int64, error) {
 	if want.LockUnit != Height {
-		return Lock{}, 0, errNotHeight
+		return Lock{}, 0, ErrNotHeight
 	}
 	if amount <= 0 {
 		return Lock{}, 0, fmt.Errorf("otherchain: amount %d is not positive", amount)
@@ -279,7 +280,7 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 // while the node's tip is below the lock height.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
 	if l.Contract.LockUnit != Height {
-		return "", errNotHeight
+		return "", ErrNotHeight
 	}
 	tip, err := checkNode(ctx, n, p)
 	if err != nil {

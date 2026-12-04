@@ -4210,7 +4210,7 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestSpendsRefuseATimeLockBeforeAskingTheNode",
-      "find": "\tif l.Contract.LockUnit != Height {\n\t\treturn \"\", errNotHeight\n\t}\n\ttip, err := checkNode(ctx, n, p)",
+      "find": "\tif l.Contract.LockUnit != Height {\n\t\treturn \"\", ErrNotHeight\n\t}\n\ttip, err := checkNode(ctx, n, p)",
       "replace": "\ttip, err := checkNode(ctx, n, p)",
       "why": "A contract locked to a time compares a height with a time, so Refund answers ErrLocked for ever for a refund it never builds."
     },

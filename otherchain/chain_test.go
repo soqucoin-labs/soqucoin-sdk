@@ -196,10 +196,10 @@ func TestSpendsRefuseATimeLockBeforeAskingTheNode(t *testing.T) {
 	l := f.lock
 	l.Contract.LockUnit, l.Contract.LockTime = UnixTime, 1_700_000_000
 	n := onChain(&fakeNode{}, regtestAt(f, 900_000))
-	if _, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate); !errors.Is(err, errNotHeight) {
+	if _, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Refund: got %v, want the not-a-height refusal", err)
 	}
-	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 1); !errors.Is(err, errNotHeight) {
+	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 1); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Redeem: got %v, want the not-a-height refusal", err)
 	}
 	if len(n.calls) != 0 {

@@ -42,7 +42,8 @@ const (
 )
 
 // Params are the address parameters of one network of one chain. They come
-// from ParamsFor; the zero value is refused.
+// from ParamsFor; the zero value is refused. Bitcoin's Testnet parameters
+// accept a signet node, since every signet shares one genesis hash.
 type Params struct {
 	chain         Chain
 	network       Network
