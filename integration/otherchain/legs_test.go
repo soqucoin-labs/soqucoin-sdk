@@ -310,8 +310,9 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 	const amount = 10_000_000_000
 
 	// The initiator's lock, claimed in the end; every attack on the claim
-	// branch is sent against it first.
-	lockAt := uint32(r.height() + depth + 40)
+	// branch is sent against it first. It leaves room to claim after the
+	// audit: MinDepth + 10 blocks, against the MinDepth + 1 Redeem keeps.
+	lockAt := uint32(r.height() + 2*depth + 10)
 	secret, lock, err := otherchain.Initiate(ctx, r.rpc, r.p, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt)
 	if err != nil {
 		t.Fatalf("initiate: %v", err)
@@ -357,6 +358,22 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		}
 	})
 
+	t.Run("a node of another chain or network is refused", func(t *testing.T) {
+		others := map[otherchain.Chain]otherchain.Chain{otherchain.Bitcoin: otherchain.Litecoin, otherchain.Litecoin: otherchain.Dogecoin, otherchain.Dogecoin: otherchain.Bitcoin}
+		for _, wrong := range []struct {
+			chain   otherchain.Chain
+			network otherchain.Network
+		}{{others[chain], otherchain.Regtest}, {chain, otherchain.Mainnet}, {chain, otherchain.Testnet}} {
+			p, err := otherchain.ParamsFor(wrong.chain, wrong.network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := otherchain.Audit(ctx, r.rpc, p, lock.Contract, amount, lock.OutPoint); !errors.Is(err, otherchain.ErrWrongChain) {
+				t.Errorf("%s %s: got %v, want ErrWrongChain", wrong.chain, wrong.network, err)
+			}
+		}
+	})
+
 	audited, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount, lock.OutPoint)
 	if err != nil {
 		t.Fatalf("audit: %v", err)
@@ -372,7 +389,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		refused(t, r.send(tx), "OP_EQUALVERIFY")
 	})
 
-	t.Run("a refund before the lock height and at it is refused", func(t *testing.T) {
+	t.Run("a refund before the lock height is refused", func(t *testing.T) {
 		before, err := otherchain.BuildRefund(r.p, audited, refundKey, payTo(t, refundKey), feePerKB)
 		if err != nil {
 			t.Fatal(err)
@@ -381,13 +398,6 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		if _, err := otherchain.Refund(ctx, r.rpc, r.p, audited, refundKey, payTo(t, refundKey), feePerKB); !errors.Is(err, otherchain.ErrLocked) {
 			t.Fatalf("Refund before the lock height: got %v, want ErrLocked", err)
 		}
-		r.mineTo(int64(lockAt) - 1) // the next block is at the lock height
-		refused(t, r.send(before), "non-final")
-	})
-
-	t.Run("a refund with a lower, final lock time is refused", func(t *testing.T) {
-		tx := spend(t, audited, refundKey, [][]byte{{}}, lockAt-10, 0xfffffffd, payTo(t, refundKey))
-		refused(t, r.send(tx), "Locktime requirement not satisfied")
 	})
 
 	claim, err := otherchain.BuildClaim(r.p, audited, secret, claimKey, payTo(t, claimKey), feePerKB)
@@ -400,7 +410,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 	})
 
 	t.Run("the claim, then the secret from it", func(t *testing.T) {
-		txid, err := otherchain.Redeem(ctx, r.rpc, r.p, audited, secret, claimKey, payTo(t, claimKey), feePerKB)
+		txid, err := otherchain.Redeem(ctx, r.rpc, r.p, audited, secret, claimKey, payTo(t, claimKey), feePerKB, 1)
 		if err != nil {
 			t.Fatalf("redeem: %v", err)
 		}
@@ -408,7 +418,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 			t.Fatalf("the node's id %s is not the built claim's %s", txid, id)
 		}
 		r.mine(1)
-		got, err := otherchain.ExtractSecret(ctx, r.rpc, txid, audited)
+		got, err := otherchain.ExtractSecret(ctx, r.rpc, r.p, txid, audited)
 		if err != nil || got != secret {
 			t.Fatalf("extract: got %x, %v", got, err)
 		}
@@ -427,9 +437,13 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		refused(t, r.send(tx), "OP_EQUALVERIFY")
 	})
 
+	// The third lock is audited 5 blocks before its lock height, inside the
+	// margin a claim needs: Redeem refuses it, and it ends in the refund.
 	t.Run("the refund at the first height it is valid", func(t *testing.T) {
+		var s [32]byte
+		copy(s[:], secretOf(0x44, 32))
 		mine := uint32(r.height() + depth + 5)
-		l, err := otherchain.Participate(ctx, r.rpc, r.p, sha256.Sum256(secretOf(0x44, 32)), claimKey.KeyHash(), refundKey.KeyHash(), amount, mine)
+		l, err := otherchain.Participate(ctx, r.rpc, r.p, sha256.Sum256(s[:]), claimKey.KeyHash(), refundKey.KeyHash(), amount, mine)
 		if err != nil {
 			t.Fatalf("participate: %v", err)
 		}
@@ -438,7 +452,20 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		if err != nil {
 			t.Fatalf("audit: %v", err)
 		}
-		r.mineTo(int64(mine) - 1)
+		if _, err := otherchain.Redeem(ctx, r.rpc, r.p, l, s, claimKey, payTo(t, claimKey), feePerKB, 1); !errors.Is(err, otherchain.ErrLockTooNear) {
+			t.Fatalf("a claim %d blocks before the lock height: got %v, want ErrLockTooNear", int64(mine)-r.height(), err)
+		}
+		if _, err := otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint); err != nil {
+			t.Fatalf("the output after the refused claim, mempool included: %v", err)
+		}
+		lower := spend(t, l, refundKey, [][]byte{{}}, uint32(r.height()), 0xfffffffd, payTo(t, refundKey))
+		refused(t, r.send(lower), "Locktime requirement not satisfied")
+		r.mineTo(int64(mine) - 1) // the next block is at the lock height
+		before, err := otherchain.BuildRefund(r.p, l, refundKey, payTo(t, refundKey), feePerKB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused(t, r.send(before), "non-final")
 		if _, err := otherchain.Refund(ctx, r.rpc, r.p, l, refundKey, payTo(t, refundKey), feePerKB); !errors.Is(err, otherchain.ErrLocked) {
 			t.Fatalf("one block early: got %v, want ErrLocked", err)
 		}
