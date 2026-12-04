@@ -4330,6 +4330,60 @@
       "find": "\tif isWitnessProgram(payTo) && payTo[0] == op0 && len(payTo) != 22 && len(payTo) != 34 {",
       "replace": "\tif false {",
       "why": "A version 0 program of other than 20 or 32 bytes can never be spent; paying a leg to it loses the leg."
+    },
+    {
+      "id": "otherchain-audit-passes-at-the-lock-height",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesALockWhoseHeightIsReached",
+      "find": "left < blocksToLock {",
+      "replace": "left < 0 {",
+      "why": "An audit at a tip that has reached the lock height answers that the funding is good, while the funder's refund is final in the next block (te6mb)."
+    },
+    {
+      "id": "otherchain-audit-margin-one-short",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditKeepsTheBlocksAskedBeforeTheLockHeight",
+      "find": "left < blocksToLock {",
+      "replace": "left < blocksToLock-1 {",
+      "why": "An audit one block nearer the lock height than the caller asked passes, and the caller locks its coin with less time to claim than it needs."
+    },
+    {
+      "id": "otherchain-audit-takes-no-blocks",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditKeepsTheBlocksAskedBeforeTheLockHeight",
+      "find": "if blocksToLock < 1 {",
+      "replace": "if blocksToLock < 0 {",
+      "why": "A blocksToLock of 0 passes an audit at the lock height itself, from which the refund is final in the next block."
+    },
+    {
+      "id": "otherchain-initiate-funds-a-secret-not-given",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestInitiateSendsOnlyAFundingWhoseSecretTheCallerHolds",
+      "find": "return Participate(ctx, n, p, sha256.Sum256(secret[:]),",
+      "replace": "return Participate(ctx, n, p, sha256.Sum256(func() []byte { s := NewSecret(); return s[:] }()),",
+      "why": "Initiate funds on the hash of a secret it drew itself; a process that stops after the send cannot rebuild the script, and the refund is lost with the claim."
+    },
+    {
+      "id": "otherchain-initiate-takes-a-zero-secret",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestInitiateFundsOnTheHashOfTheSecretItIsGiven",
+      "find": "if secret == ([32]byte{}) {",
+      "replace": "if secret == ([32]byte{1}) {",
+      "why": "A secret never set funds a contract on the hash of 32 zero bytes, a preimage everyone knows."
+    },
+    {
+      "id": "otherchain-new-secret-draws-nothing",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestInitiateFundsOnTheHashOfTheSecretItIsGiven",
+      "find": "_, _ = rand.Read(secret[:])",
+      "replace": "_ = rand.Reader",
+      "why": "NewSecret returns 32 zero bytes, a preimage everyone knows."
     }
   ]
 }
