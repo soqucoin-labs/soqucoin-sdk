@@ -3994,8 +3994,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRefundWaitsForTheLockHeight",
-      "find": "if tip < int64(l.Contract.LockTime) {",
-      "replace": "if tip < int64(l.Contract.LockTime)-1 {",
+      "find": "if tip.height < int64(l.Contract.LockTime) {",
+      "replace": "if tip.height < int64(l.Contract.LockTime)-1 {",
       "why": "A refund sent one block early is refused as non-final; the caller is told it was sent."
     },
     {
@@ -4114,6 +4114,204 @@
       "find": "if script[0] != op0 && (script[0] < op1 || script[0] > op16) {",
       "replace": "if script[0] != op0 && (script[0] < op1 || script[0] >= op16) {",
       "why": "Version 16 is a witness version; missing it lets a Dogecoin payout go to an output anyone can spend."
+    },
+    {
+      "id": "otherchain-chain-name-not-checked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesANodeOfAnotherChainOrNetwork",
+      "find": "known = known || (info.Chain == c.name && genesis == c.genesis)",
+      "replace": "known = known || genesis == c.genesis",
+      "why": "Bitcoin's testnet3, testnet4 and signet are told apart by name and genesis together; the genesis alone passes a node that names another network."
+    },
+    {
+      "id": "otherchain-genesis-not-checked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesANodeOfAnotherChainOrNetwork",
+      "find": "known = known || (info.Chain == c.name && genesis == c.genesis)",
+      "replace": "known = known || info.Chain == c.name",
+      "why": "Every chain names its regtest \"regtest\"; without the genesis block a Litecoin node passes as a Bitcoin one, and its outputs as Bitcoin outputs."
+    },
+    {
+      "id": "otherchain-ibd-not-checked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesANodeOfAnotherChainOrNetwork",
+      "find": "if info.InitialBlockDownload == nil || *info.InitialBlockDownload || info.Headers > info.Blocks {",
+      "replace": "if info.InitialBlockDownload == nil || info.Headers > info.Blocks {",
+      "why": "A node in initial block download answers from a chain that is not the network's yet; a funding it does not hold reads as spent and its tip as low."
+    },
+    {
+      "id": "otherchain-ibd-missing-accepted",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesANodeOfAnotherChainOrNetwork",
+      "find": "if info.InitialBlockDownload == nil || *info.InitialBlockDownload || info.Headers > info.Blocks {",
+      "replace": "if (info.InitialBlockDownload != nil && *info.InitialBlockDownload) || info.Headers > info.Blocks {",
+      "why": "A node that does not say whether it is synchronised is taken as synchronised."
+    },
+    {
+      "id": "otherchain-headers-not-checked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesANodeOfAnotherChainOrNetwork",
+      "find": "if info.InitialBlockDownload == nil || *info.InitialBlockDownload || info.Headers > info.Blocks {",
+      "replace": "if info.InitialBlockDownload == nil || *info.InitialBlockDownload {",
+      "why": "A node behind its headers reports a tip lower than the network's, which moves a claim nearer the lock height than it reads."
+    },
+    {
+      "id": "otherchain-tip-moved-not-checked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesANodeOfAnotherChainOrNetwork",
+      "find": "if out.BestBlock != tip.hash {",
+      "replace": "if out.BestBlock == \"\" {",
+      "why": "The output and the tip read at two tips give a depth and a margin of two different chains."
+    },
+    {
+      "id": "otherchain-audit-skips-the-chain-check",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesANodeOfAnotherChainOrNetwork",
+      "find": "\ttip, err := checkNode(ctx, n, p)\n\tif err != nil {\n\t\treturn Lock{}, 0, err\n\t}\n",
+      "replace": "\ttip, _ := checkNode(ctx, n, p)\n",
+      "why": "A pay-to-script-hash output is the same bytes on every chain; the audit passes a funding on a chain the caller never meant."
+    },
+    {
+      "id": "otherchain-participate-skips-the-chain-check",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestEveryNodeCallChecksTheChainFirst",
+      "find": "\tif _, err := checkNode(ctx, n, p); err != nil {\n\t\treturn Lock{}, err\n\t}\n",
+      "replace": "",
+      "why": "A funding sent from a node of another network locks coins where the counterparty cannot see them."
+    },
+    {
+      "id": "otherchain-refund-skips-the-chain-check",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestEveryNodeCallChecksTheChainFirst",
+      "find": "\ttip, err := checkNode(ctx, n, p)\n\tif err != nil {\n\t\treturn \"\", err\n\t}\n",
+      "replace": "\ttip, _ := checkNode(ctx, n, p)\n",
+      "why": "A refund sent to a node of another chain reads that chain's tip as the lock's."
+    },
+    {
+      "id": "otherchain-extract-skips-the-chain-check",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestEveryNodeCallChecksTheChainFirst",
+      "find": "\tif _, err := checkNode(ctx, n, p); err != nil {\n\t\treturn [32]byte{}, err\n\t}\n",
+      "replace": "",
+      "why": "A secret read from a node of another chain is read from a transaction the caller's chain does not hold."
+    },
+    {
+      "id": "otherchain-refund-asks-the-tip-of-a-time-lock",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseATimeLockBeforeAskingTheNode",
+      "find": "\tif l.Contract.LockUnit != Height {\n\t\treturn \"\", errNotHeight\n\t}\n\ttip, err := checkNode(ctx, n, p)",
+      "replace": "\ttip, err := checkNode(ctx, n, p)",
+      "why": "A contract locked to a time compares a height with a time, so Refund answers ErrLocked for ever for a refund it never builds."
+    },
+    {
+      "id": "otherchain-redeem-margin-one-short",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesInsideTheLockMargin",
+      "find": "left < depth+inclusion {",
+      "replace": "left < depth+inclusion-1 {",
+      "why": "A claim one block nearer the lock height can still be unconfirmed at depth when the funder's refund becomes valid."
+    },
+    {
+      "id": "otherchain-redeem-margin-without-inclusion",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesInsideTheLockMargin",
+      "find": "left < depth+inclusion {",
+      "replace": "left < depth {",
+      "why": "Without the blocks a claim needs to get into a block, a claim sent at the margin is not deep when the refund becomes valid."
+    },
+    {
+      "id": "otherchain-redeem-inclusion-of-zero",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesInsideTheLockMargin",
+      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < 0 || inclusion > math.MaxInt64-depth {",
+      "why": "An inclusion of 0 assumes the claim is mined in the block the tip already is."
+    },
+    {
+      "id": "otherchain-redeem-inclusion-overflows",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesInsideTheLockMargin",
+      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < 1 || inclusion > math.MaxInt64 {",
+      "why": "A sum that leaves int64 turns negative and every margin passes."
+    },
+    {
+      "id": "otherchain-redeem-without-a-second-audit",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesInsideTheLockMargin",
+      "find": "funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint)",
+      "replace": "funded, tip, err := l, int64(0), error(nil)",
+      "why": "A claim sent with no read of the node shows the secret for a funding that was spent or reorganised since the audit, or at a tip past the lock height."
+    },
+    {
+      "id": "otherchain-redeem-params-unchecked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesInsideTheLockMargin",
+      "find": "\tif _, ok := legs[p.chain]; !ok {\n\t\treturn \"\", errors.New(\"otherchain: the parameters did not come from ParamsFor\")\n\t}\n\tdepth",
+      "replace": "\tdepth",
+      "why": "Zero Params are reported as a lock too near, which sends the caller after the wrong fault."
+    },
+    {
+      "id": "otherchain-unenforced-witness-accepted",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "if unenforcedWitness(payTo) {",
+      "replace": "if false && unenforcedWitness(payTo) {",
+      "why": "A refund or claim paid to a witness version no node enforces is taken by the first miner who sees it."
+    },
+    {
+      "id": "otherchain-witness-version-two-accepted",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "(script[0] > op1 || (script[0] == op1 && len(script) != 34))",
+      "replace": "(script[0] > op1+1 || (script[0] == op1 && len(script) != 34))",
+      "why": "Version 2 is not enforced on any of the three chains, so its output is anyone's."
+    },
+    {
+      "id": "otherchain-witness-version-one-any-length",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "(script[0] > op1 || (script[0] == op1 && len(script) != 34))",
+      "replace": "(script[0] > op1)",
+      "why": "Only a version 1 program of 32 bytes is checked; the anchor form and other lengths are anyone's."
+    },
+    {
+      "id": "otherchain-taproot-payee-refused",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "(script[0] == op1 && len(script) != 34)",
+      "replace": "(script[0] == op1 && len(script) != 35)",
+      "why": "A 32-byte version 1 output is enforced on Bitcoin and Litecoin and is a payee a wallet gives."
+    },
+    {
+      "id": "otherchain-node-check-takes-zero-params",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundWaitsForTheLockHeight",
+      "find": "\taccepted, ok := nodeChains[p.chain][p.network]\n\tif !ok {\n\t\treturn nodeTip{}, errors.New(\"otherchain: the parameters did not come from ParamsFor\")\n\t}\n",
+      "replace": "\taccepted := nodeChains[p.chain][p.network]\n",
+      "why": "Zero Params accept no node, so the refusal is ErrWrongChain from the node's answer; the caller is sent after the node instead of the parameters."
     }
   ]
 }
