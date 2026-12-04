@@ -219,6 +219,11 @@ func TestSpendsHoldTheChainsFloor(t *testing.T) {
 		if _, err := BuildRefund(f.p, f.lock, f.refund, f.payTo, testRate); err == nil {
 			t.Errorf("%s: one unit below the floor was built", chain)
 		}
+		// A value below the fee must not wrap into a large output.
+		f.lock.Value = math.MinInt64
+		if _, err := BuildRefund(f.p, f.lock, f.refund, f.payTo, testRate); err == nil {
+			t.Errorf("%s: a negative value was built", chain)
+		}
 	}
 }
 

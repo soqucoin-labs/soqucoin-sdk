@@ -85,9 +85,14 @@ func (t *Tx) ID() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return idOf(raw), nil
+}
+
+// idOf is the identifier of a legacy serialisation.
+func idOf(raw []byte) string {
 	h := doubleSHA256(raw)
 	reverse(h[:])
-	return hex.EncodeToString(h[:]), nil
+	return hex.EncodeToString(h[:])
 }
 
 // SignatureHash returns the digest a signature with SIGHASH_ALL commits to

@@ -22,6 +22,10 @@ var (
 	ErrWrongScript = errors.New("otherchain: the funding output does not pay to the agreed contract")
 	// ErrAmount reports a funding output worth less than the agreed amount.
 	ErrAmount = errors.New("otherchain: the funding output holds less than the agreed amount")
+	// ErrCoinbase reports a funding output made by a coinbase transaction,
+	// which no one can spend until it matures: 100 blocks on Bitcoin and
+	// Litecoin and more on Dogecoin, whatever the contract's lock height.
+	ErrCoinbase = errors.New("otherchain: the funding output is a coinbase output")
 	// ErrSpent reports an output the node does not hold as unspent: it was
 	// spent, or it never reached the node's chain or mempool.
 	ErrSpent = errors.New("otherchain: the output is not unspent on the node")
@@ -55,8 +59,10 @@ func Initiate(ctx context.Context, n Node, p Params, claimKeyHash, refundKeyHash
 // from the signed transaction; a signed form ParseTx cannot read, such as a
 // Litecoin transaction that carries MWEB data, is refused before it is sent.
 //
-// The returned Lock names the identifier the node gave when the transaction
-// was sent. On Dogecoin, whose wallet signs legacy inputs, the same payment
+// The returned Lock names the funding's identifier, computed before it is
+// sent. When sendrawtransaction fails the Lock is returned with the error:
+// the node may have taken the funding all the same, so Audit that outpoint
+// before funding again. On Dogecoin, whose wallet signs legacy inputs, the same payment
 // can confirm under another identifier; the package does not search for it in
 // this release, and a caller whose Audit of the returned outpoint keeps
 // failing with ErrSpent finds the confirmed transaction itself.
@@ -113,18 +119,20 @@ func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, cla
 		return Lock{}, errors.New("otherchain: the funding the wallet signed has no output of the amount to the contract")
 	}
 
-	var txid string
-	if err := call(ctx, n, &txid, "sendrawtransaction", signed.Hex); err != nil {
+	legacy, err := tx.Bytes()
+	if err != nil {
 		return Lock{}, err
 	}
-	return Lock{Contract: c, OutPoint: OutPoint{TxID: txid, Index: uint32(vout)}, Value: amount}, nil
+	l := Lock{Contract: c, OutPoint: OutPoint{TxID: idOf(legacy), Index: uint32(vout)}, Value: amount}
+	return l, broadcast(ctx, n, l.OutPoint.TxID, signed.Hex)
 }
 
 // Audit reads the output at from the node (gettxout, the mempool included)
 // and returns the Lock it funds when it pays to want's pay-to-script-hash
 // output, holds at least amount base units and has at least MinDepth
-// confirmations. It refuses with ErrSpent, ErrWrongScript, ErrAmount or
-// ErrShallow, in that order, and refuses a contract not locked to a height.
+// confirmations. It refuses with ErrSpent, ErrWrongScript, ErrCoinbase,
+// ErrAmount or ErrShallow, in that order, and refuses a contract not locked
+// to a height.
 func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint) (Lock, error) {
 	if want.LockUnit != Height {
 		return Lock{}, errors.New("otherchain: the package spends only a contract locked to a height")
@@ -142,6 +150,7 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	var out *struct {
 		Confirmations int64       `json:"confirmations"`
 		Value         json.Number `json:"value"`
+		Coinbase      bool        `json:"coinbase"`
 		ScriptPubKey  struct {
 			Hex string `json:"hex"`
 		} `json:"scriptPubKey"`
@@ -154,6 +163,9 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	}
 	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
 		return Lock{}, fmt.Errorf("%w: %s:%d pays to %s", ErrWrongScript, at.TxID, at.Index, out.ScriptPubKey.Hex)
+	}
+	if out.Coinbase {
+		return Lock{}, fmt.Errorf("%w: %s:%d", ErrCoinbase, at.TxID, at.Index)
 	}
 	value, err := baseUnits(out.Value)
 	if err != nil {
@@ -168,8 +180,9 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	return Lock{Contract: want, OutPoint: at, Value: value}, nil
 }
 
-// Redeem builds the claim of l with BuildClaim and sends it, returning the
-// identifier the node gives.
+// Redeem builds the claim of l with BuildClaim and sends it, returning its
+// identifier, also with an error from the node: the claim may have reached
+// it, and a claim that reached any node has shown the secret.
 func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (string, error) {
 	tx, err := BuildClaim(p, l, secret, k, payTo, feePerKB)
 	if err != nil {
@@ -178,8 +191,8 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 	return send(ctx, n, tx)
 }
 
-// Refund builds the refund of l with BuildRefund and sends it, returning the
-// identifier the node gives. It refuses with ErrLocked, and builds nothing,
+// Refund builds the refund of l with BuildRefund and sends it, returning its
+// identifier as Redeem does. It refuses with ErrLocked, and builds nothing,
 // while the node's tip is below the lock height.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
 	var tip int64
@@ -218,14 +231,29 @@ func ExtractSecret(ctx context.Context, n Node, spendTxID string, l Lock) ([32]b
 	return [32]byte{}, fmt.Errorf("%w: %s does not spend %s:%d", ErrNoSecret, spendTxID, l.OutPoint.TxID, l.OutPoint.Index)
 }
 
+// send sends a spend and returns its identifier, also with an error, since
+// a failed call may still have reached the node.
 func send(ctx context.Context, n Node, tx *Tx) (string, error) {
 	raw, err := tx.Bytes()
 	if err != nil {
 		return "", err
 	}
+	id := idOf(raw)
+	return id, broadcast(ctx, n, id, hex.EncodeToString(raw))
+}
+
+// broadcast sends a transaction whose identifier id is already known. A
+// node that answers with another identifier is reported: the package would
+// then be naming transactions the chain does not.
+func broadcast(ctx context.Context, n Node, id, rawHex string) error {
 	var txid string
-	err = call(ctx, n, &txid, "sendrawtransaction", hex.EncodeToString(raw))
-	return txid, err
+	if err := call(ctx, n, &txid, "sendrawtransaction", rawHex); err != nil {
+		return fmt.Errorf("otherchain: %s may have reached the node: %w", id, err)
+	}
+	if !strings.EqualFold(txid, id) {
+		return fmt.Errorf("otherchain: the node gave %s for %s", txid, id)
+	}
+	return nil
 }
 
 func call(ctx context.Context, n Node, into interface{}, method string, params ...interface{}) error {

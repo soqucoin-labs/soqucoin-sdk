@@ -3733,8 +3733,8 @@
       "file": "otherchain/tx.go",
       "package": "./otherchain",
       "test": "TestParseTxReadsTheWitnessFormAndDropsTheWitness",
-      "find": "\treverse(h[:])\n\treturn hex.EncodeToString(h[:]), nil",
-      "replace": "\treturn hex.EncodeToString(h[:]), nil",
+      "find": "\treverse(h[:])\n\treturn hex.EncodeToString(h[:])\n",
+      "replace": "\treturn hex.EncodeToString(h[:])\n",
       "why": "An identifier in internal byte order names no transaction a node knows, so an outpoint built from it is never found."
     },
     {
@@ -3931,8 +3931,8 @@
       "file": "otherchain/spend.go",
       "package": "./otherchain",
       "test": "TestSpendsHoldTheChainsFloor",
-      "find": "if l.Value-fee < rule.floor {",
-      "replace": "if l.Value-fee < 0 {",
+      "find": "if l.Value < fee || l.Value-fee < rule.floor {",
+      "replace": "if l.Value < fee || l.Value-fee < 0 {",
       "why": "An output below the chain's dust or low-output limit is not relayed, so the spend never confirms."
     },
     {
@@ -4051,6 +4051,42 @@
       "find": "&& strings.EqualFold(in.Prev.TxID, l.OutPoint.TxID) {",
       "replace": "&& in.Prev.TxID == l.OutPoint.TxID {",
       "why": "An identifier the caller holds in capitals is not matched, and a claim that revealed the secret is missed."
+    },
+    {
+      "id": "otherchain-audit-accepts-a-coinbase",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestAuditRefusesACoinbaseFunding",
+      "find": "if out.Coinbase {",
+      "replace": "if false {",
+      "why": "A coinbase output cannot be spent for 100 blocks or more; a responder that funds against it may find the lock unclaimable until the refund is valid."
+    },
+    {
+      "id": "otherchain-value-below-the-fee-wraps",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsHoldTheChainsFloor",
+      "find": "if l.Value < fee || l.Value-fee < rule.floor {",
+      "replace": "if l.Value-fee < rule.floor {",
+      "why": "A negative value less the fee wraps into a large output that passes the floor, and the builder signs a spend no node accepts."
+    },
+    {
+      "id": "otherchain-send-forgets-the-id",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestSendsKeepTheIdentifierOnAnError",
+      "find": "\treturn id, broadcast(ctx, n, id, hex.EncodeToString(raw))\n",
+      "replace": "\tif err := broadcast(ctx, n, id, hex.EncodeToString(raw)); err != nil {\n\t\treturn \"\", err\n\t}\n\treturn id, nil\n",
+      "why": "A claim whose send answer is lost may have reached the node and shown the secret; without its identifier the caller cannot find it."
+    },
+    {
+      "id": "otherchain-node-id-unchecked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestSendsKeepTheIdentifierOnAnError",
+      "find": "if !strings.EqualFold(txid, id) {",
+      "replace": "if false {",
+      "why": "A node that names another identifier means the package names transactions the chain does not; the caller would audit an outpoint that never exists."
     }
   ]
 }

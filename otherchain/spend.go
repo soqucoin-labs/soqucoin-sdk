@@ -138,7 +138,7 @@ func buildSpend(p Params, l Lock, k Key, keyHash [20]byte, branch []byte, lockTi
 		return nil, fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is too high", feePerKB)
 	}
 	fee := (size*feePerKB + 999) / 1000
-	if l.Value-fee < rule.floor {
+	if l.Value < fee || l.Value-fee < rule.floor {
 		return nil, fmt.Errorf("otherchain: a value of %d less a fee of %d is below the floor of %d", l.Value, fee, rule.floor)
 	}
 	tx.Outputs[0].Value = l.Value - fee

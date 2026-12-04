@@ -43,6 +43,16 @@ func fixed(v interface{}) func([]interface{}) (interface{}, error) {
 	return func([]interface{}) (interface{}, error) { return v, nil }
 }
 
+// echoID answers sendrawtransaction as a node does: with the identifier of
+// the transaction sent.
+func echoID(params []interface{}) (interface{}, error) {
+	tx, err := parseHex(params[0].(string))
+	if err != nil {
+		return nil, err
+	}
+	return tx.ID()
+}
+
 func txHex(t *testing.T, tx *Tx) string {
 	t.Helper()
 	raw, err := tx.Bytes()
@@ -66,7 +76,7 @@ func fundingNode(t *testing.T, f fixture, signMethod string, outputs []TxOut) *f
 		"createrawtransaction": fixed("00"),
 		"fundrawtransaction":   fixed(map[string]string{"hex": "01"}),
 		signMethod:             fixed(map[string]interface{}{"hex": signed, "complete": true}),
-		"sendrawtransaction":   fixed(strings.Repeat("ef", 32)),
+		"sendrawtransaction":   echoID,
 	}}
 }
 
@@ -88,7 +98,8 @@ func TestParticipateFundsTheContractAndReadsItsPosition(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", chain, err)
 		}
-		want := Lock{Contract: c, OutPoint: OutPoint{TxID: strings.Repeat("ef", 32), Index: 1}, Value: 250_000_000}
+		sent, _ := echoID(n.params["sendrawtransaction"])
+		want := Lock{Contract: c, OutPoint: OutPoint{TxID: sent.(string), Index: 1}, Value: 250_000_000}
 		if l != want {
 			t.Fatalf("%s: %+v, want %+v", chain, l, want)
 		}
@@ -144,7 +155,7 @@ func TestInitiateFundsOnTheHashOfItsSecret(t *testing.T) {
 				Outputs: outs,
 			})}, nil
 		},
-		"sendrawtransaction": fixed(strings.Repeat("ef", 32)),
+		"sendrawtransaction": echoID,
 	}
 	secret, l, err := Initiate(context.Background(), n, f.p, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
 	if err != nil {
@@ -292,7 +303,7 @@ func TestRefundWaitsForTheLockHeight(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	var sent string
 	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
-		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return strings.Repeat("12", 32), nil },
+		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return echoID(p) },
 	}}
 	n.answers["getblockcount"] = fixed(int64(f.lock.Contract.LockTime) - 1)
 	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); !errors.Is(err, ErrLocked) {
@@ -303,7 +314,7 @@ func TestRefundWaitsForTheLockHeight(t *testing.T) {
 	}
 	n.answers["getblockcount"] = fixed(int64(f.lock.Contract.LockTime))
 	txid, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate)
-	if err != nil || txid != strings.Repeat("12", 32) {
+	if want, _ := echoID([]interface{}{sent}); err != nil || txid != want {
 		t.Fatalf("at the lock height: %s, %v", txid, err)
 	}
 	want, _ := BuildRefund(f.p, f.lock, f.refund, f.payTo, testRate)
@@ -323,7 +334,7 @@ func TestRedeemSendsBuildClaim(t *testing.T) {
 	f := newFixture(t, Litecoin)
 	var sent string
 	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
-		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return "id", nil },
+		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return echoID(p) },
 	}}
 	if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate); err != nil {
 		t.Fatal(err)
@@ -389,5 +400,41 @@ func TestCoinAmounts(t *testing.T) {
 		if _, err := baseUnits(json.Number(text)); err == nil {
 			t.Errorf("baseUnits(%q): no error", text)
 		}
+	}
+}
+
+// A send whose answer is lost may still have reached the node, so the
+// funding's outpoint and a spend's identifier come back with the error, and
+// a node that names another identifier is refused.
+func TestSendsKeepTheIdentifierOnAnError(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	c := f.lock.Contract
+	lost := func([]interface{}) (interface{}, error) { return nil, errors.New("timeout") }
+	other := fixed(strings.Repeat("0f", 32))
+	for name, answer := range map[string]func([]interface{}) (interface{}, error){"lost": lost, "another id": other} {
+		n := fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{contractOutput(t, f, 1_000)})
+		n.answers["sendrawtransaction"] = answer
+		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+		want, _ := echoID(n.params["sendrawtransaction"])
+		if err == nil || l.OutPoint.TxID != want || l.OutPoint.Index != 0 || l.Value != 1_000 {
+			t.Errorf("funding, %s: %+v, %v", name, l, err)
+		}
+		n.answers["sendrawtransaction"] = answer
+		id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+		claim, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+		if wantID, _ := claim.ID(); err == nil || id != wantID {
+			t.Errorf("claim, %s: %s, %v", name, id, err)
+		}
+	}
+}
+
+func TestAuditRefusesACoinbaseFunding(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	script, _ := f.lock.Contract.OutputScript(f.p, P2SH)
+	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
+		"gettxout": fixed(json.RawMessage(fmt.Sprintf(`{"confirmations":6,"value":1.0,"scriptPubKey":{"hex":"%x"},"coinbase":true}`, script))),
+	}}
+	if _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint); !errors.Is(err, ErrCoinbase) {
+		t.Fatalf("got %v, want ErrCoinbase", err)
 	}
 }
