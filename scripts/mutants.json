@@ -4417,7 +4417,7 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRefundBuildsOnTheOutputTheNodeHolds",
-      "find": "out, err := unspent(ctx, n, l.OutPoint, script, tip)",
+      "find": "out, err := unspent(ctx, n, l.OutPoint, script, tip, false)",
       "replace": "out, err := &txOut{Value: coins(l.Value)}, error(nil); _ = script",
       "why": "A refund of an output the node no longer holds, or one that does not pay to the contract, is signed and sent and only fails at the node."
     },

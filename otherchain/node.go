@@ -15,7 +15,7 @@ import (
 
 var (
 	// ErrShallow reports a funding output with fewer confirmations than
-	// MinDepth requires.
+	// MinDepth requires, and to Refund a funding not yet confirmed.
 	ErrShallow = errors.New("otherchain: the funding output is not deep enough")
 	// ErrWrongScript reports a funding output that does not pay to the
 	// agreed contract: another hash, key or lock gives another script.
@@ -213,7 +213,7 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	if err != nil {
 		return Lock{}, 0, err
 	}
-	out, err := unspent(ctx, n, at, script, tip)
+	out, err := unspent(ctx, n, at, script, tip, true)
 	if err != nil {
 		return Lock{}, 0, err
 	}
@@ -279,8 +279,16 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 // before the node is asked, then a node of another chain or not
 // synchronised, as Audit does, and refuses with ErrLocked, building nothing,
 // while the node's tip is below the lock height. It then reads l's output
-// from the node as Redeem does, refuses with ErrSpent, ErrTipMoved or
-// ErrWrongScript, and builds on the value the node holds, not on l.Value.
+// from the node's confirmed set (gettxout, the mempool not counted), refuses
+// with ErrTipMoved or ErrWrongScript, refuses with ErrSpent an output spent
+// in a block and with ErrShallow a funding not yet confirmed, and builds on
+// the value the node holds, not on l.Value.
+//
+// A spend of the output that waits in the mempool does not stop Refund. A
+// refund signals replacement (BIP 125), so a refund that waits at too low a
+// rate is raised by a second Refund at a higher rate: Bitcoin Core 32.1 and
+// Dogecoin Core 1.14.9 take the second in place of the first. Litecoin Core
+// 0.21.5.8 replaces no spend and refuses the second while the first waits.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
 	if l.Contract.LockUnit != Height {
 		return "", ErrNotHeight
@@ -296,7 +304,14 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 	if err != nil {
 		return "", err
 	}
-	out, err := unspent(ctx, n, l.OutPoint, script, tip)
+	out, err := unspent(ctx, n, l.OutPoint, script, tip, false)
+	if errors.Is(err, ErrSpent) {
+		if _, err := unspent(ctx, n, l.OutPoint, script, tip, true); err == nil {
+			return "", fmt.Errorf("%w: %s:%d is not yet confirmed", ErrShallow, l.OutPoint.TxID, l.OutPoint.Index)
+		} else if !errors.Is(err, ErrSpent) {
+			return "", err
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -392,13 +407,14 @@ type txOut struct {
 	} `json:"scriptPubKey"`
 }
 
-// unspent reads the output at from the node (gettxout, the mempool
-// included) and refuses with ErrSpent an output the node does not hold,
-// with ErrTipMoved an answer given at another tip than the one checkNode
-// returned, and with ErrWrongScript an output that does not pay to script.
-func unspent(ctx context.Context, n Node, at OutPoint, script []byte, tip nodeTip) (*txOut, error) {
+// unspent reads the output at from the node (gettxout, the mempool counted
+// when mempool is true, the confirmed set alone when it is false) and
+// refuses with ErrSpent an output the node does not hold, with ErrTipMoved
+// an answer given at another tip than the one checkNode returned, and with
+// ErrWrongScript an output that does not pay to script.
+func unspent(ctx context.Context, n Node, at OutPoint, script []byte, tip nodeTip, mempool bool) (*txOut, error) {
 	var out *txOut
-	if err := call(ctx, n, &out, "gettxout", at.TxID, at.Index, true); err != nil {
+	if err := call(ctx, n, &out, "gettxout", at.TxID, at.Index, mempool); err != nil {
 		return nil, err
 	}
 	if out == nil {

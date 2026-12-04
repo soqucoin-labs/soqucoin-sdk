@@ -35,7 +35,7 @@ func TestRefundBuildsOnTheOutputTheNodeHolds(t *testing.T) {
 		if n.params["sendrawtransaction"][0] != txHex(t, want) {
 			t.Errorf("a Lock.Value of %d: the refund was not built on the node's value", value)
 		}
-		if p := n.params["gettxout"]; len(p) != 3 || p[0] != f.lock.OutPoint.TxID || p[1] != f.lock.OutPoint.Index || p[2] != true {
+		if p := n.params["gettxout"]; len(p) != 3 || p[0] != f.lock.OutPoint.TxID || p[1] != f.lock.OutPoint.Index || p[2] != false {
 			t.Errorf("gettxout %v", p)
 		}
 	}
