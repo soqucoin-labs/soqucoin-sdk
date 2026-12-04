@@ -69,7 +69,9 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func start(t *testing.T, chain otherchain.Chain) *regtest {
+// start starts a regtest node of chain with the arguments every case uses
+// and extra after them.
+func start(t *testing.T, chain otherchain.Chain, extra ...string) *regtest {
 	t.Helper()
 	bin := *binaries[chain]
 	if bin == "" {
@@ -96,6 +98,7 @@ func start(t *testing.T, chain otherchain.Chain) *regtest {
 		// (NEVER_ACTIVE, src/consensus/params.h line 51 at v0.21.5.8).
 		args = append(args, "-vbparams=mweb:-2:0")
 	}
+	args = append(args, extra...)
 	cmd := exec.Command(bin, args...)
 	logf, err := os.Create(filepath.Join(dir, "stdout.log"))
 	if err != nil {
