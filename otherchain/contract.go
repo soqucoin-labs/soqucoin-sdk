@@ -10,9 +10,16 @@
 // are under the ISC licence, whose notice is in LICENSE.decred-atomicswap in
 // this directory.
 //
-// The package holds no key and signs nothing. It gives the contract script,
-// the output script that pays to it, the address of that output on each
-// network, and the secret read from a spend that claimed it.
+// The package gives the contract script, the output script that pays to it,
+// the address of that output on each network, and the secret read from a
+// spend that claimed it. It builds and signs the two spends, the claim and
+// the refund, as legacy transactions with SIGHASH_ALL, and it drives the six
+// operations of the swap tools against a node's RPC: Initiate, Participate,
+// Audit, Redeem, Refund and ExtractSecret. Funding is from the wallet of the
+// caller's own node. The keys are the caller's; the package keeps none.
+//
+// Only the pay-to-script-hash form is spent in this release, on all three
+// chains. Fee raising and the witness form are not built.
 package otherchain
 
 import "fmt"
