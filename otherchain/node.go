@@ -42,9 +42,10 @@ var (
 	// ErrTipMoved reports a node whose answers were given at two different
 	// tips; ask again.
 	ErrTipMoved = errors.New("otherchain: the node's tip moved between two answers")
-	// ErrLockTooNear reports an audit or a claim asked for when the tip
-	// leaves fewer blocks before the lock height than the call requires:
-	// Audit's blocksToLock, or MinDepth + inclusion for Redeem. It also
+	// ErrLockTooNear reports a funding, an audit or a claim asked for when
+	// the tip leaves fewer blocks before the lock height than the call
+	// requires: MinDepth + 1 for Initiate and Participate, Audit's
+	// blocksToLock, or MinDepth + inclusion for Redeem. It also
 	// reports a blocksToLock or an inclusion below 1, and an inclusion whose
 	// sum with MinDepth leaves int64.
 	ErrLockTooNear = errors.New("otherchain: the lock height is too near to claim")
@@ -67,7 +68,9 @@ type Node interface {
 // contract script, and the script holds the secret's hash, so a process that
 // stops after the funding reaches the node can refund only with a secret it
 // stored first. A secret of 32 zero bytes, the value of one never set, is
-// refused before the node is asked.
+// refused before the node is asked. A lock height the tip leaves MinDepth
+// blocks or fewer before is refused with ErrLockTooNear, as Participate
+// refuses it.
 func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32) (Lock, error) {
 	if secret == ([32]byte{}) {
 		return Lock{}, errors.New("otherchain: the secret is 32 zero bytes")
@@ -81,6 +84,12 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 // signrawtransaction) and sendrawtransaction. The output's position is read
 // from the signed transaction; a signed form ParseTx cannot read, such as a
 // Litecoin transaction that carries MWEB data, is refused before it is sent.
+//
+// A counterparty audits the funding at MinDepth confirmations and needs at
+// least one block left before the lock height, so when the lock height less
+// the node's tip is below MinDepth + 1 every honest Audit refuses the funding
+// and it only spends fees. Participate refuses it with ErrLockTooNear before
+// anything is signed.
 //
 // The returned Lock names the funding's identifier, computed before it is
 // sent. When sendrawtransaction fails the Lock is returned with the error:
@@ -100,8 +109,12 @@ func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, cla
 	}
 	addr := base58Check(p.scriptVersion, hash)
 	script := append(append([]byte{opHash160, 20}, hash...), opEqual)
-	if _, err := checkNode(ctx, n, p); err != nil {
+	tip, err := checkNode(ctx, n, p)
+	if err != nil {
 		return Lock{}, err
+	}
+	if left, depth := int64(lockHeight)-tip.height, MinDepth(p.chain); left <= depth {
+		return Lock{}, fmt.Errorf("%w: %d blocks from the tip at %d, want %d for a counterparty to audit at the depth", ErrLockTooNear, left, tip.height, depth+1)
 	}
 
 	var raw string

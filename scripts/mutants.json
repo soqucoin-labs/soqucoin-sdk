@@ -4183,8 +4183,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestEveryNodeCallChecksTheChainFirst",
-      "find": "\tif _, err := checkNode(ctx, n, p); err != nil {\n\t\treturn Lock{}, err\n\t}\n",
-      "replace": "",
+      "find": "\ttip, err := checkNode(ctx, n, p)\n\tif err != nil {\n\t\treturn Lock{}, err\n\t}\n",
+      "replace": "\tvar tip nodeTip\n",
       "why": "A funding sent from a node of another network locks coins where the counterparty cannot see them."
     },
     {
