@@ -247,6 +247,11 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 // MinDepth deep when the refund becomes valid. An inclusion below 1, or whose
 // sum with MinDepth leaves int64, is refused with the same error before the
 // node is asked.
+//
+// inclusion counts on feePerKB getting the claim into a block. On Dogecoin
+// that is at least 1,000,000 base units per 1,000 bytes, and on Dogecoin and
+// Litecoin a claim that waits cannot be raised by sending it again; see
+// BuildClaim.
 func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB, inclusion int64) (string, error) {
 	if _, ok := legs[p.chain]; !ok {
 		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
