@@ -301,20 +301,37 @@ func (c *caseRun) refundable(r *regtest, amount int64) otherchain.Lock {
 
 // ---- the cases ----
 
+// whileInvalidated is the refusal of a node whose tip invalidateblock has
+// taken below its best header. Dogecoin Core 1.14.9 keeps the invalidated
+// branch's tip as its best header, so until the active chain passes that
+// height the package finds the node behind its headers. Bitcoin Core 32.1
+// and Litecoin Core 0.21.5.8 drop it, and the package answers other.
+func (c *caseRun) whileInvalidated(other error) error {
+	if c.chain == otherchain.Dogecoin {
+		return otherchain.ErrNodeSyncing
+	}
+	return other
+}
+
 // reorganisations: the funding, the claim and the refund each lose their
 // block to invalidateblock.
 func (c *caseRun) reorganisations(t *testing.T) {
+	// Bitcoin Core and Litecoin Core put back in the mempool the
+	// transactions of the first 10 blocks an invalidateblock disconnects,
+	// and no deeper. The funding is MinDepth deep: 6 blocks on Bitcoin, back
+	// in the mempool; 12 on Litecoin, gone from the node.
 	t.Run("the funding's block is invalidated and reconsidered", func(t *testing.T) {
 		r := c.r.on(t)
 		s, lock := c.claimable(r)
 		fb := r.blockOf(lock.OutPoint.TxID)
 		r.call("invalidateblock", fb)
-		if _, err := otherchain.Audit(c.ctx, r.rpc, r.p, lock.Contract, caseAmount, lock.OutPoint, 1); !errors.Is(err, otherchain.ErrShallow) && !errors.Is(err, otherchain.ErrSpent) {
-			t.Fatalf("Audit with the funding's block invalidated: %v", err)
+		want := c.whileInvalidated(map[otherchain.Chain]error{otherchain.Bitcoin: otherchain.ErrShallow, otherchain.Litecoin: otherchain.ErrSpent}[c.chain])
+		if _, err := otherchain.Audit(c.ctx, r.rpc, r.p, lock.Contract, caseAmount, lock.OutPoint, 1); !errors.Is(err, want) {
+			t.Fatalf("Audit with the funding's block invalidated: got %v, want %v", err, want)
 		}
 		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
-		if (!errors.Is(err, otherchain.ErrShallow) && !errors.Is(err, otherchain.ErrSpent)) || cid != "" {
-			t.Fatalf("Redeem on the Lock audited before the funding's block was invalidated: %q, %v", cid, err)
+		if !errors.Is(err, want) || cid != "" {
+			t.Fatalf("Redeem on the Lock audited before the funding's block was invalidated: %q, %v; want %v", cid, err, want)
 		}
 		r.call("reconsiderblock", fb)
 		c.audited(r, lock)
@@ -337,32 +354,38 @@ func (c *caseRun) reorganisations(t *testing.T) {
 		}
 		r.mine(1)
 		first := r.blockOf(cid)
-		got1, err1 := otherchain.ExtractSecret(c.ctx, r.rpc, r.p, cid, lock)
+		read := func(where string, want error) {
+			t.Helper()
+			got, err := otherchain.ExtractSecret(c.ctx, r.rpc, r.p, cid, lock)
+			if want != nil {
+				if !errors.Is(err, want) {
+					t.Errorf("the secret %s: got %x, %v; want %v", where, got, err, want)
+				}
+				return
+			}
+			if err != nil || got != s {
+				t.Errorf("the secret %s: %x, %v", where, got, err)
+			}
+		}
+		read("on the first branch", nil)
 		r.call("invalidateblock", first)
 		if !r.inMempool(cid) {
 			t.Fatal("the claim did not return to the mempool")
 		}
-		got2, err2 := otherchain.ExtractSecret(c.ctx, r.rpc, r.p, cid, lock)
+		read("from the mempool with the claim's block invalidated", c.whileInvalidated(nil))
 		r.mine(1)
-		second := r.blockOf(cid)
-		got3, err3 := otherchain.ExtractSecret(c.ctx, r.rpc, r.p, cid, lock)
-		if first == second {
+		if second := r.blockOf(cid); second == first {
 			t.Fatalf("the claim is in the invalidated block %s again", first)
 		}
-		for i, g := range []struct {
-			s   [32]byte
-			err error
-		}{{got1, err1}, {got2, err2}, {got3, err3}} {
-			if g.err != nil || g.s != s {
-				t.Errorf("read %d of the secret (first branch, mempool, second branch): %x, %v", i+1, g.s, g.err)
-			}
-		}
+		read("on the second branch", nil)
 	})
 
-	// The claim is mined, then a branch without it reaches the lock height.
-	// The claim does not signal replacement (BIP 125): Bitcoin Core 32.1
-	// replaces it all the same, Litecoin Core 0.21.5.8 and Dogecoin Core
-	// 1.14.9 replace only a transaction that signals.
+	// The claim is mined, its block alone is invalidated, and a branch
+	// without it reaches the lock height while the claim waits in the
+	// mempool. The claim does not signal replacement (BIP 125). Bitcoin Core
+	// 32.1 replaces it all the same; Dogecoin Core 1.14.9 replaces only a
+	// transaction that signals; Litecoin Core 0.21.5.8 replaces nothing
+	// (DEFAULT_ENABLE_REPLACEMENT false, src/validation.h:80).
 	t.Run("a branch past the lock height without the claim", func(t *testing.T) {
 		r := c.r.on(t)
 		if c.np != nil {
@@ -378,38 +401,38 @@ func (c *caseRun) reorganisations(t *testing.T) {
 			t.Fatalf("Redeem %d blocks before the lock height: %v", tOC-r.height(), err)
 		}
 		r.mine(1)
-		claimHeight := r.height()
 		cb := r.blockOf(cid)
 		if got, err := otherchain.ExtractSecret(c.ctx, r.rpc, r.p, cid, lock); err != nil || got != s {
 			t.Fatalf("the secret on the first branch: %x, %v", got, err)
 		}
-		r.mineTo(tOC + 3)
-		firstTip := r.height()
 
 		r.call("invalidateblock", cb)
+		if !r.inMempool(cid) {
+			t.Fatal("the claim did not return to the mempool")
+		}
 		r.deprioritise(cid)
 		r.mineTo(tOC)
-		if r.confs(cid) > 0 {
-			t.Fatal("the second branch holds the claim")
+		if r.confs(cid) != 0 || !r.inMempool(cid) {
+			t.Fatalf("at the lock height on the second branch the claim has %d confirmations; want it waiting in the mempool", r.confs(cid))
 		}
 		rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, lock, c.refundKey, payTo(t, c.refundKey), 4*c.rate)
 		if c.chain == otherchain.Bitcoin {
-			if err != nil || r.inMempool(cid) {
-				t.Fatalf("the refund on the second branch: %v; the claim still waits: %v", err, r.inMempool(cid))
+			if err != nil || r.inMempool(cid) || !r.inMempool(rid) {
+				t.Fatalf("the refund on the second branch: %q, %v; the claim still waits: %v", rid, err, r.inMempool(cid))
 			}
 			r.mine(1)
 			if r.confs(rid) != 1 || r.confs(cid) > 0 || r.paid(rid, payTo(t, c.refundKey)) <= 0 {
 				t.Fatalf("on the second branch the refund has %d confirmations and the claim %d", r.confs(rid), r.confs(cid))
 			}
-		} else {
-			if msg := nodeRefused(t, err, "the refund on the second branch while the claim waits"); !strings.Contains(msg, "txn-mempool-conflict") || rid == "" || !r.inMempool(cid) {
-				t.Fatalf("want the refund refused for the waiting claim, with its identifier: %q, %q", rid, msg)
-			}
+			return
 		}
-
-		r.call("reconsiderblock", cb)
-		if r.height() != firstTip || r.confs(cid) != firstTip-claimHeight+1 || r.confs(rid) > 0 {
-			t.Fatalf("after reconsiderblock: tip %d (first branch %d), claim %d confirmations, refund %d", r.height(), firstTip, r.confs(cid), r.confs(rid))
+		if msg := nodeRefused(t, err, "the refund on the second branch while the claim waits"); !strings.Contains(msg, "txn-mempool-conflict") || rid == "" || r.confs(rid) != -1 {
+			t.Fatalf("want the refund refused for the waiting claim, with its identifier: %q, %q", rid, msg)
+		}
+		r.call("prioritisetransaction", cid, 0, 100_000_000) // undo deprioritise
+		r.mine(1)
+		if r.confs(cid) != 1 {
+			t.Fatal("the waiting claim is not mined once it is no longer held back")
 		}
 	})
 
@@ -433,10 +456,13 @@ func (c *caseRun) reorganisations(t *testing.T) {
 		if r.inMempool(rid) {
 			t.Fatal("with the tip below the lock height the refund is still in the mempool")
 		}
-		if _, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), c.rate); !errors.Is(err, otherchain.ErrLocked) {
-			t.Fatalf("Refund with the tip below the lock height: %v", err)
+		if _, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), c.rate); !errors.Is(err, c.whileInvalidated(otherchain.ErrLocked)) {
+			t.Fatalf("Refund with the tip below the lock height: got %v, want %v", err, c.whileInvalidated(otherchain.ErrLocked))
 		}
 		r.mine(1)
+		if c.chain == otherchain.Dogecoin {
+			r.mine(1) // past the invalidated branch's tip, its best header
+		}
 		rid2, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), c.rate)
 		if err != nil || rid2 != rid {
 			t.Fatalf("Refund at the lock height on the new branch: %q (first %q), %v", rid2, rid, err)
@@ -532,9 +558,13 @@ func (c *caseRun) feeFloor(t *testing.T) {
 		}
 	})
 
-	t.Run("a second Refund at a higher rate replaces the first", func(t *testing.T) {
-		if floor == 0 {
-			t.Fatal("the node's floor was not found")
+	// The refund signals replacement (BIP 125). Litecoin Core 0.21.5.8
+	// replaces nothing (DEFAULT_ENABLE_REPLACEMENT false, src/validation.h:80),
+	// so there the first refund stays and is mined.
+	t.Run("a second Refund at a higher rate", func(t *testing.T) {
+		floor := floor
+		if floor == 0 { // the node's floor did not run before this case
+			floor = c.rate
 		}
 		r := c.r.on(t)
 		l := c.refundable(r, caseAmount)
@@ -546,6 +576,16 @@ func (c *caseRun) feeFloor(t *testing.T) {
 			t.Fatalf("Refund again at the same rate: %q (first %q), %v", again, r1, err)
 		}
 		r2, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, to, 20*floor)
+		if c.chain == otherchain.Litecoin {
+			if msg := nodeRefused(t, err, "Refund at twenty times the rate"); !strings.Contains(msg, "txn-mempool-conflict") || r2 == "" || !r.inMempool(r1) {
+				t.Fatalf("want the second refund refused for the first, with its identifier: %q, %q", r2, msg)
+			}
+			r.mine(1)
+			if r.confs(r1) != 1 {
+				t.Fatal("the first refund is not mined")
+			}
+			return
+		}
 		if err != nil {
 			t.Fatalf("Refund at twenty times the rate: %v", err)
 		}
