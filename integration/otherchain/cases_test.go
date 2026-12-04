@@ -50,11 +50,19 @@ type caseRun struct {
 func TestOtherChainCases(t *testing.T) {
 	for _, chain := range []otherchain.Chain{otherchain.Bitcoin, otherchain.Litecoin, otherchain.Dogecoin} {
 		t.Run(string(chain), func(t *testing.T) {
-			c := &caseRun{ctx: context.Background(), chain: chain, r: start(t, chain),
+			// Dogecoin Core's regtest relays non-standard transactions
+			// unless told not to (fRequireStandard false,
+			// src/chainparams.cpp:458 at v1.14.9); the cases want the
+			// main network's relay policy, which the other two keep.
+			var policy []string
+			if chain == otherchain.Dogecoin {
+				policy = []string{"-acceptnonstdtxn=0"}
+			}
+			c := &caseRun{ctx: context.Background(), chain: chain, r: start(t, chain, policy...),
 				claimKey: key(t, 1), refundKey: key(t, 2), depth: otherchain.MinDepth(chain), rate: rateOf(chain)}
 			c.r.mineTo(cltvHeight + 100)
 			if chain == otherchain.Dogecoin {
-				c.np = start(t, chain, "-blockprioritysize=0")
+				c.np = start(t, chain, append(policy, "-blockprioritysize=0")...)
 				c.np.mineTo(cltvHeight + 100)
 			}
 			t.Run("reorganisations", c.reorganisations)
