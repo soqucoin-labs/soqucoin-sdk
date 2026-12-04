@@ -23,8 +23,9 @@ var (
 	// ErrAmount reports a funding output worth less than the agreed amount.
 	ErrAmount = errors.New("otherchain: the funding output holds less than the agreed amount")
 	// ErrCoinbase reports a funding output made by a coinbase transaction,
-	// which no one can spend until it matures: 100 blocks on Bitcoin and
-	// Litecoin and more on Dogecoin, whatever the contract's lock height.
+	// which no one can spend until it matures, whatever the contract's lock
+	// height: 100 blocks on Bitcoin and Litecoin, 240 on Dogecoin's main
+	// network (src/chainparams.cpp line 131 at v1.14.9).
 	ErrCoinbase = errors.New("otherchain: the funding output is a coinbase output")
 	// ErrSpent reports an output the node does not hold as unspent: it was
 	// spent, or it never reached the node's chain or mempool.
