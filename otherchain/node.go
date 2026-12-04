@@ -52,7 +52,8 @@ func Initiate(ctx context.Context, n Node, p Params, claimKeyHash, refundKeyHash
 // createrawtransaction with one pay-to-script-hash output of amount base
 // units, fundrawtransaction, then signrawtransactionwithwallet (on Dogecoin,
 // signrawtransaction) and sendrawtransaction. The output's position is read
-// from the signed transaction.
+// from the signed transaction; a signed form ParseTx cannot read, such as a
+// Litecoin transaction that carries MWEB data, is refused before it is sent.
 //
 // The returned Lock names the identifier the node gave when the transaction
 // was sent. On Dogecoin, whose wallet signs legacy inputs, the same payment

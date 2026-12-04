@@ -89,6 +89,13 @@ func start(t *testing.T, chain otherchain.Chain) *regtest {
 	if chain != otherchain.Dogecoin {
 		args = append(args, "-fallbackfee=0.0002")
 	}
+	if chain == otherchain.Litecoin {
+		// Litecoin's regtest starts MWEB's deployment at genesis, and its
+		// miner cannot build the first extension block without a peg-in
+		// (bad-txns-vin-empty). The leg uses no MWEB, so it stays off
+		// (NEVER_ACTIVE, src/consensus/params.h line 51 at v0.21.5.8).
+		args = append(args, "-vbparams=mweb:-2:0")
+	}
 	cmd := exec.Command(bin, args...)
 	logf, err := os.Create(filepath.Join(dir, "stdout.log"))
 	if err != nil {
