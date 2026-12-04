@@ -600,6 +600,8 @@ The node refuses a public key whose first byte is `0xff`. One ML-DSA-44 key in 2
 
 `htlc.Audit` compares the funded output with the terms you agreed. It derives the script from the four parameters. An address the other party sent takes no part. `Audit` refuses a spent output and an output with a spend in the mempool. It refuses a value below the amount. It refuses a funding below the depth.
 
+`Audit` also takes the number of blocks the tip must leave before the lock height. Pass the blocks you need to finish your next step. From the lock height on, the payer's refund is valid in the next block. `Audit` refuses when fewer blocks are left. It refuses a number below 1 before it asks the node. `soq-htlc audit` requires the number as `-blocks-to-lock`.
+
 ### Claim with a margin
 
 A claim shows the secret to every node it reaches. `htlc.Claim` makes every check of the audit before it asks the signer. It adds the depth to the blocks you allow for inclusion. It refuses when the lock height is nearer than that sum. Past that point a refund could take the output after the secret is public.

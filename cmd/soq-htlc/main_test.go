@@ -646,9 +646,9 @@ func TestNoRefusalOfTheArgumentsPrintsAValue(t *testing.T) {
 		want string
 	}{
 		"as the lock height":    {args([]string{"script"}, with("-lock-height")), "-lock-height"},
-		"as the depth":          {args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-depth", value, "-outpoint", contract}), "-depth"},
-		"as the amount":         {args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", value, "-outpoint", contract}), "-amount"},
-		"as the outpoint":       {args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", value}), "-outpoint"},
+		"as the depth":          {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-depth", value, "-outpoint", contract}), "-depth"},
+		"as the amount":         {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", value, "-outpoint", contract}), "-amount"},
+		"as the outpoint":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", value}), "-outpoint"},
 		"as an input":           {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", value, "-record", filepath.Join(b.dir, "r.json")}), "-inputs"},
 		"as an argument":        {args([]string{"script"}, b.contract(), []string{value}), "unexpected argument"},
 		"as the name of a flag": {args([]string{"script"}, b.contract(), []string{"-" + value}), "flag provided but not defined"},
@@ -896,11 +896,11 @@ func TestAuditRefundAndSecretCallTheLibrary(t *testing.T) {
 	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-blocks-to-lock", "37"})...); !errors.Is(err, htlc.ErrLockTooNear) {
 		t.Errorf("audit with one block more asked than left: got %v, want htlc.ErrLockTooNear", err)
 	}
-	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1.00000001", "-outpoint", contract})...); !errors.Is(err, htlc.ErrFundedOutput) {
+	if err := b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1.00000001", "-outpoint", contract})...); !errors.Is(err, htlc.ErrFundedOutput) {
 		t.Errorf("audit for one shor more than the output holds: got %v, want htlc.ErrFundedOutput", err)
 	}
 
-	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-depth", "31"})...); !errors.Is(err, htlc.ErrShallow) {
+	if err := b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-depth", "31"})...); !errors.Is(err, htlc.ErrShallow) {
 		t.Errorf("audit at a depth of 31 with 30 confirmations: got %v, want htlc.ErrShallow", err)
 	}
 
@@ -979,9 +979,9 @@ func TestArgumentsAreRefusedBeforeAnythingIsOpened(t *testing.T) {
 		"a key hash of 31 bytes":       {args([]string{"script"}, with("-payee-key-hash", strings.Repeat("ab", 31))), "-payee-key-hash"},
 		"a lock height of zero":        {args([]string{"script"}, with("-lock-height", "0")), "lock height"},
 		"a lock height past uint32":    {args([]string{"script"}, with("-lock-height", "4294967297")), "lock height"}, // its low 32 bits are the lock height 1
-		"a depth past the range":       {args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-depth", "9223372036854775808", "-outpoint", contract}), "-depth: want a whole number in range"},
-		"an amount that is no decimal": {args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "one", "-outpoint", contract}), "-amount"},
-		"an outpoint without an index": {args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", "7a7a"}), "outpoint"},
+		"a depth past the range":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-depth", "9223372036854775808", "-outpoint", contract}), "-depth: want a whole number in range"},
+		"an amount that is no decimal": {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "one", "-outpoint", contract}), "-amount"},
+		"an outpoint without an index": {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", "7a7a"}), "outpoint"},
 		"no record for a fund":         {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", coin}), "-record: name a new file"},
 		"an empty record for a fund":   {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", coin, "-record", ""}), "-record: name a new file"},
 		"no record for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-to", b.payer,
@@ -1017,7 +1017,7 @@ func TestArgumentsAreRefusedBeforeAnythingIsOpened(t *testing.T) {
 	b.environment["SOQ_KEYSTORE_PASSPHRASE"] = passphrase
 	b.environment["SOQ_RPC_URL"] = "http://127.0.0.1:1"
 	b.environment["SOQ_RPC_USER"], b.environment["SOQ_RPC_PASSWORD"] = "the-user", "the-password"
-	_ = b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract})...)
+	_ = b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract})...)
 	if len(b.dialed) != 1 || b.dialed[0] != "regtest http://127.0.0.1:1" {
 		t.Errorf("dialed %v, want the address of SOQ_RPC_URL", b.dialed)
 	}
@@ -1050,9 +1050,9 @@ func TestEveryCommandPassesOnARefusal(t *testing.T) {
 		"fund, no keystore":                               {args([]string{"fund"}, b.contract(), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
 		"fund, the payee asks":                            {args([]string{"fund"}, b.contract(), b.as(b.payee), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
 		"fund, an input that is no outpoint":              {args([]string{"fund"}, b.contract(), b.as(b.payer), terms, []string{"-inputs", "7a7a", "-record", fresh()}), nil},
-		"audit, a contract that is none":                  {args([]string{"audit"}, bad, b.as(b.payee), terms, at), nil},
-		"audit, no amount":                                {args([]string{"audit"}, b.contract(), b.as(b.payee), at), nil},
-		"audit, no keystore":                              {args([]string{"audit"}, b.contract(), terms, at), nil},
+		"audit, a contract that is none":                  {args([]string{"audit", "-blocks-to-lock", "1"}, bad, b.as(b.payee), terms, at), nil},
+		"audit, no amount":                                {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), at), nil},
+		"audit, no keystore":                              {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), terms, at), nil},
 		"claim, a contract that is none":                  {args([]string{"claim"}, bad, b.as(b.payee), terms, at, pay(fresh()), claim), nil},
 		"claim, no amount":                                {args([]string{"claim"}, b.contract(), b.as(b.payee), at, pay(fresh()), claim), nil},
 		"claim, an outpoint that is none":                 {args([]string{"claim"}, b.contract(), b.as(b.payee), terms, nowhere, pay(fresh()), claim), nil},

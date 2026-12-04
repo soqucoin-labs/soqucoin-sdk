@@ -563,7 +563,7 @@ func TestAuditRefusesAnOutputThatIsNotTheAgreedOne(t *testing.T) {
 	}
 	for _, tc := range cases {
 		b := newBench(t)
-		c := &call{b: b, party: b.party(b.payee), terms: b.terms}
+		c := &call{b: b, party: b.party(b.payee), terms: b.terms, blocksToLock: 1}
 		tc.change(c)
 		got, err := Audit(context.Background(), b.node, c.party, c.terms, b.funded.TxID, b.funded.Vout, c.blocksToLock)
 		if !errors.Is(err, tc.want) || !none(got.Output) || got.Confirmations != 0 || got.Tip != 0 {
@@ -605,7 +605,7 @@ func TestAuditReturnsTheOutputAsTheNodeHoldsIt(t *testing.T) {
 
 	b := newBench(t)
 	b.node.out.Coinbase, b.node.out.Confirmations = true, 288
-	if _, err := Audit(context.Background(), b.node, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 0); err != nil {
+	if _, err := Audit(context.Background(), b.node, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 1); err != nil {
 		t.Errorf("a coinbase output at maturity: %v", err)
 	}
 }
@@ -621,11 +621,11 @@ func TestAuditHoldsACoinbaseOutputToTheDepthAndToItsNetworksMaturity(t *testing.
 		b.node.info.ActivationHeights[name] = testTip - 300
 	}
 	b.node.out.Coinbase, b.node.out.Confirmations = true, types.Mainnet.CoinbaseMaturity
-	if _, err := Audit(context.Background(), b.node, b.party(b.payee), deep, b.funded.TxID, b.funded.Vout, 0); !errors.Is(err, ErrShallow) {
+	if _, err := Audit(context.Background(), b.node, b.party(b.payee), deep, b.funded.TxID, b.funded.Vout, 1); !errors.Is(err, ErrShallow) {
 		t.Errorf("a coinbase output at maturity under a depth of 300: got %v, want ErrShallow", err)
 	}
 	b.node.out.Confirmations = 300
-	if _, err := Audit(context.Background(), b.node, b.party(b.payee), deep, b.funded.TxID, b.funded.Vout, 0); err != nil {
+	if _, err := Audit(context.Background(), b.node, b.party(b.payee), deep, b.funded.TxID, b.funded.Vout, 1); err != nil {
 		t.Errorf("a coinbase output at the depth of 300: %v", err)
 	}
 
@@ -637,11 +637,11 @@ func TestAuditHoldsACoinbaseOutputToTheDepthAndToItsNetworksMaturity(t *testing.
 		t.Fatalf("the case needs a regtest maturity between the depth and mainnet's, got %d", types.Regtest.CoinbaseMaturity)
 	}
 	b.node.out.Coinbase, b.node.out.Confirmations = true, types.Regtest.CoinbaseMaturity
-	if _, err := Audit(context.Background(), b.node, party, b.terms, b.funded.TxID, b.funded.Vout, 0); err != nil {
+	if _, err := Audit(context.Background(), b.node, party, b.terms, b.funded.TxID, b.funded.Vout, 1); err != nil {
 		t.Errorf("a regtest coinbase output at regtest's maturity: %v", err)
 	}
 	b.node.out.Confirmations--
-	if _, err := Audit(context.Background(), b.node, party, b.terms, b.funded.TxID, b.funded.Vout, 0); !errors.Is(err, ErrShallow) {
+	if _, err := Audit(context.Background(), b.node, party, b.terms, b.funded.TxID, b.funded.Vout, 1); !errors.Is(err, ErrShallow) {
 		t.Errorf("a regtest coinbase output one below regtest's maturity: got %v, want ErrShallow", err)
 	}
 }
@@ -1108,7 +1108,7 @@ func TestAnOutpointIdIsSixtyFourHexadecimalDigitsWhereverAnOutputIsRead(t *testi
 	id := strings.Repeat("7a", 32)
 	for _, spelled := range []string{"0x" + id, id + "zz", " " + id, id[:62], ""} {
 		b := newBench(t)
-		if got, err := Audit(context.Background(), b.node, b.party(b.payee), b.terms, spelled, 1, 0); !errors.Is(err, ErrOutpoint) || !none(got.Output) {
+		if got, err := Audit(context.Background(), b.node, b.party(b.payee), b.terms, spelled, 1, 1); !errors.Is(err, ErrOutpoint) || !none(got.Output) {
 			t.Errorf("Audit of the id %q: got %+v and %v, want ErrOutpoint", spelled, got.Output, err)
 		}
 		if tr, err := Claim(context.Background(), b.node, b.party(b.payee), b.terms, spelled, 1, b.preimage, spend(b), 6, b.keep); !errors.Is(err, ErrOutpoint) || tr != nil {
@@ -1124,7 +1124,7 @@ func TestAnOutpointIdIsSixtyFourHexadecimalDigitsWhereverAnOutputIsRead(t *testi
 		b.quiet(t, "the id "+spelled)
 	}
 	b := newBench(t)
-	if _, err := Audit(context.Background(), b.node, b.party(b.payee), b.terms, strings.ToUpper(id), 1, 0); err != nil {
+	if _, err := Audit(context.Background(), b.node, b.party(b.payee), b.terms, strings.ToUpper(id), 1, 1); err != nil {
 		t.Errorf("Audit of the id in upper case, which a node takes: %v", err)
 	}
 }
@@ -1154,7 +1154,7 @@ func TestTermsRefuseAnAmountNoClaimCanSpend(t *testing.T) {
 		t.Errorf("Fund of MinAmount less one shor: got %v, transaction returned %v, %d calls of the node; want tx.ErrBelowDust before the node is asked", err, tr != nil, b.node.calls)
 	}
 	b.quiet(t, "an amount below MinAmount")
-	if _, err := Audit(context.Background(), b.node, b.party(b.payee), small, b.funded.TxID, b.funded.Vout, 0); !errors.Is(err, tx.ErrBelowDust) {
+	if _, err := Audit(context.Background(), b.node, b.party(b.payee), small, b.funded.TxID, b.funded.Vout, 1); !errors.Is(err, tx.ErrBelowDust) {
 		t.Errorf("Audit of terms below MinAmount: got %v, want tx.ErrBelowDust", err)
 	}
 
@@ -1215,7 +1215,7 @@ func TestAHeightPrintedAsNullIsNoActivationHeight(t *testing.T) {
 			t.Errorf("%s: Fund returned %v, a transaction (%v) and sent %d; want ErrNoActivationHeights and nothing", name, err, tr != nil, *sent)
 		}
 		b.quiet(t, name)
-		if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 0); !errors.Is(err, ErrNoActivationHeights) {
+		if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 1); !errors.Is(err, ErrNoActivationHeights) {
 			t.Errorf("%s: Audit returned %v, want ErrNoActivationHeights", name, err)
 		}
 	}
@@ -1223,11 +1223,11 @@ func TestAHeightPrintedAsNullIsNoActivationHeight(t *testing.T) {
 	// The heights as a node prints them, numbers, are read: the audit passes
 	// at heights the tip is the depth above, and is refused one block short.
 	client, _ := through(t, info(`{"p2wsh_dilithium":970,"dilithium_keyhash":970,"v6_controlflow":0}`), out)
-	if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 0); err != nil {
+	if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 1); err != nil {
 		t.Errorf("heights of 970 and 0 at tip 1000: %v", err)
 	}
 	client, _ = through(t, info(`{"p2wsh_dilithium":970,"dilithium_keyhash":971,"v6_controlflow":0}`), out)
-	if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 0); !errors.Is(err, ErrNotActive) {
+	if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 1); !errors.Is(err, ErrNotActive) {
 		t.Errorf("one height at 971 with the tip at 1000: got %v, want ErrNotActive", err)
 	}
 }
@@ -1261,7 +1261,7 @@ func TestAHeightTheClientCannotReadIsNoActivationHeight(t *testing.T) {
 			t.Errorf("%s: Fund returned %v, a transaction (%v) and sent %d; want ErrNoActivationHeights and nothing", name, err, tr != nil, *sent)
 		}
 		b.quiet(t, name)
-		if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 0); !errors.Is(err, ErrNoActivationHeights) {
+		if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 1); !errors.Is(err, ErrNoActivationHeights) {
 			t.Errorf("%s: Audit returned %v, want ErrNoActivationHeights", name, err)
 		}
 	}
@@ -1269,7 +1269,7 @@ func TestAHeightTheClientCannotReadIsNoActivationHeight(t *testing.T) {
 	// A further name in a form the client cannot read leaves the three names
 	// the contract needs as the node printed them.
 	client, _ := through(t, info(`{"p2wsh_dilithium":970,"dilithium_keyhash":970,"v6_controlflow":0,"another":"soon"}`), out)
-	if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 0); err != nil {
+	if _, err := Audit(context.Background(), client, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, 1); err != nil {
 		t.Errorf("the three heights as numbers beside a name that is none: %v", err)
 	}
 }
