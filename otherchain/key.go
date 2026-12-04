@@ -24,6 +24,7 @@ func NewKey(b []byte) (Key, error) {
 		return Key{}, errors.New("otherchain: a key is 32 bytes")
 	}
 	var s secp256k1.ModNScalar
+	defer s.Zero() // NewPrivateKey copies it; this stack copy is the package's
 	if overflow := s.SetByteSlice(b); overflow || s.IsZero() {
 		return Key{}, errors.New("otherchain: a key is between 1 and the order of the curve, less one")
 	}
