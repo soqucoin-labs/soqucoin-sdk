@@ -1,0 +1,393 @@
+package otherchain
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"testing"
+)
+
+// fakeNode answers each method from a table and records every call.
+type fakeNode struct {
+	answers map[string]func(params []interface{}) (interface{}, error)
+	calls   []string
+	params  map[string][]interface{}
+}
+
+func (n *fakeNode) Call(_ context.Context, method string, params ...interface{}) (json.RawMessage, error) {
+	n.calls = append(n.calls, method)
+	if n.params == nil {
+		n.params = map[string][]interface{}{}
+	}
+	n.params[method] = params
+	answer, ok := n.answers[method]
+	if !ok {
+		return nil, fmt.Errorf("fake node: no answer for %s", method)
+	}
+	v, err := answer(params)
+	if err != nil {
+		return nil, err
+	}
+	if raw, ok := v.(json.RawMessage); ok {
+		return raw, nil
+	}
+	return json.Marshal(v)
+}
+
+func fixed(v interface{}) func([]interface{}) (interface{}, error) {
+	return func([]interface{}) (interface{}, error) { return v, nil }
+}
+
+func txHex(t *testing.T, tx *Tx) string {
+	t.Helper()
+	raw, err := tx.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(raw)
+}
+
+// fundingNode is a node whose wallet funds the fixture's contract with a
+// change output first and the contract second, as a wallet may order them.
+func fundingNode(t *testing.T, f fixture, signMethod string, outputs []TxOut) *fakeNode {
+	t.Helper()
+	signed := txHex(t, &Tx{
+		Version:  2,
+		Inputs:   []TxIn{{Prev: OutPoint{TxID: strings.Repeat("cd", 32)}, ScriptSig: []byte{1, 2}, Sequence: 0xffffffff}},
+		Outputs:  outputs,
+		LockTime: 0,
+	})
+	return &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
+		"createrawtransaction": fixed("00"),
+		"fundrawtransaction":   fixed(map[string]string{"hex": "01"}),
+		signMethod:             fixed(map[string]interface{}{"hex": signed, "complete": true}),
+		"sendrawtransaction":   fixed(strings.Repeat("ef", 32)),
+	}}
+}
+
+func contractOutput(t *testing.T, f fixture, value int64) TxOut {
+	t.Helper()
+	script, err := f.lock.Contract.OutputScript(f.p, P2SH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return TxOut{Value: value, Script: script}
+}
+
+func TestParticipateFundsTheContractAndReadsItsPosition(t *testing.T) {
+	for chain, sign := range map[Chain]string{Bitcoin: "signrawtransactionwithwallet", Dogecoin: "signrawtransaction"} {
+		f := newFixture(t, chain)
+		n := fundingNode(t, f, sign, []TxOut{{Value: 5, Script: f.payTo}, contractOutput(t, f, 250_000_000)})
+		c := f.lock.Contract
+		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 250_000_000, c.LockTime)
+		if err != nil {
+			t.Fatalf("%s: %v", chain, err)
+		}
+		want := Lock{Contract: c, OutPoint: OutPoint{TxID: strings.Repeat("ef", 32), Index: 1}, Value: 250_000_000}
+		if l != want {
+			t.Fatalf("%s: %+v, want %+v", chain, l, want)
+		}
+		addr, _ := c.Address(f.p, P2SH)
+		outs, _ := json.Marshal(n.params["createrawtransaction"][1])
+		if string(outs) != `{"`+addr+`":2.50000000}` {
+			t.Fatalf("%s: createrawtransaction outputs %s", chain, outs)
+		}
+		if got := strings.Join(n.calls, " "); got != "createrawtransaction fundrawtransaction "+sign+" sendrawtransaction" {
+			t.Fatalf("%s: calls %s", chain, got)
+		}
+		if n.params[sign][0] != "01" {
+			t.Fatalf("%s: the wallet signed %v, not the funded transaction", chain, n.params[sign][0])
+		}
+	}
+}
+
+// p2shScriptOf reads a pay-to-script-hash address back to its output
+// script, as a wallet does: the 20 bytes after the version byte.
+func p2shScriptOf(t *testing.T, addr string) []byte {
+	t.Helper()
+	n := new(big.Int)
+	for _, c := range addr {
+		n.Mul(n, big.NewInt(58))
+		n.Add(n, big.NewInt(int64(strings.IndexRune(base58Alphabet, c))))
+	}
+	raw := n.Bytes() // version, hash, checksum; the regtest version is not zero
+	if len(raw) != 25 {
+		t.Fatalf("address %s is %d bytes", addr, len(raw))
+	}
+	return append(append([]byte{opHash160, 20}, raw[1:21]...), opEqual)
+}
+
+// A wallet that pays whatever address it is asked to pay.
+func TestInitiateFundsOnTheHashOfItsSecret(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	c := f.lock.Contract
+	n := &fakeNode{}
+	n.answers = map[string]func([]interface{}) (interface{}, error){
+		"createrawtransaction": fixed("00"),
+		"fundrawtransaction":   fixed(map[string]string{"hex": "01"}),
+		"signrawtransactionwithwallet": func([]interface{}) (interface{}, error) {
+			var outs []TxOut
+			for addr, amount := range n.params["createrawtransaction"][1].(map[string]json.Number) {
+				units, err := baseUnits(amount)
+				if err != nil {
+					return nil, err
+				}
+				outs = append(outs, TxOut{Value: units, Script: p2shScriptOf(t, addr)})
+			}
+			return map[string]interface{}{"complete": true, "hex": txHex(t, &Tx{
+				Inputs:  []TxIn{{Prev: OutPoint{TxID: strings.Repeat("cd", 32)}}},
+				Outputs: outs,
+			})}, nil
+		},
+		"sendrawtransaction": fixed(strings.Repeat("ef", 32)),
+	}
+	secret, l, err := Initiate(context.Background(), n, f.p, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secret == ([32]byte{}) || l.Contract.SecretHash != sha256.Sum256(secret[:]) {
+		t.Fatal("the contract is not on the hash of the secret returned")
+	}
+	if l.Contract.ClaimKeyHash != c.ClaimKeyHash || l.Contract.RefundKeyHash != c.RefundKeyHash || l.Contract.LockTime != c.LockTime || l.Contract.LockUnit != Height {
+		t.Fatalf("contract %+v", l.Contract)
+	}
+	again, _, err := Initiate(context.Background(), n, f.p, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+	if err != nil || again == secret {
+		t.Fatal("two initiations drew the same secret")
+	}
+}
+
+func TestParticipateRefusesAFundingItCannotUse(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	c := f.lock.Contract
+	run := func(n *fakeNode, amount int64) error {
+		_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, amount, c.LockTime)
+		return err
+	}
+	good := contractOutput(t, f, 1_000)
+	cases := map[string]*fakeNode{
+		"no output to the contract":   fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{{Value: 1_000, Script: f.payTo}}),
+		"another amount":              fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{contractOutput(t, f, 999)}),
+		"two outputs to the contract": fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{good, good}),
+	}
+	incomplete := fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{good})
+	signedHex := txHex(t, &Tx{Inputs: []TxIn{{Prev: OutPoint{TxID: strings.Repeat("cd", 32)}}}, Outputs: []TxOut{good}})
+	incomplete.answers["signrawtransactionwithwallet"] = fixed(map[string]interface{}{"hex": signedHex, "complete": false})
+	cases["an incomplete signature"] = incomplete
+	notHex := fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{good})
+	notHex.answers["signrawtransactionwithwallet"] = fixed(map[string]interface{}{"hex": "zz", "complete": true})
+	cases["a signed hex that is not hex"] = notHex
+	for _, method := range []string{"createrawtransaction", "fundrawtransaction", "signrawtransactionwithwallet", "sendrawtransaction"} {
+		n := fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{good})
+		n.answers[method] = func([]interface{}) (interface{}, error) { return nil, errors.New("refused") }
+		cases["the node refuses "+method] = n
+		n = fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{good})
+		n.answers[method] = fixed(json.RawMessage(`[1]`))
+		cases["the node answers "+method+" in another shape"] = n
+	}
+	for name, n := range cases {
+		if err := run(n, 1_000); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		if name == "two outputs to the contract" || name == "another amount" || name == "no output to the contract" || name == "an incomplete signature" {
+			for _, m := range n.calls {
+				if m == "sendrawtransaction" {
+					t.Errorf("%s: sent", name)
+				}
+			}
+		}
+	}
+	n := fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{good})
+	if err := run(n, 0); err == nil || len(n.calls) != 0 {
+		t.Errorf("an amount of 0: %v after %d calls", err, len(n.calls))
+	}
+	if _, err := Participate(context.Background(), n, Params{}, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime); err == nil {
+		t.Error("zero Params: no error")
+	}
+	if _, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, 0); err == nil {
+		t.Error("a lock height of 0: no error")
+	}
+}
+
+// txout is a gettxout answer for the fixture's contract.
+func txout(t *testing.T, f fixture, confirmations int64, value string, script []byte) func([]interface{}) (interface{}, error) {
+	t.Helper()
+	if script == nil {
+		script, _ = f.lock.Contract.OutputScript(f.p, P2SH)
+	}
+	return fixed(json.RawMessage(fmt.Sprintf(`{"bestblock":"00","confirmations":%d,"value":%s,"scriptPubKey":{"hex":"%x"},"coinbase":false}`, confirmations, value, script)))
+}
+
+func TestAuditAcceptsTheAgreedContractAtDepth(t *testing.T) {
+	f := newFixture(t, Litecoin)
+	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"gettxout": txout(t, f, 12, "1.00000001", nil)}}
+	l, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l != (Lock{Contract: f.lock.Contract, OutPoint: f.lock.OutPoint, Value: 100_000_001}) {
+		t.Fatalf("%+v", l)
+	}
+	p := n.params["gettxout"]
+	if p[0] != f.lock.OutPoint.TxID || p[1] != f.lock.OutPoint.Index || p[2] != true {
+		t.Fatalf("gettxout %v", p)
+	}
+}
+
+func TestAuditRefuses(t *testing.T) {
+	f := newFixture(t, Dogecoin)
+	other := f.lock.Contract
+	other.SecretHash[0] ^= 1
+	otherScript, _ := other.OutputScript(f.p, P2SH)
+	for name, c := range map[string]struct {
+		answer func([]interface{}) (interface{}, error)
+		want   error
+	}{
+		"spent":             {fixed(json.RawMessage("null")), ErrSpent},
+		"a node error":      {func([]interface{}) (interface{}, error) { return nil, errors.New("down") }, nil},
+		"another script":    {txout(t, f, 60, "1.0", otherScript), ErrWrongScript},
+		"less":              {txout(t, f, 60, "0.99999999", nil), ErrAmount},
+		"one short":         {txout(t, f, 59, "1.0", nil), ErrShallow},
+		"in the mempool":    {txout(t, f, 0, "1.0", nil), ErrShallow},
+		"a value in floats": {txout(t, f, 60, "1e8", nil), nil},
+	} {
+		n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"gettxout": c.answer}}
+		_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint)
+		if err == nil || (c.want != nil && !errors.Is(err, c.want)) {
+			t.Errorf("%s: got %v, want %v", name, err, c.want)
+		}
+	}
+	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"gettxout": txout(t, f, 60, "1.0", nil)}}
+	unix := f.lock.Contract
+	unix.LockUnit, unix.LockTime = UnixTime, 1_700_000_000
+	badID := f.lock.OutPoint
+	badID.TxID = "xyz"
+	for name, run := range map[string]func() error{
+		"a lock to a time": func() error { _, err := Audit(context.Background(), n, f.p, unix, 1, f.lock.OutPoint); return err },
+		"an amount of 0": func() error {
+			_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 0, f.lock.OutPoint)
+			return err
+		},
+		"zero Params": func() error {
+			_, err := Audit(context.Background(), n, Params{}, f.lock.Contract, 1, f.lock.OutPoint)
+			return err
+		},
+		"a bad outpoint": func() error { _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 1, badID); return err },
+	} {
+		if err := run(); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if len(n.calls) != 0 {
+		t.Errorf("the node was asked %v for a refused audit", n.calls)
+	}
+}
+
+func TestRefundWaitsForTheLockHeight(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	var sent string
+	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
+		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return strings.Repeat("12", 32), nil },
+	}}
+	n.answers["getblockcount"] = fixed(int64(f.lock.Contract.LockTime) - 1)
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); !errors.Is(err, ErrLocked) {
+		t.Fatalf("one block early: %v", err)
+	}
+	if sent != "" {
+		t.Fatal("sent one block early")
+	}
+	n.answers["getblockcount"] = fixed(int64(f.lock.Contract.LockTime))
+	txid, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate)
+	if err != nil || txid != strings.Repeat("12", 32) {
+		t.Fatalf("at the lock height: %s, %v", txid, err)
+	}
+	want, _ := BuildRefund(f.p, f.lock, f.refund, f.payTo, testRate)
+	if sent != txHex(t, want) {
+		t.Fatal("the refund sent is not BuildRefund's")
+	}
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.claim, f.payTo, testRate); err == nil {
+		t.Fatal("a refund by the claim key was sent")
+	}
+	n.answers["getblockcount"] = func([]interface{}) (interface{}, error) { return nil, errors.New("down") }
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); err == nil {
+		t.Fatal("no tip, and no error")
+	}
+}
+
+func TestRedeemSendsBuildClaim(t *testing.T) {
+	f := newFixture(t, Litecoin)
+	var sent string
+	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
+		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return "id", nil },
+	}}
+	if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+	if sent != txHex(t, want) {
+		t.Fatal("the claim sent is not BuildClaim's")
+	}
+	if _, err := Redeem(context.Background(), n, f.p, f.lock, [32]byte{}, f.claim, f.payTo, testRate); err == nil {
+		t.Fatal("a claim with a wrong secret was sent")
+	}
+}
+
+func TestExtractSecretReadsTheSpendOfTheLock(t *testing.T) {
+	f := newFixture(t, Dogecoin)
+	claim, err := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The spend behind another input, and the caller's outpoint in
+	// capitals, which a node also accepts.
+	claim.Inputs = append([]TxIn{{Prev: OutPoint{TxID: strings.Repeat("99", 32)}}}, claim.Inputs...)
+	n := &fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"getrawtransaction": fixed(txHex(t, claim))}}
+	upper := f.lock
+	upper.OutPoint.TxID = strings.ToUpper(upper.OutPoint.TxID)
+	got, err := ExtractSecret(context.Background(), n, "id", upper)
+	if err != nil || got != f.secret {
+		t.Fatalf("got %x, %v", got, err)
+	}
+
+	other := f.lock
+	other.OutPoint.Index = 0
+	if _, err := ExtractSecret(context.Background(), n, "id", other); !errors.Is(err, ErrNoSecret) {
+		t.Fatalf("a transaction that spends another output: %v", err)
+	}
+	refund, _ := BuildRefund(f.p, f.lock, f.refund, f.payTo, testRate)
+	n.answers["getrawtransaction"] = fixed(txHex(t, refund))
+	if _, err := ExtractSecret(context.Background(), n, "id", f.lock); !errors.Is(err, ErrNoSecret) {
+		t.Fatalf("a refund: %v", err)
+	}
+	n.answers["getrawtransaction"] = fixed("0102")
+	if _, err := ExtractSecret(context.Background(), n, "id", f.lock); !errors.Is(err, ErrMalformedTx) {
+		t.Fatalf("bytes that are not a transaction: %v", err)
+	}
+	n.answers["getrawtransaction"] = func([]interface{}) (interface{}, error) { return nil, errors.New("no such transaction") }
+	if _, err := ExtractSecret(context.Background(), n, "id", f.lock); err == nil {
+		t.Fatal("a node error, and no error")
+	}
+}
+
+func TestCoinAmounts(t *testing.T) {
+	for units, want := range map[int64]string{1: "0.00000001", 100_000_000: "1.00000000", 1_234_567_890_123: "12345.67890123"} {
+		if got := coins(units); string(got) != want {
+			t.Errorf("coins(%d) = %s, want %s", units, got, want)
+		}
+	}
+	for text, want := range map[string]int64{"0": 0, "1": 100_000_000, "1.5": 150_000_000, "0.00000001": 1, "21000000.00000000": 2_100_000_000_000_000} {
+		if got, err := baseUnits(json.Number(text)); err != nil || got != want {
+			t.Errorf("baseUnits(%s) = %d, %v, want %d", text, got, err, want)
+		}
+	}
+	for _, text := range []string{"", ".5", "1.000000001", "-1", "1e8", "1.2.3", "99999999999999999999"} {
+		if _, err := baseUnits(json.Number(text)); err == nil {
+			t.Errorf("baseUnits(%q): no error", text)
+		}
+	}
+}

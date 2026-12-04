@@ -310,6 +310,21 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		t.Fatalf("initiate: %v", err)
 	}
 
+	// The wallet's funding, in the witness form on Bitcoin and Litecoin,
+	// reads back to the identifier the node gave.
+	t.Run("the funding reads back to the node's identifier", func(t *testing.T) {
+		var raw string
+		json.Unmarshal(r.call("getrawtransaction", lock.OutPoint.TxID), &raw)
+		b, _ := hex.DecodeString(raw)
+		tx, err := otherchain.ParseTx(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id, _ := tx.ID(); id != lock.OutPoint.TxID {
+			t.Fatalf("read back as %s, sent as %s", id, lock.OutPoint.TxID)
+		}
+	})
+
 	t.Run("audit below the depth is refused", func(t *testing.T) {
 		r.mine(depth - 1)
 		if _, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount, lock.OutPoint); !errors.Is(err, otherchain.ErrShallow) {

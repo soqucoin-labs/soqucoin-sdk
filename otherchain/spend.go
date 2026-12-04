@@ -1,0 +1,171 @@
+package otherchain
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"math"
+)
+
+// The sequences of the two spends. The claim's is one below final: it
+// does not signal replacement (BIP 125), and with a lock time of zero the
+// claim is final at any height. The refund's is two below final: its lock
+// time binds, so CHECKLOCKTIMEVERIFY passes, and it signals replacement.
+const (
+	claimSequence  = 0xfffffffe
+	refundSequence = 0xfffffffd
+	spendVersion   = 2
+)
+
+// sigSlot is the length a signature is given when a spend's size is
+// measured for its fee: the longest DER signature, 72 bytes, and the hash
+// type byte. A low-S signature is at most 71 bytes before the hash type.
+const sigSlot = 73
+
+// leg holds what differs by chain on the spending side.
+type leg struct {
+	// depth is the confirmations the audit requires.
+	depth int64
+	// floor is the least a spend may pay out: the relay's dust or
+	// low-output limit for a key-hash output, rounded up.
+	floor int64
+}
+
+var legs = map[Chain]leg{
+	Bitcoin:  {depth: 6, floor: 546},
+	Litecoin: {depth: 12, floor: 5_460},
+	Dogecoin: {depth: 60, floor: 1_000_000},
+}
+
+// MinDepth returns the confirmations Audit requires of a funding output on
+// the chain: 6 on Bitcoin, 12 on Litecoin and 60 on Dogecoin. For a chain the
+// package does not know no depth is enough.
+func MinDepth(chain Chain) int64 {
+	if l, ok := legs[chain]; ok {
+		return l.depth
+	}
+	return math.MaxInt64
+}
+
+// Lock is a funded contract: its fields, the output that pays to it, and
+// that output's value in the chain's base unit. Audit returns one read from
+// a node; a spend is built from it.
+type Lock struct {
+	Contract Contract
+	OutPoint OutPoint
+	Value    int64
+}
+
+// BuildClaim returns the claim of l, signed by k: version 2, lock time 0, the
+// input's sequence 0xfffffffe, and the scriptSig
+//
+//	<signature> <public key> <secret> OP_1 <contract>
+//
+// with one output to payTo of l's value less the fee. The fee is feePerKB for
+// each 1,000 bytes of the spend, measured with a 73-byte signature, and
+// rounded up. It refuses a secret whose SHA-256 is not the contract's hash, a
+// key whose HASH160 is not the contract's claim key hash, and a fee that
+// leaves less than the chain's floor (546 base units on Bitcoin, 5,460 on
+// Litecoin, 1,000,000 on Dogecoin).
+//
+// A claim is valid from the funding's confirmation until the output is
+// spent, also after the lock height, when the funder may refund first.
+func BuildClaim(p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (*Tx, error) {
+	if sha256.Sum256(secret[:]) != l.Contract.SecretHash {
+		return nil, errors.New("otherchain: the secret does not hash to the contract's secret hash")
+	}
+	branch := append(pushData(secret[:]), op1)
+	return buildSpend(p, l, k, l.Contract.ClaimKeyHash, branch, 0, claimSequence, payTo, feePerKB)
+}
+
+// BuildRefund returns the refund of l, signed by k: version 2, the contract's
+// lock height as the lock time, the input's sequence 0xfffffffd, and the
+// scriptSig
+//
+//	<signature> <public key> OP_0 <contract>
+//
+// with one output to payTo, the fee as BuildClaim's. It refuses a key whose
+// HASH160 is not the contract's refund key hash. A node accepts the refund
+// once its tip has reached the lock height; build it when it is to be sent,
+// from the outpoint Audit read, since a funding transaction can change its
+// identifier before it confirms.
+func BuildRefund(p Params, l Lock, k Key, payTo []byte, feePerKB int64) (*Tx, error) {
+	return buildSpend(p, l, k, l.Contract.RefundKeyHash, []byte{op0}, l.Contract.LockTime, refundSequence, payTo, feePerKB)
+}
+
+// buildSpend holds every check and step the two spends share. branch is the
+// scriptSig between the public key and the contract.
+func buildSpend(p Params, l Lock, k Key, keyHash [20]byte, branch []byte, lockTime, sequence uint32, payTo []byte, feePerKB int64) (*Tx, error) {
+	rule, ok := legs[p.chain]
+	if !ok {
+		return nil, errors.New("otherchain: the parameters did not come from ParamsFor")
+	}
+	if l.Contract.LockUnit != Height {
+		return nil, errors.New("otherchain: the package spends only a contract locked to a height")
+	}
+	contract, err := l.Contract.Script()
+	if err != nil {
+		return nil, err
+	}
+	if k.priv == nil {
+		return nil, errors.New("otherchain: the key did not come from NewKey")
+	}
+	if k.KeyHash() != keyHash {
+		return nil, errors.New("otherchain: the key is not the one this branch of the contract names")
+	}
+	if len(payTo) == 0 {
+		return nil, errors.New("otherchain: the spend pays to no script")
+	}
+	if feePerKB <= 0 {
+		return nil, fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is not positive", feePerKB)
+	}
+
+	pub := k.PublicKey()
+	tx := &Tx{
+		Version:  spendVersion,
+		Inputs:   []TxIn{{Prev: l.OutPoint, Sequence: sequence}},
+		Outputs:  []TxOut{{Script: payTo}},
+		LockTime: lockTime,
+	}
+	tx.Inputs[0].ScriptSig = scriptSig(make([]byte, sigSlot), pub, branch, contract)
+	raw, err := tx.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	size := int64(len(raw))
+	if feePerKB > (math.MaxInt64-999)/size {
+		return nil, fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is too high", feePerKB)
+	}
+	fee := (size*feePerKB + 999) / 1000
+	if l.Value-fee < rule.floor {
+		return nil, fmt.Errorf("otherchain: a value of %d less a fee of %d is below the floor of %d", l.Value, fee, rule.floor)
+	}
+	tx.Outputs[0].Value = l.Value - fee
+
+	digest, err := SignatureHash(tx, 0, contract)
+	if err != nil {
+		return nil, err
+	}
+	tx.Inputs[0].ScriptSig = scriptSig(k.Sign(digest), pub, branch, contract)
+	return tx, nil
+}
+
+func scriptSig(sig, pub, branch, contract []byte) []byte {
+	var s bytes.Buffer
+	s.Write(pushData(sig))
+	s.Write(pushData(pub))
+	s.Write(branch)
+	s.Write(pushData(contract))
+	return s.Bytes()
+}
+
+// pushData is the minimal push of 2 to 255 bytes: the length byte below 76
+// bytes, OP_PUSHDATA1 above. The pushes of a spend are a signature, a public
+// key, a secret and a contract, which are all in that range.
+func pushData(b []byte) []byte {
+	if len(b) < opPushData1 {
+		return append([]byte{byte(len(b))}, b...)
+	}
+	return append([]byte{opPushData1, byte(len(b))}, b...)
+}
