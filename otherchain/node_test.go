@@ -133,44 +133,28 @@ func p2shScriptOf(t *testing.T, addr string) []byte {
 	return append(append([]byte{opHash160, 20}, raw[1:21]...), opEqual)
 }
 
-// A wallet that pays whatever address it is asked to pay.
-func TestInitiateFundsOnTheHashOfItsSecret(t *testing.T) {
+// Initiate funds on the hash of the secret it is given, and NewSecret draws
+// a new one each time.
+func TestInitiateFundsOnTheHashOfTheSecretItIsGiven(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	c := f.lock.Contract
-	n := &fakeNode{}
-	n.answers = map[string]func([]interface{}) (interface{}, error){
-		"createrawtransaction": fixed("00"),
-		"fundrawtransaction":   fixed(map[string]string{"hex": "01"}),
-		"signrawtransactionwithwallet": func([]interface{}) (interface{}, error) {
-			var outs []TxOut
-			for addr, amount := range n.params["createrawtransaction"][1].(map[string]json.Number) {
-				units, err := baseUnits(amount)
-				if err != nil {
-					return nil, err
-				}
-				outs = append(outs, TxOut{Value: units, Script: p2shScriptOf(t, addr)})
-			}
-			return map[string]interface{}{"complete": true, "hex": txHex(t, &Tx{
-				Inputs:  []TxIn{{Prev: OutPoint{TxID: strings.Repeat("cd", 32)}}},
-				Outputs: outs,
-			})}, nil
-		},
-		"sendrawtransaction": echoID,
+	secret := NewSecret()
+	if secret == ([32]byte{}) || NewSecret() == secret {
+		t.Fatal("NewSecret drew zero bytes or the same secret twice")
 	}
-	onChain(n, regtestAt(f, 100))
-	secret, l, err := Initiate(context.Background(), n, f.p, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+	l, err := Initiate(context.Background(), payingWallet(t, f), f.p, secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if secret == ([32]byte{}) || l.Contract.SecretHash != sha256.Sum256(secret[:]) {
-		t.Fatal("the contract is not on the hash of the secret returned")
+	if l.Contract.SecretHash != sha256.Sum256(secret[:]) {
+		t.Fatal("the contract is not on the hash of the secret given")
 	}
 	if l.Contract.ClaimKeyHash != c.ClaimKeyHash || l.Contract.RefundKeyHash != c.RefundKeyHash || l.Contract.LockTime != c.LockTime || l.Contract.LockUnit != Height {
 		t.Fatalf("contract %+v", l.Contract)
 	}
-	again, _, err := Initiate(context.Background(), n, f.p, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
-	if err != nil || again == secret {
-		t.Fatal("two initiations drew the same secret")
+	n := payingWallet(t, f)
+	if _, err := Initiate(context.Background(), n, f.p, [32]byte{}, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime); err == nil || len(n.calls) != 0 {
+		t.Fatalf("a secret never set: got %v after %v, want a refusal before the node", err, n.calls)
 	}
 }
 

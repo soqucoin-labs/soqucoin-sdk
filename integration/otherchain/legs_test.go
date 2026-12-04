@@ -313,7 +313,8 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 	// branch is sent against it first. It leaves room to claim after the
 	// audit: MinDepth + 10 blocks, against the MinDepth + 1 Redeem keeps.
 	lockAt := uint32(r.height() + 2*depth + 10)
-	secret, lock, err := otherchain.Initiate(ctx, r.rpc, r.p, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt)
+	secret := otherchain.NewSecret()
+	lock, err := otherchain.Initiate(ctx, r.rpc, r.p, secret, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt)
 	if err != nil {
 		t.Fatalf("initiate: %v", err)
 	}

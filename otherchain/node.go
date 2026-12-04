@@ -3,7 +3,6 @@ package otherchain
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -59,14 +58,18 @@ type Node interface {
 	Call(ctx context.Context, method string, params ...interface{}) (json.RawMessage, error)
 }
 
-// Initiate draws a new 32-byte secret and funds a contract on its hash, from
-// the wallet of the node, with amount base units; see Participate. It returns
-// the secret, which the caller keeps until it claims the other leg.
-func Initiate(ctx context.Context, n Node, p Params, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32) ([32]byte, Lock, error) {
-	var secret [32]byte
-	_, _ = rand.Read(secret[:]) // never fails since Go 1.24; go.mod requires 1.26
-	l, err := Participate(ctx, n, p, sha256.Sum256(secret[:]), claimKeyHash, refundKeyHash, amount, lockHeight)
-	return secret, l, err
+// Initiate funds a contract on the hash of secret, from the wallet of the
+// node, with amount base units; see Participate. Draw the secret with
+// NewSecret and store it before calling Initiate: the refund needs the
+// contract script, and the script holds the secret's hash, so a process that
+// stops after the funding reaches the node can refund only with a secret it
+// stored first. A secret of 32 zero bytes, the value of one never set, is
+// refused before the node is asked.
+func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32) (Lock, error) {
+	if secret == ([32]byte{}) {
+		return Lock{}, errors.New("otherchain: the secret is 32 zero bytes")
+	}
+	return Participate(ctx, n, p, sha256.Sum256(secret[:]), claimKeyHash, refundKeyHash, amount, lockHeight)
 }
 
 // Participate funds a contract on secretHash from the wallet of the node:

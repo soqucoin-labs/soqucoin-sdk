@@ -1,6 +1,7 @@
 package otherchain
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -18,6 +19,14 @@ var (
 	// ErrMalformedScript reports a scriptSig that ends inside a push.
 	ErrMalformedScript = errors.New("otherchain: the scriptSig ends inside a push")
 )
+
+// NewSecret returns a fresh 32-byte secret from the system's random source,
+// for Initiate. Store it before calling Initiate.
+func NewSecret() [32]byte {
+	var secret [32]byte
+	_, _ = rand.Read(secret[:]) // never fails since Go 1.24; go.mod requires 1.26
+	return secret
+}
 
 // SecretFromScriptSig returns the secret a claim revealed in its scriptSig,
 // the form a pay-to-script-hash spend takes. scriptSig is that of the input
