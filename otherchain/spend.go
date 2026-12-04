@@ -123,6 +123,9 @@ func buildSpend(p Params, l Lock, k Key, keyHash [20]byte, branch []byte, lockTi
 	if unenforcedWitness(payTo) {
 		return nil, fmt.Errorf("otherchain: no node of %s enforces a witness program of this version and length, so anyone could spend it", p.chain)
 	}
+	if isWitnessProgram(payTo) && payTo[0] == op0 && len(payTo) != 22 && len(payTo) != 34 {
+		return nil, errors.New("otherchain: a version 0 witness program is 20 or 32 bytes; no spend of this one is valid")
+	}
 	if feePerKB <= 0 {
 		return nil, fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is not positive", feePerKB)
 	}

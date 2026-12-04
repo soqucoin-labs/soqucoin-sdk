@@ -4312,6 +4312,24 @@
       "find": "\taccepted, ok := nodeChains[p.chain][p.network]\n\tif !ok {\n\t\treturn nodeTip{}, errors.New(\"otherchain: the parameters did not come from ParamsFor\")\n\t}\n",
       "replace": "\taccepted := nodeChains[p.chain][p.network]\n",
       "why": "Zero Params accept no node, so the refusal is ErrWrongChain from the node's answer; the caller is sent after the node instead of the parameters."
+    },
+    {
+      "id": "otherchain-witness-v0-any-length",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "payTo[0] == op0 && len(payTo) != 22 && len(payTo) != 34 {",
+      "replace": "payTo[0] == op0 && len(payTo) != 22 && len(payTo) != 34 && len(payTo) != 42 {",
+      "why": "A version 0 program of 40 bytes is refused at every spend, so a claim or refund paid to it is lost."
+    },
+    {
+      "id": "otherchain-witness-v0-length-unchecked",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness",
+      "find": "\tif isWitnessProgram(payTo) && payTo[0] == op0 && len(payTo) != 22 && len(payTo) != 34 {",
+      "replace": "\tif false {",
+      "why": "A version 0 program of other than 20 or 32 bytes can never be spent; paying a leg to it loses the leg."
     }
   ]
 }

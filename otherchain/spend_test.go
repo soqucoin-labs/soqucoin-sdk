@@ -247,13 +247,15 @@ func TestPushDataIsMinimal(t *testing.T) {
 // A witness program is anyone-can-spend where no node enforces it. Dogecoin
 // enforces none, so it refuses every one as the payee. Bitcoin and Litecoin
 // enforce version 0 and version 1 of 32 bytes, and refuse the rest: versions
-// 2 to 16, and version 1 of another length, the anchor form included.
+// 2 to 16, and version 1 of another length, the anchor form included. A
+// version 0 program of other than 20 or 32 bytes can never be spent, and is
+// refused on every chain.
 func TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness(t *testing.T) {
 	h := make([]byte, 20)
 	enforced := map[string][]byte{
 		"version 0, 20 bytes": append([]byte{op0, 20}, h...),
 		"version 1, 32 bytes": append([]byte{op1, 32}, make([]byte, 32)...),
-		"version 0, 40 bytes": append([]byte{op0, 40}, make([]byte, 40)...),
+		"version 0, 32 bytes": append([]byte{op0, 32}, make([]byte, 32)...),
 	}
 	unenforced := map[string][]byte{
 		"version 16, 2 bytes":        {op16, 2, 0, 0},
@@ -262,6 +264,9 @@ func TestSpendsRefuseAWitnessPayeeWhereThereIsNoWitness(t *testing.T) {
 		"version 1, 33 bytes":        append([]byte{op1, 33}, make([]byte, 33)...),
 		"version 1, the anchor form": {op1, 2, 0x4e, 0x73},
 		"version 16, 40 bytes":       append([]byte{op16, 40}, make([]byte, 40)...),
+		"version 0, 40 bytes":        append([]byte{op0, 40}, make([]byte, 40)...),
+		"version 0, 21 bytes":        append([]byte{op0, 21}, make([]byte, 21)...),
+		"version 0, 31 bytes":        append([]byte{op0, 31}, make([]byte, 31)...),
 	}
 	for _, chain := range []Chain{Bitcoin, Litecoin, Dogecoin} {
 		f := newFixture(t, chain)
