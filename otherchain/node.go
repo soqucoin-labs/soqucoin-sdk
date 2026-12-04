@@ -42,9 +42,11 @@ var (
 	// ErrTipMoved reports a node whose answers were given at two different
 	// tips; ask again.
 	ErrTipMoved = errors.New("otherchain: the node's tip moved between two answers")
-	// ErrLockTooNear reports a claim asked for when the tip leaves fewer than
-	// MinDepth + inclusion blocks before the lock height, or an inclusion
-	// below 1 or whose sum with MinDepth leaves int64.
+	// ErrLockTooNear reports an audit or a claim asked for when the tip
+	// leaves fewer blocks before the lock height than the call requires:
+	// Audit's blocksToLock, or MinDepth + inclusion for Redeem. It also
+	// reports a blocksToLock or an inclusion below 1, and an inclusion whose
+	// sum with MinDepth leaves int64.
 	ErrLockTooNear = errors.New("otherchain: the lock height is too near to claim")
 
 	errNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
@@ -152,15 +154,30 @@ func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, cla
 
 // Audit reads the output at from the node (gettxout, the mempool included)
 // and returns the Lock it funds when it pays to want's pay-to-script-hash
-// output, holds at least amount base units and has at least MinDepth
-// confirmations. It first refuses a node of another chain or network than p
+// output, holds at least amount base units, has at least MinDepth
+// confirmations, and the tip leaves at least blocksToLock blocks before the
+// lock height. It first refuses a node of another chain or network than p
 // (ErrWrongChain) and one that is not synchronised (ErrNodeSyncing), then
-// refuses with ErrSpent, ErrTipMoved, ErrWrongScript, ErrCoinbase, ErrAmount
-// or ErrShallow, in that order. A contract not locked to a height is refused
-// before the node is asked.
-func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint) (Lock, error) {
-	l, _, err := audit(ctx, n, p, want, amount, at)
-	return l, err
+// refuses with ErrSpent, ErrTipMoved, ErrWrongScript, ErrCoinbase, ErrAmount,
+// ErrShallow or ErrLockTooNear, in that order.
+//
+// From a tip at the lock height on, the funder's refund is final in the
+// next block, so a blocksToLock below 1 is refused with ErrLockTooNear. A
+// party that locks its own coin on the answer passes the blocks it needs to
+// claim before that height. A contract not locked to a height, and a
+// blocksToLock below 1, are refused before the node is asked.
+func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint, blocksToLock int64) (Lock, error) {
+	if blocksToLock < 1 {
+		return Lock{}, fmt.Errorf("%w: %d blocks before the lock height, want 1 or more", ErrLockTooNear, blocksToLock)
+	}
+	l, tip, err := audit(ctx, n, p, want, amount, at)
+	if err != nil {
+		return Lock{}, err
+	}
+	if left := int64(want.LockTime) - tip; left < blocksToLock {
+		return Lock{}, fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, tip, blocksToLock)
+	}
+	return l, nil
 }
 
 // audit is Audit, also returning the tip the output was read at.

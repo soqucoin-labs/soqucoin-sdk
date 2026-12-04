@@ -222,7 +222,7 @@ func txout(t *testing.T, f fixture, confirmations int64, value string, script []
 func TestAuditAcceptsTheAgreedContractAtDepth(t *testing.T) {
 	f := newFixture(t, Litecoin)
 	n := onChain(&fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"gettxout": txout(t, f, 12, "1.00000001", nil)}}, regtestAt(f, 100))
-	l, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint)
+	l, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestAuditRefuses(t *testing.T) {
 		"a value in floats": {txout(t, f, 60, "1e8", nil), nil},
 	} {
 		n := onChain(&fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"gettxout": c.answer}}, regtestAt(f, 100))
-		_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint)
+		_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint, 1)
 		if err == nil || (c.want != nil && !errors.Is(err, c.want)) {
 			t.Errorf("%s: got %v, want %v", name, err, c.want)
 		}
@@ -264,16 +264,16 @@ func TestAuditRefuses(t *testing.T) {
 	badID := f.lock.OutPoint
 	badID.TxID = "xyz"
 	for name, run := range map[string]func() error{
-		"a lock to a time": func() error { _, err := Audit(context.Background(), n, f.p, unix, 1, f.lock.OutPoint); return err },
+		"a lock to a time": func() error { _, err := Audit(context.Background(), n, f.p, unix, 1, f.lock.OutPoint, 1); return err },
 		"an amount of 0": func() error {
-			_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 0, f.lock.OutPoint)
+			_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 0, f.lock.OutPoint, 1)
 			return err
 		},
 		"zero Params": func() error {
-			_, err := Audit(context.Background(), n, Params{}, f.lock.Contract, 1, f.lock.OutPoint)
+			_, err := Audit(context.Background(), n, Params{}, f.lock.Contract, 1, f.lock.OutPoint, 1)
 			return err
 		},
-		"a bad outpoint": func() error { _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 1, badID); return err },
+		"a bad outpoint": func() error { _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 1, badID, 1); return err },
 	} {
 		if err := run(); err == nil {
 			t.Errorf("%s: no error", name)
@@ -426,7 +426,7 @@ func TestAuditRefusesACoinbaseFunding(t *testing.T) {
 	n := onChain(&fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
 		"gettxout": fixed(json.RawMessage(fmt.Sprintf(`{"bestblock":"00","confirmations":6,"value":1.0,"scriptPubKey":{"hex":"%x"},"coinbase":true}`, script))),
 	}}, regtestAt(f, 100))
-	if _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint); !errors.Is(err, ErrCoinbase) {
+	if _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint, 1); !errors.Is(err, ErrCoinbase) {
 		t.Fatalf("got %v, want ErrCoinbase", err)
 	}
 }

@@ -86,7 +86,7 @@ func TestAuditRefusesANodeOfAnotherChainOrNetwork(t *testing.T) {
 		n := onChain(&fakeNode{answers: map[string]func([]interface{}) (interface{}, error){
 			"gettxout": txout(t, f, 6, "1.0", nil),
 		}}, c.s)
-		_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint)
+		_, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint, 1)
 		if !errors.Is(err, c.want) || called(n, "gettxout") {
 			t.Errorf("%s: got %v after %v, want %v before gettxout", name, err, n.calls, c.want)
 		}
@@ -96,14 +96,14 @@ func TestAuditRefusesANodeOfAnotherChainOrNetwork(t *testing.T) {
 	for _, method := range []string{"getblockchaininfo", "getblockhash"} {
 		n := onChain(&fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"gettxout": txout(t, f, 6, "1.0", nil)}}, good)
 		n.answers[method] = down
-		if _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint); err == nil || called(n, "gettxout") {
+		if _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint, 1); err == nil || called(n, "gettxout") {
 			t.Errorf("%s fails: %v after %v", method, err, n.calls)
 		}
 	}
 
 	moved := onChain(&fakeNode{answers: map[string]func([]interface{}) (interface{}, error){"gettxout": txout(t, f, 6, "1.0", nil)}},
 		with(func(s *nodeState) { s.best = "01" }))
-	if _, err := Audit(context.Background(), moved, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint); !errors.Is(err, ErrTipMoved) {
+	if _, err := Audit(context.Background(), moved, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint, 1); !errors.Is(err, ErrTipMoved) {
 		t.Errorf("gettxout at another tip: got %v, want ErrTipMoved", err)
 	}
 }
@@ -170,7 +170,7 @@ func TestEveryNodeCallChecksTheChainFirst(t *testing.T) {
 			_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
 			return err
 		},
-		"Audit": func(n Node) error { _, err := Audit(ctx, n, f.p, c, 1, f.lock.OutPoint); return err },
+		"Audit": func(n Node) error { _, err := Audit(ctx, n, f.p, c, 1, f.lock.OutPoint, 1); return err },
 		"Redeem": func(n Node) error {
 			_, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 1)
 			return err

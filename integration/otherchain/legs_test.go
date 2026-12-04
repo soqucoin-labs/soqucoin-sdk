@@ -336,7 +336,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 
 	t.Run("audit below the depth is refused", func(t *testing.T) {
 		r.mine(depth - 1)
-		if _, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount, lock.OutPoint); !errors.Is(err, otherchain.ErrShallow) {
+		if _, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount, lock.OutPoint, 1); !errors.Is(err, otherchain.ErrShallow) {
 			t.Fatalf("got %v, want ErrShallow", err)
 		}
 	})
@@ -350,11 +350,11 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		} {
 			want := lock.Contract
 			mutate(&want)
-			if _, err := otherchain.Audit(ctx, r.rpc, r.p, want, amount, lock.OutPoint); !errors.Is(err, otherchain.ErrWrongScript) {
+			if _, err := otherchain.Audit(ctx, r.rpc, r.p, want, amount, lock.OutPoint, 1); !errors.Is(err, otherchain.ErrWrongScript) {
 				t.Errorf("%s: got %v, want ErrWrongScript", name, err)
 			}
 		}
-		if _, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount+1, lock.OutPoint); !errors.Is(err, otherchain.ErrAmount) {
+		if _, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount+1, lock.OutPoint, 1); !errors.Is(err, otherchain.ErrAmount) {
 			t.Errorf("amount: got %v, want ErrAmount", err)
 		}
 	})
@@ -369,13 +369,13 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := otherchain.Audit(ctx, r.rpc, p, lock.Contract, amount, lock.OutPoint); !errors.Is(err, otherchain.ErrWrongChain) {
+			if _, err := otherchain.Audit(ctx, r.rpc, p, lock.Contract, amount, lock.OutPoint, 1); !errors.Is(err, otherchain.ErrWrongChain) {
 				t.Errorf("%s %s: got %v, want ErrWrongChain", wrong.chain, wrong.network, err)
 			}
 		}
 	})
 
-	audited, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount, lock.OutPoint)
+	audited, err := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount, lock.OutPoint, 1)
 	if err != nil {
 		t.Fatalf("audit: %v", err)
 	}
@@ -449,14 +449,14 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 			t.Fatalf("participate: %v", err)
 		}
 		r.mine(depth)
-		l, err = otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint)
+		l, err = otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint, 1)
 		if err != nil {
 			t.Fatalf("audit: %v", err)
 		}
 		if _, err := otherchain.Redeem(ctx, r.rpc, r.p, l, s, claimKey, payTo(t, claimKey), feePerKB, 1); !errors.Is(err, otherchain.ErrLockTooNear) {
 			t.Fatalf("a claim %d blocks before the lock height: got %v, want ErrLockTooNear", int64(mine)-r.height(), err)
 		}
-		if _, err := otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint); err != nil {
+		if _, err := otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint, 1); err != nil {
 			t.Fatalf("the output after the refused claim, mempool included: %v", err)
 		}
 		lower := spend(t, l, refundKey, [][]byte{{}}, uint32(r.height()), 0xfffffffd, payTo(t, refundKey))
@@ -475,7 +475,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 			t.Fatalf("refund at the lock height: %v", err)
 		}
 		r.mine(1)
-		if _, err := otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint); !errors.Is(err, otherchain.ErrSpent) {
+		if _, err := otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint, 1); !errors.Is(err, otherchain.ErrSpent) {
 			t.Fatalf("audit after the refund: got %v, want ErrSpent", err)
 		}
 	})
