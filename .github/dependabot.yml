@@ -1,4 +1,4 @@
-# Keep the two direct dependencies and the pinned actions current. Every bump
+# Keep the three direct dependencies and the pinned actions current. Every bump
 # arrives as a pull request that runs the full test, race, docs, vulnerability
 # and secret-scan jobs before anyone merges it.
 version: 2
