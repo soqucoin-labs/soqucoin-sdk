@@ -867,6 +867,24 @@ func TestClaimReadsTheSecretFromAFileOfItsOwner(t *testing.T) {
 	}
 }
 
+// audit without -blocks-to-lock, or with fewer than 1, is refused with the
+// flag named before the keystore or the node is opened: with none asked it
+// would pass at a tip from which the funder's refund is final in the next
+// block.
+func TestAuditRequiresBlocksToLock(t *testing.T) {
+	b := newBench(t)
+	for name, extra := range map[string][]string{
+		"no -blocks-to-lock": nil,
+		"-blocks-to-lock 0":  {"-blocks-to-lock", "0"},
+		"-blocks-to-lock -1": {"-blocks-to-lock", "-1"},
+	} {
+		err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract}, extra)...)
+		if !errors.Is(err, htlc.ErrLockTooNear) || !strings.Contains(err.Error(), "-blocks-to-lock") || len(b.dialed) != 0 || b.stdout.Len() != 0 {
+			t.Errorf("%s: got %v after dialing %v, want htlc.ErrLockTooNear naming -blocks-to-lock before the node", name, err, b.dialed)
+		}
+	}
+}
+
 func TestAuditRefundAndSecretCallTheLibrary(t *testing.T) {
 	b := newBench(t)
 	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-blocks-to-lock", "36"})...); err != nil {
