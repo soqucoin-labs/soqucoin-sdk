@@ -22,6 +22,11 @@
 //
 // Only the pay-to-script-hash form is spent in this release, on all three
 // chains. Fee raising and the witness form are not built.
+//
+// An address string does not name its chain: Bitcoin testnet and regtest,
+// Dogecoin testnet and regtest, and the two Litecoin test networks share
+// script-hash version bytes, so one contract has the same P2SH address on
+// several of them. A caller keeps the chain and network with the address.
 package otherchain
 
 import "fmt"
