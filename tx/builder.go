@@ -100,7 +100,8 @@ const (
 // own 100 SOQ limit.
 //
 // MaxFeeShors is compared with the fee by size (EstimateFee: the virtual size
-// and FeeMarginVBytes, times the rate) before the remainder is known. A
+// and FeeMarginVBytes, times the rate) before the remainder is known; in the
+// two USDSOQ builders, with softDustFee of their other outputs added. A
 // remainder below MinPaymentValue of the change script is then left to the
 // fee, so the fee a transaction pays can pass MaxFeeShors by less than that
 // value: by less than 1,000,000 shors (0.01 SOQ) where the change goes to an
@@ -135,7 +136,7 @@ func MinOutputValue(scriptPubKey []byte) int64 {
 // bytes or more. A payee amount below it is refused with ErrBelowDust, and a
 // remainder below it is left to the fee and no change output carries it. The
 // asset outputs of the two USDSOQ builders and the marker output of a mint
-// are not held to it.
+// are not held to it. Those builders pay softDustFee for them instead.
 //
 // A node that runs the default -dustlimit asks no dust fee for an output at
 // or above it. A node started with a larger limit asks its own.
@@ -191,6 +192,21 @@ func checkFee(fee, feeRate int64) error {
 		return fmt.Errorf("%w: fee %d sat exceeds MaxFeeShors %d", ErrFeeTooHigh, fee, MaxFeeShors)
 	}
 	return nil
+}
+
+// softDustFee is the further fee a node asks of a transaction that arrives
+// from a peer: SoftDustLimit for each output below SoftDustLimit, whatever its
+// asset (src/soqucoin-fees.cpp, GetSoqucoinDustFee; src/primitives/transaction.h,
+// CTxOut::IsDust). The node leaves out an unspendable script; the builders make
+// none, so every output is counted by its value.
+func softDustFee(outputs []TxOutput) int64 {
+	var fee int64
+	for _, o := range outputs {
+		if o.Value < SoftDustLimit {
+			fee += SoftDustLimit
+		}
+	}
+	return fee
 }
 
 // TxInput represents a transaction input.
@@ -668,6 +684,9 @@ func (tx *Transaction) AddOutputWitnessV5(authorityPKHash []byte) {
 //	vout[2]: native SOQ change output (witness v1, for fee change, if at or above MinPaymentValue)
 //
 // SOQ left over below MinPaymentValue of the change script is left to the fee.
+// The fee is the fee by size and softDustFee of vout[0] and vout[1]: the marker
+// is below SoftDustLimit on every mint, and so is an amount below 1,000,000
+// units, and a peer asks SoftDustLimit for each.
 //
 // The witness v5 authority marker is required by ConnectBlock (validation.cpp L2210-2216)
 // to identify this as an authority TX. Without it, the asset isolation check rejects
@@ -724,6 +743,15 @@ func BuildMintUSDSOQTransaction(
 	}
 	fee := tx.EstimateFee(feeRate)
 	tx.Outputs = nil
+
+	// vout[0]: USDSOQ recipient output (witness v7)
+	tx.AddOutputUSDSOQ(amount, recipientScriptPubKey)
+
+	// vout[1]: Witness v5 authority marker output (value=0, OP_5 program)
+	// This is the critical output that ConnectBlock uses to detect authority TXs.
+	tx.AddOutputWitnessV5(authorityPKHash)
+
+	fee += softDustFee(tx.Outputs)
 	if err := checkFee(fee, feeRate); err != nil {
 		return nil, err
 	}
@@ -735,13 +763,6 @@ func BuildMintUSDSOQTransaction(
 		return nil, fmt.Errorf("insufficient SOQ for fees: inputs=%d, fee=%d",
 			totalInput, fee)
 	}
-
-	// vout[0]: USDSOQ recipient output (witness v7)
-	tx.AddOutputUSDSOQ(amount, recipientScriptPubKey)
-
-	// vout[1]: Witness v5 authority marker output (value=0, OP_5 program)
-	// This is the critical output that ConnectBlock uses to detect authority TXs.
-	tx.AddOutputWitnessV5(authorityPKHash)
 
 	// vout[2]: Native SOQ change output (witness v1, for fee change)
 	if change >= MinPaymentValue(changeScriptPubKey) {
@@ -767,7 +788,9 @@ func BuildMintUSDSOQTransaction(
 //	vout[2]: native SOQ fee change output (witness v1, if at or above MinPaymentValue)
 //
 // SOQ left over below MinPaymentValue of the SOQ change script is left to the
-// fee. The asset change is compared with MinOutputValue, as before.
+// fee. The asset change is compared with MinOutputValue, as before. The fee is
+// the fee by size and softDustFee of vout[0] and vout[1]: a peer asks
+// SoftDustLimit for an asset amount or asset change below 1,000,000 units.
 func BuildSendUSDSOQTransaction(
 	usdsoqInputs []types.UTXO,
 	soqInputs []types.UTXO,
@@ -821,21 +844,11 @@ func BuildSendUSDSOQTransaction(
 	}
 	fee := tx.EstimateFee(feeRate)
 	tx.Outputs = nil
-	if err := checkFee(fee, feeRate); err != nil {
-		return nil, err
-	}
 
 	// Validate USDSOQ balance
 	if totalUSDSOQ < amount {
 		return nil, fmt.Errorf("insufficient USDSOQ: inputs=%d, amount=%d",
 			totalUSDSOQ, amount)
-	}
-
-	// Validate SOQ balance for fees
-	soqChange := totalSOQ - fee
-	if soqChange < 0 {
-		return nil, fmt.Errorf("insufficient SOQ for fees: inputs=%d, fee=%d",
-			totalSOQ, fee)
 	}
 
 	// vout[0]: USDSOQ recipient output (witness v7)
@@ -845,6 +858,18 @@ func BuildSendUSDSOQTransaction(
 	usdsoqChange := totalUSDSOQ - amount
 	if usdsoqChange >= MinOutputValue(usdsoqChangeScriptPubKey) {
 		tx.AddOutputUSDSOQ(usdsoqChange, usdsoqChangeScriptPubKey)
+	}
+
+	fee += softDustFee(tx.Outputs)
+	if err := checkFee(fee, feeRate); err != nil {
+		return nil, err
+	}
+
+	// Validate SOQ balance for fees
+	soqChange := totalSOQ - fee
+	if soqChange < 0 {
+		return nil, fmt.Errorf("insufficient SOQ for fees: inputs=%d, fee=%d",
+			totalSOQ, fee)
 	}
 
 	// vout[2]: native SOQ fee change output (witness v1, if at or above

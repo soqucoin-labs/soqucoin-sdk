@@ -62,8 +62,13 @@ func soqValueOf(tr *Transaction, native []byte) int64 {
 	return total
 }
 
+// assertFeeBuysTheRate requires the fee by size to buy the rate: the fee less
+// the soft dust fee a peer asks for the outputs below 1,000,000, which buys
+// nothing of the size.
 func assertFeeBuysTheRate(t *testing.T, tr *Transaction, fee, rate int64) {
 	t.Helper()
+	_, counted := nodeRelayMinimum(tr)
+	fee -= int64(counted) * 1_000_000
 	vsize := tr.VSize()
 	if vsize <= 0 {
 		t.Fatalf("vsize %d", vsize)

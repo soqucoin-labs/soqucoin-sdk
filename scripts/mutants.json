@@ -501,8 +501,8 @@
       "file": "tx/builder.go",
       "package": "./tx",
       "test": "TestUSDSOQBuildersCapFees",
-      "find": "\tfee := tx.EstimateFee(feeRate)\n\ttx.Outputs = nil\n\tif err := checkFee(fee, feeRate); err != nil {\n\t\treturn nil, err\n\t}\n\n\t// Validate USDSOQ balance",
-      "replace": "\tfee := tx.EstimateFee(feeRate)\n\ttx.Outputs = nil\n\n\t// Validate USDSOQ balance",
+      "find": "usdsoqChangeScriptPubKey)\n\t}\n\n\tfee += softDustFee(tx.Outputs)\n\tif err := checkFee(fee, feeRate); err != nil {\n\t\treturn nil, err\n\t}\n",
+      "replace": "usdsoqChangeScriptPubKey)\n\t}\n\n\tfee += softDustFee(tx.Outputs)\n",
       "why": "checkFee is what refuses a rate above MaxFeeRateShorsPerVB and a fee above MaxFeeShors. Without it a fee-rate typo is paid, and docs/SECURITY.md tells the reader the builders cap both."
     },
     {
@@ -3293,7 +3293,34 @@
       "test": "TestUSDSOQAssetOutputsAreNotHeldToThePaymentFloor",
       "find": "if usdsoqChange >= MinOutputValue(usdsoqChangeScriptPubKey) {",
       "replace": "if usdsoqChange >= MinPaymentValue(usdsoqChangeScriptPubKey) {",
-      "why": "Asset change is counted in the asset's units and is no fee when it is left out. Held to the payment floor, asset change below 1,000,000 units leaves the transaction and is lost."
+      "why": "Asset change is counted in the asset's units and is no fee when it is left out. Held to the payment floor, asset change below 1,000,000 units leaves the transaction, and the node refuses a transaction that does not conserve the asset."
+    },
+    {
+      "id": "tx-usdsoq-mint-soft-dust-fee-not-paid",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersPayTheSoftDustFeeForEveryOutputAPeerCounts",
+      "find": "\ttx.AddOutputWitnessV5(authorityPKHash)\n\n\tfee += softDustFee(tx.Outputs)\n",
+      "replace": "\ttx.AddOutputWitnessV5(authorityPKHash)\n\n",
+      "why": "The mint's authority marker has value 0 and a spendable script, so a peer asks SoftDustLimit more fee for it on every mint, and for an amount below 1,000,000 units. A mint priced by size alone enters the sender's node and no peer relays it."
+    },
+    {
+      "id": "tx-usdsoq-send-soft-dust-fee-not-paid",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersPayTheSoftDustFeeForEveryOutputAPeerCounts",
+      "find": "usdsoqChangeScriptPubKey)\n\t}\n\n\tfee += softDustFee(tx.Outputs)\n",
+      "replace": "usdsoqChangeScriptPubKey)\n\t}\n\n",
+      "why": "A peer asks SoftDustLimit more fee for an asset amount or asset change below 1,000,000 units. A transfer priced by size alone enters the sender's node and no peer relays it."
+    },
+    {
+      "id": "tx-soft-dust-fee-counts-an-output-at-the-limit",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersPayTheSoftDustFeeForEveryOutputAPeerCounts",
+      "find": "\t\tif o.Value < SoftDustLimit {\n\t\t\tfee += SoftDustLimit",
+      "replace": "\t\tif o.Value <= SoftDustLimit {\n\t\t\tfee += SoftDustLimit",
+      "why": "The node counts an output below the limit, not at it (CTxOut::IsDust). Counting one at 1,000,000 charges a mint of exactly 1,000,000 units 0.01 SOQ it does not owe."
     },
     {
       "id": "tx-min-payment-value-ignores-the-per-byte-floor",

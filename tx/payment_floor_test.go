@@ -6,6 +6,7 @@ package tx
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -14,10 +15,11 @@ import (
 
 // The smallest amount the builders pay. A node asks SoftDustLimit more fee
 // for each output below SoftDustLimit before it takes a transaction from a
-// peer, and the builders price the fee by size alone, so they make no such
-// output: a payee amount below MinPaymentValue is refused, and a remainder
-// below it is left to the fee. Each case stands at the floor and one shor
-// below it.
+// peer, and the SOQ payment builders price the fee by size alone, so they make
+// no such output: a payee amount below MinPaymentValue is refused, and a
+// remainder below it is left to the fee. Each case stands at the floor and one
+// shor below it. The USDSOQ builders pay that further fee for their asset
+// outputs and the marker instead.
 
 // longScript is a script whose per-byte floor is above SoftDustLimit.
 func longScript() []byte { return bytes.Repeat([]byte{0x51}, 200) }
@@ -366,9 +368,97 @@ func TestUSDSOQBuildersFoldSOQChangeBelowThePaymentFloor(t *testing.T) {
 	})
 }
 
+// nodeRelayMinimum is the fee a node asks of a transaction that arrives from
+// a peer, counted from the outputs apart from the builder: the relay rate for
+// the virtual size, and 1,000,000 shors (the default soft dust limit) for each
+// output below 1,000,000 whose script is spendable, whatever its asset
+// (src/soqucoin-fees.cpp, GetSoqucoinMinRelayFee and GetSoqucoinDustFee;
+// src/primitives/transaction.h, CTxOut::IsDust). It returns the fee and the
+// number of outputs counted.
+func nodeRelayMinimum(tr *Transaction) (int64, int) {
+	counted := 0
+	for _, o := range tr.Outputs {
+		unspendable := len(o.ScriptPubKey) > 0 && o.ScriptPubKey[0] == 0x6a // OP_RETURN
+		if o.Value < 1_000_000 && !unspendable {
+			counted++
+		}
+	}
+	return types.MinRelayFeeRate*tr.VSize() + int64(counted)*1_000_000, counted
+}
+
+// The USDSOQ builders pay the node's soft dust fee for every output a peer
+// counts: the mint's authority marker (value 0) always, and an asset amount or
+// asset change below 1,000,000 units. The fee is the fee by size and
+// SoftDustLimit for each such output, so a peer takes the transaction.
+func TestUSDSOQBuildersPayTheSoftDustFeeForEveryOutputAPeerCounts(t *testing.T) {
+	recipient := ScriptV7USDSOQHolding(hash32(0x07))
+	assetChange := ScriptV7USDSOQHolding(hash32(0x08))
+	native := ScriptP2WPKH(hash32(0x02))
+	authority := hash32(0x05)
+	const funds = 100 * types.ShorsPerSOQ
+	soq := []types.UTXO{realUTXO(t, 0x21, 0, funds)}
+
+	check := func(t *testing.T, tr *Transaction, err error, rate int64, wantCounted int) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tr.Outputs) != 3 {
+			t.Fatalf("%d outputs, want 3", len(tr.Outputs))
+		}
+		minimum, counted := nodeRelayMinimum(tr)
+		if counted != wantCounted {
+			t.Fatalf("%d outputs below 1,000,000, want %d", counted, wantCounted)
+		}
+		fee := funds - soqValueOf(tr, native)
+		if fee < minimum {
+			t.Errorf("at %d shors/vB the fee is %d, a peer asks %d", rate, fee, minimum)
+		}
+		if want := tr.EstimateFee(rate) + int64(counted)*1_000_000; fee != want {
+			t.Errorf("at %d shors/vB the fee is %d, want the fee by size and 1,000,000 for each of %d outputs, %d", rate, fee, counted, want)
+		}
+	}
+
+	for _, rate := range []int64{types.MinRelayFeeRate, types.RecommendedFeeRate} {
+		t.Run(fmt.Sprintf("mint, marker alone, %d", rate), func(t *testing.T) {
+			tr, err := BuildMintUSDSOQTransaction(soq, recipient, 5_000_000_000, native, authority, rate)
+			check(t, tr, err, rate, 1)
+		})
+		t.Run(fmt.Sprintf("mint of 500,000 units, %d", rate), func(t *testing.T) {
+			tr, err := BuildMintUSDSOQTransaction(soq, recipient, 500_000, native, authority, rate)
+			check(t, tr, err, rate, 2)
+		})
+		t.Run(fmt.Sprintf("mint of 999,999 units, %d", rate), func(t *testing.T) {
+			tr, err := BuildMintUSDSOQTransaction(soq, recipient, 999_999, native, authority, rate)
+			check(t, tr, err, rate, 2)
+		})
+		t.Run(fmt.Sprintf("mint of 1,000,000 units, %d", rate), func(t *testing.T) {
+			tr, err := BuildMintUSDSOQTransaction(soq, recipient, 1_000_000, native, authority, rate)
+			check(t, tr, err, rate, 1)
+		})
+		t.Run(fmt.Sprintf("send of 500,000 units, %d", rate), func(t *testing.T) {
+			asset := []types.UTXO{realUTXO(t, 0x20, 0, 5_000_500_000)}
+			tr, err := BuildSendUSDSOQTransaction(asset, soq, recipient, 500_000, assetChange, native, rate)
+			check(t, tr, err, rate, 1)
+		})
+		t.Run(fmt.Sprintf("send with 500,000 units of change, %d", rate), func(t *testing.T) {
+			asset := []types.UTXO{realUTXO(t, 0x20, 0, 5_000_500_000)}
+			tr, err := BuildSendUSDSOQTransaction(asset, soq, recipient, 5_000_000_000, assetChange, native, rate)
+			check(t, tr, err, rate, 1)
+		})
+		t.Run(fmt.Sprintf("send of 500,000 units with 500,000 of change, %d", rate), func(t *testing.T) {
+			asset := []types.UTXO{realUTXO(t, 0x20, 0, 1_000_000)}
+			tr, err := BuildSendUSDSOQTransaction(asset, soq, recipient, 500_000, assetChange, native, rate)
+			check(t, tr, err, rate, 2)
+		})
+	}
+}
+
 // The asset amount and the asset change of the USDSOQ builders are counted in
-// the asset's units and are not held to the payment floor: an asset remainder
-// left out of the transaction is lost, where a SOQ remainder is fee.
+// the asset's units and are not refused below the payment floor: a peer's soft
+// dust fee for each is paid in SOQ instead. Asset change below the per-byte
+// floor is left out of the transaction, which the node refuses as not
+// conserving the asset.
 func TestUSDSOQAssetOutputsAreNotHeldToThePaymentFloor(t *testing.T) {
 	recipient := ScriptV7USDSOQHolding(hash32(0x07))
 	assetChange := ScriptV7USDSOQHolding(hash32(0x08))
@@ -377,10 +467,19 @@ func TestUSDSOQAssetOutputsAreNotHeldToThePaymentFloor(t *testing.T) {
 	rate := types.RecommendedFeeRate
 	soq := []types.UTXO{realUTXO(t, 0x21, 0, 100*types.ShorsPerSOQ)}
 	const units = int64(500_000) // between the per-byte floor and the payment floor
-
-	if _, err := BuildMintUSDSOQTransaction(soq, recipient, units, native, authority, rate); err != nil {
-		t.Errorf("a mint of %d units: %v", units, err)
+	accepted := func(name string, tr *Transaction) {
+		t.Helper()
+		minimum, _ := nodeRelayMinimum(tr)
+		if fee := 100*types.ShorsPerSOQ - soqValueOf(tr, native); fee < minimum {
+			t.Errorf("%s: the fee is %d, a peer asks %d", name, fee, minimum)
+		}
 	}
+
+	mint, err := BuildMintUSDSOQTransaction(soq, recipient, units, native, authority, rate)
+	if err != nil {
+		t.Fatalf("a mint of %d units: %v", units, err)
+	}
+	accepted("a mint of 500,000 units", mint)
 	asset := []types.UTXO{realUTXO(t, 0x20, 0, 5_000_000_000+units)}
 	tr, err := BuildSendUSDSOQTransaction(asset, soq, recipient, 5_000_000_000, assetChange, native, rate)
 	if err != nil {
@@ -389,7 +488,10 @@ func TestUSDSOQAssetOutputsAreNotHeldToThePaymentFloor(t *testing.T) {
 	if len(tr.Outputs) != 3 || tr.Outputs[1].Value != units || !bytes.Equal(tr.Outputs[1].ScriptPubKey, assetChange) {
 		t.Errorf("asset change of %d units: outputs %+v, want it as the second output", units, tr.Outputs)
 	}
-	if _, err := BuildSendUSDSOQTransaction(asset, soq, recipient, units, assetChange, native, rate); err != nil {
-		t.Errorf("a send of %d units: %v", units, err)
+	accepted("asset change of 500,000 units", tr)
+	send, err := BuildSendUSDSOQTransaction(asset, soq, recipient, units, assetChange, native, rate)
+	if err != nil {
+		t.Fatalf("a send of %d units: %v", units, err)
 	}
+	accepted("a send of 500,000 units", send)
 }

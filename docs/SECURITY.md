@@ -534,8 +534,11 @@ the same form from a user (`"12.5"`, up to eight fraction digits, no sign or
 exponent). Nothing validates the amount's meaning on your behalf.
 
 Do not route an amount through `float64`. The builders refuse an amount outside
-`0 < v <= tx.MaxMoney` (`tx.ErrInvalidAmount`). They refuse a recipient amount below
-`tx.MinPaymentValue` (`tx.ErrBelowDust`). They refuse input sums that would overflow.
+`0 < v <= tx.MaxMoney` (`tx.ErrInvalidAmount`). The SOQ payment builders refuse a recipient
+amount below `tx.MinPaymentValue` (`tx.ErrBelowDust`). The two USDSOQ builders take a smaller
+asset amount. A node asks 0.01 SOQ more in fee for each output below 1,000,000. A mint's
+authority marker always counts. The USDSOQ builders add 0.01 SOQ to the fee for each such
+output. The SOQ payment builders refuse input sums that would overflow.
 Treat each refusal as an error of that one request:
 
 ```go
