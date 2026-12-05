@@ -111,9 +111,10 @@ var (
 	ErrShallow = errors.New("htlc: the funding is below the depth")
 
 	// ErrLockTooNear marks a lock height with too few blocks left above the
-	// tip for the step asked. Beside a transaction it comes from the second
-	// read of Claim, which also gives it, with the cause, for a tip it could
-	// not read: the claim was not sent. The bytes of a claim that shows the
+	// tip for the step asked, and a blocksToLock below 1 asked of Audit.
+	// Beside a transaction it comes from the second read of Claim, which also
+	// gives it, with the cause, for a tip it could not read: the claim was
+	// not sent. The bytes of a claim that shows the
 	// secret for the first time are not sent later; a payee whose secret the
 	// other chain already shows sends them at once (Claim).
 	ErrLockTooNear = errors.New("htlc: the lock height is too near the tip")
@@ -372,9 +373,17 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 // (ErrLockTooNear). ErrTipMoved means the node's two replies were given at
 // different tips; ask again.
 //
+// From a tip at the lock height on, the funder's refund is final in the next
+// block, so a blocksToLock below 1 is refused with ErrLockTooNear before the
+// node is asked. A party that locks its own coin or claims on the answer
+// passes the blocks it needs to finish before that height.
+//
 // An address string a counterparty sent takes no part: the script is derived
 // from the parameters and compared with the bytes the node holds.
 func Audit(ctx context.Context, node Node, party Party, terms Terms, txid string, vout uint32, blocksToLock int64) (Funded, error) {
+	if blocksToLock < 1 {
+		return Funded{}, fmt.Errorf("%w: %d blocks before the lock height asked, want 1 or more", ErrLockTooNear, blocksToLock)
+	}
 	own, err := party.keyHash()
 	if err != nil {
 		return Funded{}, err

@@ -195,15 +195,15 @@ func TestAuditAgainstTheNode(t *testing.T) {
 		return htlc.Audit(ctx, b.n.rpc, payee, tm, funded.TxID, funded.Vout, blocksToLock)
 	}
 
-	if _, err := audit(terms, 0); !errors.Is(err, htlc.ErrShallow) {
+	if _, err := audit(terms, 1); !errors.Is(err, htlc.ErrShallow) {
 		t.Fatalf("a funding in the mempool: got %v, want ErrShallow", err)
 	}
 	b.n.mine(b.stranger, 29)
-	if _, err := audit(terms, 0); !errors.Is(err, htlc.ErrShallow) {
+	if _, err := audit(terms, 1); !errors.Is(err, htlc.ErrShallow) {
 		t.Fatalf("29 confirmations: got %v, want ErrShallow", err)
 	}
 	b.n.mine(b.stranger, 1)
-	got, err := audit(terms, 0)
+	got, err := audit(terms, 1)
 	if err != nil {
 		t.Fatalf("30 confirmations: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestAuditAgainstTheNode(t *testing.T) {
 	otherKey.Params.PayerKeyHash = b.keyHash(b.stranger)
 	more.Amount++
 	for name, tm := range map[string]htlc.Terms{"another lock height": otherLock, "another payer": otherKey, "one shor more": more} {
-		if _, err := audit(tm, 0); !errors.Is(err, htlc.ErrFundedOutput) {
+		if _, err := audit(tm, 1); !errors.Is(err, htlc.ErrFundedOutput) {
 			t.Errorf("terms with %s: got %v, want ErrFundedOutput", name, err)
 		}
 	}
@@ -229,7 +229,7 @@ func TestAuditAgainstTheNode(t *testing.T) {
 		t.Errorf("%d blocks asked with %d left: got %v, want ErrLockTooNear", left+1, left, err)
 	}
 	if stranger, _ := b.party(b.stranger); true {
-		if _, err := htlc.Audit(ctx, b.n.rpc, stranger, terms, funded.TxID, funded.Vout, 0); !errors.Is(err, htlc.ErrWrongKey) {
+		if _, err := htlc.Audit(ctx, b.n.rpc, stranger, terms, funded.TxID, funded.Vout, 1); !errors.Is(err, htlc.ErrWrongKey) {
 			t.Errorf("a party the contract does not name: got %v, want ErrWrongKey", err)
 		}
 	}
@@ -239,11 +239,11 @@ func TestAuditAgainstTheNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.accepted("a claim", claim)
-	if _, err := audit(terms, 0); !errors.Is(err, htlc.ErrNotFunded) {
+	if _, err := audit(terms, 1); !errors.Is(err, htlc.ErrNotFunded) {
 		t.Errorf("with a claim in the mempool: got %v, want ErrNotFunded", err)
 	}
 	b.minedAt("the claim", claim)
-	if _, err := audit(terms, 0); !errors.Is(err, htlc.ErrNotFunded) {
+	if _, err := audit(terms, 1); !errors.Is(err, htlc.ErrNotFunded) {
 		t.Errorf("after the claim is mined: got %v, want ErrNotFunded", err)
 	}
 	if signer.signs != 0 {

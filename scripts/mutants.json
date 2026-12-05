@@ -2000,6 +2000,24 @@
       "why": "The caller names how many blocks the tip must leave before the lock height. One fewer is a claim or a second funding one block closer to the refund."
     },
     {
+      "id": "htlc-audit-blocks-to-lock-zero",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAuditRefusesToBeAskedForNoBlocksBeforeTheLockHeight",
+      "find": "\tif blocksToLock < 1 {",
+      "replace": "\tif blocksToLock < 0 {",
+      "why": "Asked for no blocks before the lock height, Audit passes a funding at a tip equal to the lock height, from which the funder's refund is final in the next block, and the party locks its own coin or claims on that answer."
+    },
+    {
+      "id": "soq-htlc-audit-blocks-to-lock-optional",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestAuditRequiresBlocksToLock",
+      "find": "\tif o.blocksToLock < 1 {",
+      "replace": "\tif o.blocksToLock < 0 {",
+      "why": "Without the flag the command opens the keystore and the node and refuses with no word of the flag that is missing."
+    },
+    {
       "id": "htlc-fund-lock-height-at-the-tip",
       "file": "htlc/node.go",
       "package": "./htlc",
