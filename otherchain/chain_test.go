@@ -196,10 +196,10 @@ func TestSpendsRefuseATimeLockBeforeAskingTheNode(t *testing.T) {
 	l := f.lock
 	l.Contract.LockUnit, l.Contract.LockTime = UnixTime, 1_700_000_000
 	n := onChain(&fakeNode{}, regtestAt(f, 900_000))
-	if _, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate); !errors.Is(err, errNotHeight) {
+	if _, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Refund: got %v, want the not-a-height refusal", err)
 	}
-	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 1); !errors.Is(err, errNotHeight) {
+	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 1); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Redeem: got %v, want the not-a-height refusal", err)
 	}
 	if len(n.calls) != 0 {
@@ -258,6 +258,12 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 		if !errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
 			t.Errorf("inclusion %d: got %v after %v, want ErrLockTooNear before the node", inclusion, err, n.calls)
 		}
+	}
+	// The largest inclusion the bound accepts reaches the node and is
+	// refused by the margin, with no overflow.
+	n, _, err = redeem(100, math.MaxInt64-6, atDepth)
+	if !errors.Is(err, ErrLockTooNear) || !called(n, "gettxout") || called(n, "sendrawtransaction") {
+		t.Errorf("inclusion MaxInt64 - MinDepth: got %v after %v, want ErrLockTooNear from the margin", err, n.calls)
 	}
 	n = onChain(&fakeNode{}, regtestAt(f, 100))
 	if _, err := Redeem(context.Background(), n, Params{}, f.lock, f.secret, f.claim, f.payTo, testRate, 1); err == nil || errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {

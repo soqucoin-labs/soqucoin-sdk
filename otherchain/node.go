@@ -15,7 +15,7 @@ import (
 
 var (
 	// ErrShallow reports a funding output with fewer confirmations than
-	// MinDepth requires.
+	// MinDepth requires, and to Refund a funding not yet confirmed.
 	ErrShallow = errors.New("otherchain: the funding output is not deep enough")
 	// ErrWrongScript reports a funding output that does not pay to the
 	// agreed contract: another hash, key or lock gives another script.
@@ -42,14 +42,16 @@ var (
 	// ErrTipMoved reports a node whose answers were given at two different
 	// tips; ask again.
 	ErrTipMoved = errors.New("otherchain: the node's tip moved between two answers")
-	// ErrLockTooNear reports an audit or a claim asked for when the tip
-	// leaves fewer blocks before the lock height than the call requires:
-	// Audit's blocksToLock, or MinDepth + inclusion for Redeem. It also
+	// ErrLockTooNear reports a funding, an audit or a claim asked for when
+	// the tip leaves fewer blocks before the lock height than the call
+	// requires: MinDepth + 1 for Initiate and Participate, Audit's
+	// blocksToLock, or MinDepth + inclusion for Redeem. It also
 	// reports a blocksToLock or an inclusion below 1, and an inclusion whose
 	// sum with MinDepth leaves int64.
 	ErrLockTooNear = errors.New("otherchain: the lock height is too near to claim")
-
-	errNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
+	// ErrNotHeight reports a contract locked to a time, which the package
+	// does not audit or spend; asking again does not change the answer.
+	ErrNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
 )
 
 // Node is the JSON-RPC of a Bitcoin Core, Litecoin Core or Dogecoin Core node.
@@ -66,7 +68,9 @@ type Node interface {
 // contract script, and the script holds the secret's hash, so a process that
 // stops after the funding reaches the node can refund only with a secret it
 // stored first. A secret of 32 zero bytes, the value of one never set, is
-// refused before the node is asked.
+// refused before the node is asked. A lock height the tip leaves MinDepth
+// blocks or fewer before is refused with ErrLockTooNear, as Participate
+// refuses it.
 func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32) (Lock, error) {
 	if secret == ([32]byte{}) {
 		return Lock{}, errors.New("otherchain: the secret is 32 zero bytes")
@@ -80,6 +84,12 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 // signrawtransaction) and sendrawtransaction. The output's position is read
 // from the signed transaction; a signed form ParseTx cannot read, such as a
 // Litecoin transaction that carries MWEB data, is refused before it is sent.
+//
+// A counterparty audits the funding at MinDepth confirmations and needs at
+// least one block left before the lock height, so when the lock height less
+// the node's tip is below MinDepth + 1 every honest Audit refuses the funding
+// and it only spends fees. Participate refuses it with ErrLockTooNear before
+// anything is signed.
 //
 // The returned Lock names the funding's identifier, computed before it is
 // sent. When sendrawtransaction fails the Lock is returned with the error:
@@ -99,8 +109,12 @@ func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, cla
 	}
 	addr := base58Check(p.scriptVersion, hash)
 	script := append(append([]byte{opHash160, 20}, hash...), opEqual)
-	if _, err := checkNode(ctx, n, p); err != nil {
+	tip, err := checkNode(ctx, n, p)
+	if err != nil {
 		return Lock{}, err
+	}
+	if left, depth := int64(lockHeight)-tip.height, MinDepth(p.chain); left <= depth {
+		return Lock{}, fmt.Errorf("%w: %d blocks from the tip at %d, want %d for a counterparty to audit at the depth", ErrLockTooNear, left, tip.height, depth+1)
 	}
 
 	var raw string
@@ -183,7 +197,7 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 // audit is Audit, also returning the tip the output was read at.
 func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint) (Lock, int64, error) {
 	if want.LockUnit != Height {
-		return Lock{}, 0, errNotHeight
+		return Lock{}, 0, ErrNotHeight
 	}
 	if amount <= 0 {
 		return Lock{}, 0, fmt.Errorf("otherchain: amount %d is not positive", amount)
@@ -199,26 +213,9 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	if err != nil {
 		return Lock{}, 0, err
 	}
-	var out *struct {
-		BestBlock     string      `json:"bestblock"`
-		Confirmations int64       `json:"confirmations"`
-		Value         json.Number `json:"value"`
-		Coinbase      bool        `json:"coinbase"`
-		ScriptPubKey  struct {
-			Hex string `json:"hex"`
-		} `json:"scriptPubKey"`
-	}
-	if err := call(ctx, n, &out, "gettxout", at.TxID, at.Index, true); err != nil {
+	out, err := unspent(ctx, n, at, script, tip, true)
+	if err != nil {
 		return Lock{}, 0, err
-	}
-	if out == nil {
-		return Lock{}, 0, fmt.Errorf("%w: %s:%d", ErrSpent, at.TxID, at.Index)
-	}
-	if out.BestBlock != tip.hash {
-		return Lock{}, 0, fmt.Errorf("%w: %s, then %s", ErrTipMoved, tip.hash, out.BestBlock)
-	}
-	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
-		return Lock{}, 0, fmt.Errorf("%w: %s:%d pays to %s", ErrWrongScript, at.TxID, at.Index, out.ScriptPubKey.Hex)
 	}
 	if out.Coinbase {
 		return Lock{}, 0, fmt.Errorf("%w: %s:%d", ErrCoinbase, at.TxID, at.Index)
@@ -250,6 +247,11 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 // MinDepth deep when the refund becomes valid. An inclusion below 1, or whose
 // sum with MinDepth leaves int64, is refused with the same error before the
 // node is asked.
+//
+// inclusion counts on feePerKB getting the claim into a block. On Dogecoin
+// that is at least 1,000,000 base units per 1,000 bytes, and on Dogecoin and
+// Litecoin a claim that waits cannot be raised by sending it again; see
+// BuildClaim.
 func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB, inclusion int64) (string, error) {
 	if _, ok := legs[p.chain]; !ok {
 		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
@@ -276,10 +278,20 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 // identifier as Redeem does. It refuses a contract not locked to a height
 // before the node is asked, then a node of another chain or not
 // synchronised, as Audit does, and refuses with ErrLocked, building nothing,
-// while the node's tip is below the lock height.
+// while the node's tip is below the lock height. It then reads l's output
+// from the node's confirmed set (gettxout, the mempool not counted), refuses
+// with ErrTipMoved or ErrWrongScript, refuses with ErrSpent an output spent
+// in a block and with ErrShallow a funding not yet confirmed, and builds on
+// the value the node holds, not on l.Value.
+//
+// A spend of the output that waits in the mempool does not stop Refund. A
+// refund signals replacement (BIP 125), so a refund that waits at too low a
+// rate is raised by a second Refund at a higher rate: Bitcoin Core 32.1 and
+// Dogecoin Core 1.14.9 take the second in place of the first. Litecoin Core
+// 0.21.5.8 replaces no spend and refuses the second while the first waits.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
 	if l.Contract.LockUnit != Height {
-		return "", errNotHeight
+		return "", ErrNotHeight
 	}
 	tip, err := checkNode(ctx, n, p)
 	if err != nil {
@@ -288,6 +300,26 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 	if tip.height < int64(l.Contract.LockTime) {
 		return "", fmt.Errorf("%w: the tip is %d and the lock height %d", ErrLocked, tip.height, l.Contract.LockTime)
 	}
+	script, err := l.Contract.OutputScript(p, P2SH)
+	if err != nil {
+		return "", err
+	}
+	out, err := unspent(ctx, n, l.OutPoint, script, tip, false)
+	if errors.Is(err, ErrSpent) {
+		if _, err := unspent(ctx, n, l.OutPoint, script, tip, true); err == nil {
+			return "", fmt.Errorf("%w: %s:%d is not yet confirmed", ErrShallow, l.OutPoint.TxID, l.OutPoint.Index)
+		} else if !errors.Is(err, ErrSpent) {
+			return "", err
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	value, err := baseUnits(out.Value)
+	if err != nil {
+		return "", err
+	}
+	l.Value = value
 	tx, err := BuildRefund(p, l, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
@@ -362,6 +394,39 @@ func checkNode(ctx context.Context, n Node, p Params) (nodeTip, error) {
 		return nodeTip{}, fmt.Errorf("%w (blocks %d, headers %d)", ErrNodeSyncing, info.Blocks, info.Headers)
 	}
 	return nodeTip{height: info.Blocks, hash: info.BestBlockHash}, nil
+}
+
+// txOut is a node's gettxout answer.
+type txOut struct {
+	BestBlock     string      `json:"bestblock"`
+	Confirmations int64       `json:"confirmations"`
+	Value         json.Number `json:"value"`
+	Coinbase      bool        `json:"coinbase"`
+	ScriptPubKey  struct {
+		Hex string `json:"hex"`
+	} `json:"scriptPubKey"`
+}
+
+// unspent reads the output at from the node (gettxout, the mempool counted
+// when mempool is true, the confirmed set alone when it is false) and
+// refuses with ErrSpent an output the node does not hold, with ErrTipMoved
+// an answer given at another tip than the one checkNode returned, and with
+// ErrWrongScript an output that does not pay to script.
+func unspent(ctx context.Context, n Node, at OutPoint, script []byte, tip nodeTip, mempool bool) (*txOut, error) {
+	var out *txOut
+	if err := call(ctx, n, &out, "gettxout", at.TxID, at.Index, mempool); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, fmt.Errorf("%w: %s:%d", ErrSpent, at.TxID, at.Index)
+	}
+	if out.BestBlock != tip.hash {
+		return nil, fmt.Errorf("%w: %s, then %s", ErrTipMoved, tip.hash, out.BestBlock)
+	}
+	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
+		return nil, fmt.Errorf("%w: %s:%d pays to %s", ErrWrongScript, at.TxID, at.Index, out.ScriptPubKey.Hex)
+	}
+	return out, nil
 }
 
 // send sends a spend and returns its identifier, also with an error, since

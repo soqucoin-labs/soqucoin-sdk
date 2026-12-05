@@ -142,6 +142,11 @@ func TestSecretSurvivesReencoding(t *testing.T) {
 		"an extra item in front":     append(testPush(bytes.Repeat([]byte{0x77}, 32)), honest...),
 		"an opcode in front":         append([]byte{0x4f, 0x61}, honest...),
 		"cut short after the secret": honest[:1+72+1+33+1+32+2],
+		// A one-byte push whose data byte reads as a push opcode if the
+		// push is passed over: OP_PUSHDATA4, OP_PUSHDATA2, a 32-byte push.
+		"a one-byte push of 0x4e in front": append([]byte{0x01, 0x4e}, honest...),
+		"a one-byte push of 0x4d in front": append([]byte{0x01, 0x4d}, honest...),
+		"a one-byte push of 0x20 in front": append([]byte{0x01, 0x20}, honest...),
 	}
 	for name, scriptSig := range cases {
 		got, err := SecretFromScriptSig(scriptSig, hash)
