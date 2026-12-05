@@ -221,6 +221,9 @@ func run(ctx context.Context, cfg runConfig) error {
 	}
 	selector := utxo.NewCoinSelector(spent)
 
+	// The payees of the batch being built, set before each Build or Process:
+	// the selector holds a selection to what that batch carries.
+	building := cfg.batchSize
 	engine := &withdraw.Engine{
 		Store: store, Spent: spent, Broadcaster: node, Network: network,
 		Confirmer:             withdraw.RPCConfirmer{Client: node},
@@ -257,7 +260,7 @@ func run(ctx context.Context, cfg runConfig) error {
 			}
 			// The batch builder refuses a batch over tx.MaxTxLaneWeight and
 			// the intent would fail; stopped here, the batch stays Created.
-			if err := batchFits(len(selected), cfg.batchSize); err != nil {
+			if err := batchFits(len(selected), building); err != nil {
 				return nil, err
 			}
 			// The node must still have every input; it also drops a block
@@ -328,6 +331,7 @@ func run(ctx context.Context, cfg runConfig) error {
 	if cfg.dryRun {
 		logger.Info("dry run: every batch is built and signed; nothing is written and nothing is sent")
 		for _, b := range run {
+			building = b.payees
 			if err := engine.Build(ctx, b.intent); err != nil {
 				return fmt.Errorf("build %s: %w", b.id, err)
 			}
@@ -357,6 +361,7 @@ func run(ctx context.Context, cfg runConfig) error {
 			return fmt.Errorf("stopped before batch %d of %d: %w", i+1, len(run), err)
 		}
 		log := logger.With("batch", b.id, "payees", b.payees, "shors", b.intent.Amount)
+		building = b.payees
 		intent, err := engine.Process(ctx, b.id)
 		if err != nil {
 			// Created: nothing was built; the next run builds it. Built: the
@@ -434,7 +439,7 @@ func inputsUnderBound(payees int) int {
 // payees carries under tx.MaxTxLaneWeight.
 func batchFits(inputs, payees int) error {
 	if most := inputsUnderBound(payees); inputs > most {
-		return fmt.Errorf("%w: the batch needs %d inputs and a batch of %d payees carries %d under tx.MaxTxLaneWeight: consolidate the pool address (examples/consolidate) or run with a smaller -batch-size",
+		return fmt.Errorf("%w: the batch needs %d inputs and a batch of %d payees carries %d under tx.MaxTxLaneWeight: consolidate the pool address (examples/consolidate) and run the same command again",
 			rpc.ErrTransient, inputs, payees, most)
 	}
 	return nil

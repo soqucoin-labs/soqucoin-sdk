@@ -6,14 +6,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
+	"github.com/soqucoin-labs/soqucoin-sdk/keys"
 	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 	"github.com/soqucoin-labs/soqucoin-sdk/utxo"
+	"github.com/soqucoin-labs/soqucoin-sdk/withdraw"
 )
 
 // splitCoins pays n outputs of each to the hot address from one mature
@@ -171,4 +178,83 @@ func TestTheBuilderReturnsWhatADefaultProducerMines(t *testing.T) {
 		}
 	}
 	t.Logf("%d inputs: %d WU in the lane, mined in the peer's next block with the 23 payments", len(selected), 4*capped.VSize())
+}
+
+// examples/pool_payout holds a selection to what the batch being built
+// carries under tx.MaxTxLaneWeight, as a dry run shows. The pool holds six
+// block rewards of 500,000 SOQ and every run below needs four of them, with
+// -batch-size 500. A batch of 20 payees carries 25 inputs and is built. A
+// batch of 500 carries 3, so the command stops before the builder, with the
+// batch left to the same command line after a consolidation.
+func TestPoolPayoutHoldsTheSelectionToTheBatchBeingBuilt(t *testing.T) {
+	n := startNode(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	keystore := filepath.Join(dir, "keystore.enc")
+	m := keys.NewManager(keystore, "harness")
+	if err := m.LoadOrCreate(); err != nil {
+		t.Fatal(err)
+	}
+	kp, err := keys.GenerateKeyForNetwork(types.Regtest.HRP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ImportPrivateKey(kp.PrivateKey, kp.PublicKey, kp.Address); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	pool := kp.Address
+	_, other := newKey(t)
+	n.mine(pool, 6)
+	n.mine(other, int(types.Regtest.CoinbaseMaturity)+5)
+	scan := newScanner(n, pool)
+	if err := scan.RefreshAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	idx := newFakeIndexer(t, scan, pool)
+	bin := filepath.Join(dir, "pool_payout")
+	build := exec.Command("go", "build", "-o", bin, "./examples/pool_payout")
+	build.Dir = ".."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the command: %v\n%s", err, out)
+	}
+	dryRun := func(name string, payees int, each int64) (string, error) {
+		t.Helper()
+		ps := batchPayees(t, payees)
+		for i := range ps {
+			ps[i].Amount = each
+		}
+		data, err := json.Marshal(ps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, name+".json")
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		state := filepath.Join(dir, name)
+		if err := os.Mkdir(state, 0700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bin,
+			"-rpc-url", "http://127.0.0.1:"+strconv.Itoa(n.port), "-rpc-user", "it",
+			"-electrumx", idx.addr(), "-keystore", keystore, "-pool-address", pool,
+			"-state-dir", state, "-payouts", file, "-run-id", name, "-batch-size", "500",
+			"-min-confirmations", strconv.FormatInt(types.Regtest.CoinbaseMaturity, 10), "-regtest", "-dry-run")
+		cmd.Env = append(os.Environ(), "SOQ_KEYSTORE_PASSPHRASE=harness", "SOQ_RPC_PASSWORD=it")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	out, err := dryRun("short", 20, 80_000*types.ShorsPerSOQ)
+	if err != nil || !strings.Contains(out, "would broadcast") || !strings.Contains(out, "inputs=4") {
+		t.Fatalf("20 payees needing 4 inputs, -batch-size 500: %v\n%s", err, out)
+	}
+	out, err = dryRun("full", withdraw.MaxBatchPayees, 3_500*types.ShorsPerSOQ)
+	if err == nil || !strings.Contains(out, "needs 4 inputs and a batch of 500 payees carries 3") || !strings.Contains(out, "run the same command again") {
+		t.Fatalf("500 payees needing 4 inputs: %v\n%s", err, out)
+	}
+	t.Logf("500 payees needing 4 inputs stop before the builder:\n%s", out)
 }
