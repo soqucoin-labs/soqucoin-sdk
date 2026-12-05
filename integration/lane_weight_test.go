@@ -183,7 +183,7 @@ func TestTheBuilderReturnsWhatADefaultProducerMines(t *testing.T) {
 // examples/pool_payout holds a selection to what the batch being built
 // carries under tx.MaxTxLaneWeight, as a dry run shows. The pool holds six
 // block rewards of 500,000 SOQ and every run below needs four of them, with
-// -batch-size 500. A batch of 20 payees carries 25 inputs and is built. A
+// -batch-size 500. A batch of 20 payees carries 24 inputs and is built. A
 // batch of 500 carries 3, so the command stops before the builder, with the
 // batch left to the same command line after a consolidation.
 func TestPoolPayoutHoldsTheSelectionToTheBatchBeingBuilt(t *testing.T) {
