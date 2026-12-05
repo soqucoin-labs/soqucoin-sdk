@@ -662,9 +662,11 @@ Reporters are credited in release notes with their permission.
 
 ## Releases and supply chain
 
-- **Dependencies.** Three direct, two of them linked into the library:
-  [Cloudflare CIRCL](https://github.com/cloudflare/circl) for ML-DSA-44 and `golang.org/x/crypto`
-  for the keystore's Argon2id and the RIPEMD-160 of the other chains' script hashes. The third,
+- **Dependencies.** Four direct, three of them linked into the library:
+  [Cloudflare CIRCL](https://github.com/cloudflare/circl) for ML-DSA-44, `golang.org/x/crypto` for
+  the keystore's Argon2id and the RIPEMD-160 of the other chains' script hashes, and
+  `github.com/decred/dcrd/dcrec/secp256k1/v4` (ISC licence) for the other chains' secp256k1
+  signatures, imported by `otherchain/` alone, a rule the linter holds. The fourth,
   `go.uber.org/goleak`, is imported only by a test (`electrumx/leak_test.go`). No `replace` directives, no
   vendored code; `go mod verify` is clean. CI runs `govulncheck` on the symbols this module calls and
   `gitleaks` over the full history on every push, and Dependabot proposes updates weekly. GitHub

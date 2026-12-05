@@ -1,0 +1,47 @@
+name: Other chain regtest
+# The run of record for the other chain's leg of a swap: the regtest cases in
+# integration/otherchain against the official Linux releases of Bitcoin Core,
+# Litecoin Core and Dogecoin Core. Every pull request that touches the package
+# runs it, whatever branch it targets, so a pull request stacked on another
+# runs it too.
+on:
+  pull_request:
+    paths:
+      - 'otherchain/**'
+      - 'integration/otherchain/**'
+      - 'scripts/integration/otherchain-nodes.sh'
+      - '.github/workflows/otherchain-regtest.yml'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+jobs:
+  regtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Each tarball is checked against its release's SHA256SUMS, and that
+      # file against signatures by keys pinned by fingerprint in the script.
+      - name: Fetch and check the three nodes
+        run: scripts/integration/otherchain-nodes.sh "$RUNNER_TEMP/nodes" >> "$GITHUB_ENV"
+
+      # A chain whose binary is missing is skipped by the cases; here a skip
+      # fails the job, so no chain can drop out of the run unnoticed.
+      - name: Regtest cases
+        run: |
+          set -o pipefail
+          go test -tags integration -count=1 -v -timeout 40m ./integration/otherchain/ | tee "$RUNNER_TEMP/regtest.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/regtest.log"; then
+            echo "a chain was skipped"
+            exit 1
+          fi

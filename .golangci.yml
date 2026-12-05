@@ -23,8 +23,29 @@ linters:
     - gosec
     - bodyclose
     - rowserrcheck
+    - depguard     # the import rules below
 
   settings:
+    depguard:
+      rules:
+        # The secp256k1 curve module signs the other chain's leg of a swap
+        # (Bitcoin, Litecoin, Dogecoin). No SOQ key, address, transaction or
+        # signer may reach it: SOQ signs with ML-DSA-44. Only the files of
+        # otherchain/ import it.
+        curve-module-outside-otherchain:
+          files:
+            - "$all"
+            - "!**/otherchain/*.go"
+          deny:
+            - pkg: github.com/decred/dcrd/dcrec/secp256k1
+              desc: imported by otherchain/ alone
+        # The glob above also matches integration/otherchain; this closes it.
+        curve-module-in-the-harness:
+          files:
+            - "**/integration/**"
+          deny:
+            - pkg: github.com/decred/dcrd/dcrec/secp256k1
+              desc: imported by otherchain/ alone
     govet:
       enable:
         - nilness  # a nil dereference the type system permits and the flow forbids
