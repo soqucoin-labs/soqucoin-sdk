@@ -370,7 +370,7 @@ func TestBuildersRefuseBeforeTheSignerIsAsked(t *testing.T) {
 			return err
 		}, tx.ErrInsufficientFunds},
 		{"claim, value one shor under the fee and the floor", func(s tx.Signer) error {
-			_, err := BuildClaim(w.p, small(fee+tx.DustThreshold-1), w.preimage, w.payee.addr, testFeeRate, s, w.payee.addr)
+			_, err := BuildClaim(w.p, small(fee+tx.SoftDustLimit-1), w.preimage, w.payee.addr, testFeeRate, s, w.payee.addr)
 			return err
 		}, tx.ErrBelowDust},
 		{"claim, value 0", func(s tx.Signer) error {
@@ -398,10 +398,10 @@ func TestBuildersRefuseBeforeTheSignerIsAsked(t *testing.T) {
 		t.Errorf("a transaction id that is not hex: %v, %d signatures", err, s.signs)
 	}
 
-	// The floor itself is accepted: the value that leaves exactly the relay
-	// floor after the fee.
-	if tr, err := BuildClaim(w.p, small(fee+tx.DustThreshold), w.preimage, w.payee.addr, testFeeRate, w.m, w.payee.addr); err != nil || tr.Outputs[0].Value != tx.DustThreshold {
-		t.Errorf("a value that leaves the relay floor: %v", err)
+	// The floor itself is accepted: the value that leaves exactly
+	// tx.SoftDustLimit after the fee.
+	if tr, err := BuildClaim(w.p, small(fee+tx.SoftDustLimit), w.preimage, w.payee.addr, testFeeRate, w.m, w.payee.addr); err != nil || tr.Outputs[0].Value != tx.SoftDustLimit {
+		t.Errorf("a value that leaves the floor: %v", err)
 	}
 }
 

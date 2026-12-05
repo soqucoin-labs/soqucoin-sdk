@@ -242,15 +242,15 @@ func run(ctx context.Context, cfg config) error {
 		return fmt.Errorf("destination address: %w", err)
 	}
 	// The set as a whole must also cover the transaction's base bytes and
-	// leave an output at or above the relay floor, or the builder refuses it;
+	// leave an output at or above tx.MinPaymentValue, or the builder refuses it;
 	// for a scheduled run that is "nothing to consolidate", not a failure.
 	var in int64
 	for _, u := range verified {
 		in += u.Value
 	}
 	base := (int64(tx.TxOverheadWeight+tx.EstimatedOutputWeight)+3)/4 + tx.FeeMarginVBytes
-	if in <= perInput*int64(len(verified))+base*feeRate+tx.MinOutputValue(destSPK) {
-		logger.Info("nothing to consolidate: the outputs do not cover the fee and the relay floor", "count", len(verified), "total_soq", soq(in))
+	if in <= perInput*int64(len(verified))+base*feeRate+tx.MinPaymentValue(destSPK) {
+		logger.Info("nothing to consolidate: the outputs do not cover the fee and the smallest output the builder makes", "count", len(verified), "total_soq", soq(in))
 		return nil
 	}
 
