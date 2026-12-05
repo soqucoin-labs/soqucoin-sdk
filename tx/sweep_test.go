@@ -72,7 +72,7 @@ func TestSweepRefusals(t *testing.T) {
 		{"no inputs", nil, 1000, ErrInsufficientFunds},
 		{"worth exactly the fee", []types.UTXO{realUTXO(t, 0x10, 0, fee)}, 1000, ErrInsufficientFunds},
 		{"worth less than the fee", []types.UTXO{realUTXO(t, 0x10, 0, fee-1)}, 1000, ErrInsufficientFunds},
-		{"remainder under the relay floor", []types.UTXO{realUTXO(t, 0x10, 0, fee+MinOutputValue(dest)-1)}, 1000, ErrBelowDust},
+		{"remainder under the floor", []types.UTXO{realUTXO(t, 0x10, 0, fee+MinPaymentValue(dest)-1)}, 1000, ErrBelowDust},
 		{"zero rate", one, 0, ErrInvalidAmount},
 		{"rate above the cap", one, MaxFeeRateShorsPerVB + 1, ErrFeeTooHigh},
 		// The fee product wraps at this rate; the rate bound is checked first.
@@ -100,7 +100,7 @@ func TestSweepRefusals(t *testing.T) {
 	}
 
 	// The remainder exactly at the floor is accepted.
-	if _, err := BuildSweepTransaction([]types.UTXO{realUTXO(t, 0x10, 0, fee+MinOutputValue(dest))}, dest, 1000); err != nil {
+	if _, err := BuildSweepTransaction([]types.UTXO{realUTXO(t, 0x10, 0, fee+MinPaymentValue(dest))}, dest, 1000); err != nil {
 		t.Errorf("remainder at the floor refused: %v", err)
 	}
 

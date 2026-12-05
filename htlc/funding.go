@@ -40,9 +40,10 @@ func MinDepth(amount int64) int64 {
 // Refused: parameters Validate refuses; a change address that is not a
 // payment address (ErrDestination) or is of another network than the first
 // input (ErrNetwork); and what tx.BuildSendTransaction refuses, among it
-// inputs of more than one network, an amount below the relay floor of the
+// inputs of more than one network, an amount below tx.MinPaymentValue of the
 // output, a fee outside the limits of package tx and inputs worth less than
-// the amount and the fee.
+// the amount and the fee. A remainder below tx.MinPaymentValue of the change
+// script is left to the fee, as there.
 //
 // The function builds in every state of the chain, as Params.OutputScript
 // does, and cannot see whether the node runs the contract's script yet. Fund

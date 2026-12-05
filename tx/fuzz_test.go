@@ -47,7 +47,7 @@ func FuzzWeightMatchesSerialization(f *testing.F) {
 // FuzzBuildSendNeverPanicsAndNeverOverpays: whatever amounts and fee rate a
 // caller passes, BuildSendTransaction either refuses with a typed error or
 // produces a transaction whose outputs plus fee equal its inputs exactly, with
-// every output at or above the node's floor and the fee within the caps.
+// every output at or above MinPaymentValue and the fee within the caps.
 func FuzzBuildSendNeverPanicsAndNeverOverpays(f *testing.F) {
 	f.Add(int64(5_000_000_000), int64(1_000_000_000), int64(1000))
 	f.Add(int64(300_000), int64(279_500), int64(1000))
@@ -62,8 +62,8 @@ func FuzzBuildSendNeverPanicsAndNeverOverpays(f *testing.F) {
 		}
 		var outSum int64
 		for _, o := range tr.Outputs {
-			if o.Value < MinOutputValue(o.ScriptPubKey) {
-				t.Fatalf("output below the node's floor emitted: %d", o.Value)
+			if o.Value < MinPaymentValue(o.ScriptPubKey) {
+				t.Fatalf("output below MinPaymentValue emitted: %d", o.Value)
 			}
 			outSum += o.Value
 		}

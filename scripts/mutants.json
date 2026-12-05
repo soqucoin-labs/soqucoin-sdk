@@ -501,8 +501,8 @@
       "file": "tx/builder.go",
       "package": "./tx",
       "test": "TestUSDSOQBuildersCapFees",
-      "find": "\tfee := tx.EstimateFee(feeRate)\n\ttx.Outputs = nil\n\tif err := checkFee(fee, feeRate); err != nil {\n\t\treturn nil, err\n\t}\n\n\t// Validate USDSOQ balance",
-      "replace": "\tfee := tx.EstimateFee(feeRate)\n\ttx.Outputs = nil\n\n\t// Validate USDSOQ balance",
+      "find": "usdsoqChangeScriptPubKey)\n\t}\n\n\tfee += softDustFee(tx.Outputs)\n\tif err := checkFee(fee, feeRate); err != nil {\n\t\treturn nil, err\n\t}\n",
+      "replace": "usdsoqChangeScriptPubKey)\n\t}\n\n\tfee += softDustFee(tx.Outputs)\n",
       "why": "checkFee is what refuses a rate above MaxFeeRateShorsPerVB and a fee above MaxFeeShors. Without it a fee-rate typo is paid, and docs/SECURITY.md tells the reader the builders cap both."
     },
     {
@@ -2400,9 +2400,9 @@
       "file": "withdraw/engine.go",
       "package": "./withdraw",
       "test": "TestSubmitBatchRefusesAndRecordsNothing",
-      "find": "if floor := tx.MinOutputValue(script); p.Amount < floor {",
-      "replace": "if floor := tx.MinOutputValue(script); p.Amount < floor-1 {",
-      "why": "An amount one shor under the relay floor is recorded, the builder refuses it, and the whole batch fails for one payee the submission should have named."
+      "find": "if floor := tx.MinPaymentValue(script); p.Amount < floor {",
+      "replace": "if floor := tx.MinPaymentValue(script); p.Amount < floor-1 {",
+      "why": "An amount one shor under tx.MinPaymentValue is recorded, the builder refuses it, and the whole batch fails for one payee the submission should have named."
     },
     {
       "id": "withdraw-batch-total-unchecked",
@@ -2507,10 +2507,10 @@
       "id": "tx-batch-floor-off-by-one",
       "file": "tx/batch.go",
       "package": "./tx",
-      "test": "TestBatchRefusals",
-      "find": "if floor := MinOutputValue(o.ScriptPubKey); o.Value < floor {",
-      "replace": "if floor := MinOutputValue(o.ScriptPubKey); o.Value < floor-1 {",
-      "why": "An output one shor under the relay floor makes the whole transaction non-standard, and no payee in it is paid."
+      "test": "TestBatchHoldsEveryPayeeToThePaymentFloor",
+      "find": "if floor := MinPaymentValue(o.ScriptPubKey); o.Value < floor {",
+      "replace": "if floor := MinPaymentValue(o.ScriptPubKey); o.Value < floor-1 {",
+      "why": "For an output one shor under the soft dust limit a peer asks that limit more in fee, which the fee by size need not cover. A batch whose fee is short enters the sender's node and no other, and no payee in it is paid."
     },
     {
       "id": "tx-batch-cap-off-by-one",
@@ -2553,8 +2553,8 @@
       "file": "tx/batch.go",
       "package": "./tx",
       "test": "TestBatchChangeAtTheRelayFloor",
-      "find": "\tif change >= MinOutputValue(changeScriptPubKey) {",
-      "replace": "\tif change > MinOutputValue(changeScriptPubKey) {",
+      "find": "\tif change >= MinPaymentValue(changeScriptPubKey) {",
+      "replace": "\tif change > MinPaymentValue(changeScriptPubKey) {",
       "why": "A remainder exactly at the floor is a spendable output; folding it into the fee gives it away."
     },
     {
@@ -2762,24 +2762,24 @@
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
       "find": "\tif t.Amount < MinAmount {",
       "replace": "\tif false && t.Amount < MinAmount {",
-      "why": "An output below MinAmount is funded and then spent by no claim of the package: the claim would leave its one output below the relay floor. A refund takes it back from 418,500 shors up."
+      "why": "An output below MinAmount is funded and then spent by no claim of the package at the recommended fee rate: the claim would leave its one output below tx.SoftDustLimit. A refund at that rate takes it back from 2,390,000 shors up."
     },
     {
       "id": "htlc-min-amount-one-shor-low",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 419_300",
-      "replace": "const MinAmount = 419_299",
-      "why": "MinAmount is the least value BuildClaim takes at the least relay fee rate. One shor lower, the terms pass an amount whose claim the builder refuses."
+      "find": "const MinAmount = 2_399_000",
+      "replace": "const MinAmount = 2_398_999",
+      "why": "MinAmount is the least value BuildClaim takes at the recommended fee rate. One shor lower, the terms pass an amount whose claim the builder refuses at a lock height from 8,388,608."
     },
     {
       "id": "htlc-min-amount-one-shor-high",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 419_300",
-      "replace": "const MinAmount = 419_301",
+      "find": "const MinAmount = 2_399_000",
+      "replace": "const MinAmount = 2_399_001",
       "why": "The constant is pinned from both sides: one shor higher, the terms refuse an amount a claim can spend."
     },
     {
@@ -3195,6 +3195,240 @@
       "find": ". If the other chain already shows the secret, there is nothing to keep private: send those bytes at once with the node's sendrawtransaction\", err, t.TxID(), path)",
       "replace": "\", err, t.TxID(), path)",
       "why": "A payee whose secret the other chain already shows loses the output when it leaves the recorded claim unsent. The text for a claim held back says what that party does."
+    },
+    {
+      "id": "tx-send-payee-held-to-the-per-byte-floor",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildSendHoldsThePayeeToThePaymentFloor",
+      "find": "if floor := MinPaymentValue(recipientScriptPubKey); amount < floor {",
+      "replace": "if floor := MinOutputValue(recipientScriptPubKey); amount < floor {",
+      "why": "A payee amount from the per-byte floor up to the soft dust limit is an output a peer asks the soft dust limit more in fee for. The fee by size of a one-input payment at the recommended rate does not cover it, and such a transaction enters the sender's node and no other."
+    },
+    {
+      "id": "tx-send-payee-floor-off-by-one",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildSendHoldsThePayeeToThePaymentFloor",
+      "find": "if floor := MinPaymentValue(recipientScriptPubKey); amount < floor {",
+      "replace": "if floor := MinPaymentValue(recipientScriptPubKey); amount < floor-1 {",
+      "why": "A payee amount one shor under MinPaymentValue is below the soft dust limit, and a peer asks that limit more in fee for it."
+    },
+    {
+      "id": "tx-send-change-held-to-the-per-byte-floor",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildSendFoldsARemainderBelowThePaymentFloor",
+      "find": "\tif change >= MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t}\n",
+      "replace": "\tif change >= MinOutputValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t}\n",
+      "why": "Change from the per-byte floor up to the soft dust limit is an output a peer asks the soft dust limit more in fee for. The fee by size of a one-input payment at the recommended rate does not cover it, and such a transaction enters the sender's node and no other."
+    },
+    {
+      "id": "tx-send-change-floor-off-by-one",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildSendFoldsARemainderBelowThePaymentFloor",
+      "find": "\tif change >= MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t}\n",
+      "replace": "\tif change > MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t}\n",
+      "why": "A remainder exactly at the floor is a spendable output that no peer asks more fee for; folding it into the fee gives it away."
+    },
+    {
+      "id": "tx-send-fee-limit-checked-after-the-fold",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestTheFeeLimitIsCheckedBeforeARemainderIsFolded",
+      "find": "\tif change >= MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t}\n",
+      "replace": "\tif change >= MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t} else if err := checkFee(fee+change, feeRate); err != nil {\n\t\treturn nil, err\n\t}\n",
+      "why": "The fee limits are checked on the fee by size. Checked on the fee with the remainder in it, a payment passes or fails by a remainder its caller cannot predict."
+    },
+    {
+      "id": "tx-sweep-output-held-to-the-per-byte-floor",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestSweepHoldsItsOutputToThePaymentFloor",
+      "find": "if floor := MinPaymentValue(destinationScriptPubKey); amount < floor {",
+      "replace": "if floor := MinOutputValue(destinationScriptPubKey); amount < floor {",
+      "why": "A sweep whose one output lies from the per-byte floor up to the soft dust limit makes an output a peer asks the soft dust limit more in fee for. The fee by size of a one-input sweep at the recommended rate does not cover it, and such a transaction enters the sender's node and no other."
+    },
+    {
+      "id": "tx-sweep-floor-off-by-one",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestSweepHoldsItsOutputToThePaymentFloor",
+      "find": "if floor := MinPaymentValue(destinationScriptPubKey); amount < floor {",
+      "replace": "if floor := MinPaymentValue(destinationScriptPubKey); amount < floor-1 {",
+      "why": "A sweep that leaves one shor under MinPaymentValue has an output below the soft dust limit, and a peer asks that limit more in fee for it."
+    },
+    {
+      "id": "tx-batch-payee-held-to-the-per-byte-floor",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchHoldsEveryPayeeToThePaymentFloor",
+      "find": "if floor := MinPaymentValue(o.ScriptPubKey); o.Value < floor {",
+      "replace": "if floor := MinOutputValue(o.ScriptPubKey); o.Value < floor {",
+      "why": "A batch payee from the per-byte floor up to the soft dust limit is an output a peer asks the soft dust limit more in fee for, once for each such payee. The fee by size need not cover it, and a batch whose fee is short enters the sender's node and no other."
+    },
+    {
+      "id": "tx-batch-change-held-to-the-per-byte-floor",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBatchFoldsARemainderBelowThePaymentFloor",
+      "find": "\tif change >= MinPaymentValue(changeScriptPubKey) {",
+      "replace": "\tif change >= MinOutputValue(changeScriptPubKey) {",
+      "why": "Batch change from the per-byte floor up to the soft dust limit is an output a peer asks the soft dust limit more in fee for. The fee by size need not cover it, and a batch whose fee is short enters the sender's node and no other."
+    },
+    {
+      "id": "tx-batch-fee-limit-checked-after-the-fold",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestTheFeeLimitIsCheckedBeforeARemainderIsFolded",
+      "find": "\tif change >= MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t}\n\treturn tx, nil",
+      "replace": "\tif change >= MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t} else if err := checkFee(fee+change, feeRate); err != nil {\n\t\treturn nil, err\n\t}\n\treturn tx, nil",
+      "why": "The fee limits of a batch are checked on the fee by size. Checked on the fee with the remainder in it, a batch passes or fails by a remainder its caller cannot predict."
+    },
+    {
+      "id": "tx-mint-soq-change-held-to-the-per-byte-floor",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersFoldSOQChangeBelowThePaymentFloor",
+      "find": "\tif change >= MinPaymentValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t} else {",
+      "replace": "\tif change >= MinOutputValue(changeScriptPubKey) {\n\t\ttx.AddOutput(change, changeScriptPubKey)\n\t} else {",
+      "why": "SOQ change of a mint from the per-byte floor up to the soft dust limit is one more output a peer asks that limit in fee for."
+    },
+    {
+      "id": "tx-send-usdsoq-soq-change-held-to-the-per-byte-floor",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersFoldSOQChangeBelowThePaymentFloor",
+      "find": "if soqChange >= MinPaymentValue(soqChangeScriptPubKey) {",
+      "replace": "if soqChange >= MinOutputValue(soqChangeScriptPubKey) {",
+      "why": "SOQ change of an asset transfer from the per-byte floor up to the soft dust limit is one more output a peer asks that limit in fee for."
+    },
+    {
+      "id": "tx-usdsoq-asset-change-held-to-the-payment-floor",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQAssetOutputsAreNotHeldToThePaymentFloor",
+      "find": "if usdsoqChange >= MinOutputValue(usdsoqChangeScriptPubKey) {",
+      "replace": "if usdsoqChange >= MinPaymentValue(usdsoqChangeScriptPubKey) {",
+      "why": "Asset change is counted in the asset's units and is no fee when it is left out. Held to the payment floor, asset change below 1,000,000 units leaves the transaction, and the node refuses a transaction that does not conserve the asset."
+    },
+    {
+      "id": "tx-usdsoq-mint-soft-dust-fee-not-paid",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersPayTheSoftDustFeeForEveryOutputAPeerCounts",
+      "find": "\ttx.AddOutputWitnessV5(authorityPKHash)\n\n\tfee += softDustFee(tx.Outputs)\n",
+      "replace": "\ttx.AddOutputWitnessV5(authorityPKHash)\n\n",
+      "why": "The mint's authority marker has value 0 and a spendable script, so a peer asks SoftDustLimit more fee for it on every mint, and for an amount below 1,000,000 units. A mint priced by size alone enters the sender's node and no peer relays it."
+    },
+    {
+      "id": "tx-usdsoq-send-soft-dust-fee-not-paid",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersPayTheSoftDustFeeForEveryOutputAPeerCounts",
+      "find": "usdsoqChangeScriptPubKey)\n\t}\n\n\tfee += softDustFee(tx.Outputs)\n",
+      "replace": "usdsoqChangeScriptPubKey)\n\t}\n\n",
+      "why": "A peer asks SoftDustLimit more fee for an asset amount or asset change below 1,000,000 units. A transfer priced by size alone enters the sender's node and no peer relays it."
+    },
+    {
+      "id": "tx-soft-dust-fee-counts-an-output-at-the-limit",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersPayTheSoftDustFeeForEveryOutputAPeerCounts",
+      "find": "\t\tif o.Value < SoftDustLimit {\n\t\t\tfee += SoftDustLimit",
+      "replace": "\t\tif o.Value <= SoftDustLimit {\n\t\t\tfee += SoftDustLimit",
+      "why": "The node counts an output below the limit, not at it (CTxOut::IsDust). Counting one at 1,000,000 charges a mint of exactly 1,000,000 units 0.01 SOQ it does not owe."
+    },
+    {
+      "id": "tx-min-payment-value-ignores-the-per-byte-floor",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestALongScriptIsHeldToItsPerByteFloor",
+      "find": "\treturn max(SoftDustLimit, MinOutputValue(scriptPubKey))",
+      "replace": "\treturn SoftDustLimit",
+      "why": "A script of 145 bytes or more has a per-byte floor above the soft dust limit, and an output below that floor is non-standard: no node takes the transaction."
+    },
+    {
+      "id": "tx-min-payment-value-ignores-the-soft-dust-limit",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestMinPaymentValueIsTheLargerOfTheTwoFloors",
+      "find": "\treturn max(SoftDustLimit, MinOutputValue(scriptPubKey))",
+      "replace": "\treturn MinOutputValue(scriptPubKey)",
+      "why": "For an address the per-byte floor is 279,500 shors, and a peer asks the soft dust limit more in fee for an output below 1,000,000."
+    },
+    {
+      "id": "tx-soft-dust-limit-one-shor-low",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestMinPaymentValueIsTheLargerOfTheTwoFloors",
+      "find": "SoftDustLimit int64 = 1_000_000",
+      "replace": "SoftDustLimit int64 = 999_999",
+      "why": "The constant is the node's DEFAULT_DUST_LIMIT. One shor lower, the builders make an output of 999,999 shors, for which a peer asks 1,000,000 more in fee."
+    },
+    {
+      "id": "tx-soft-dust-limit-one-shor-high",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestMinPaymentValueIsTheLargerOfTheTwoFloors",
+      "find": "SoftDustLimit int64 = 1_000_000",
+      "replace": "SoftDustLimit int64 = 1_000_001",
+      "why": "The constant is pinned from both sides: one shor higher, the builders refuse an amount of exactly 0.01 SOQ, which every node takes."
+    },
+    {
+      "id": "withdraw-batch-payee-held-to-the-per-byte-floor",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestSubmitBatchHoldsEveryPayeeToThePaymentFloor",
+      "find": "if floor := tx.MinPaymentValue(script); p.Amount < floor {",
+      "replace": "if floor := tx.MinOutputValue(script); p.Amount < floor {",
+      "why": "A payee from the per-byte floor up to the soft dust limit is recorded, the builder refuses it, and the whole batch fails for one payee the submission should have named."
+    },
+    {
+      "id": "withdraw-stored-batch-held-to-the-per-byte-floor",
+      "file": "withdraw/engine.go",
+      "package": "./withdraw",
+      "test": "TestBuildHoldsAStoredBatchToThePaymentFloor",
+      "find": "if floor := tx.MinPaymentValue(script); p.Amount < floor {",
+      "replace": "if floor := tx.MinOutputValue(script); p.Amount < floor {",
+      "why": "A stored batch that names a payee below tx.MinPaymentValue, recorded by an engine that held payees to a lower floor, has inputs selected and reserved for it before the builder refuses it."
+    },
+    {
+      "id": "htlc-spend-output-held-to-the-per-byte-floor",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestASpendHoldsItsOutputToThePaymentFloor",
+      "find": "if floor := tx.MinPaymentValue(payScript); value < floor {",
+      "replace": "if floor := tx.MinOutputValue(payScript); value < floor {",
+      "why": "A claim or a refund is built by one rule with every other output of the SDK: its output is held to tx.MinPaymentValue, and a spend that leaves less is refused before the signer is asked."
+    },
+    {
+      "id": "htlc-spend-floor-off-by-one",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestASpendHoldsItsOutputToThePaymentFloor",
+      "find": "if floor := tx.MinPaymentValue(payScript); value < floor {",
+      "replace": "if floor := tx.MinPaymentValue(payScript); value < floor-1 {",
+      "why": "A spend that leaves one shor under the floor has an output below the soft dust limit."
+    },
+    {
+      "id": "htlc-spend-at-the-floor-refused",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestASpendHoldsItsOutputToThePaymentFloor",
+      "find": "if floor := tx.MinPaymentValue(payScript); value < floor {",
+      "replace": "if floor := tx.MinPaymentValue(payScript); value <= floor {",
+      "why": "A claim of MinAmount at the recommended fee rate leaves exactly the floor. Refused there, the smallest contract the terms take has no claim at that rate."
+    },
+    {
+      "id": "withdraw-stored-payment-held-to-the-per-byte-floor",
+      "file": "tx/builder.go",
+      "package": "./withdraw",
+      "test": "TestBuildFailsAStoredPaymentBelowThePaymentFloor",
+      "find": "if floor := MinPaymentValue(recipientScriptPubKey); amount < floor {",
+      "replace": "if floor := MinOutputValue(recipientScriptPubKey); amount < floor {",
+      "why": "Submit holds the amount of a payment to no floor, so the builder's check is the only one. Without it a stored payment from the per-byte floor up to the soft dust limit is built and sent with an output a peer asks the soft dust limit more in fee for."
     },
     {
       "id": "electrumx-bounded-list-shorter-than-the-count-accepted",
@@ -3736,6 +3970,60 @@
       "find": "\t\tcase op >= 1 && op < opPushData1:\n",
       "replace": "\t\tcase op > 1 && op < opPushData1:\n",
       "why": "Anyone can put a one-byte push in front of a claim before it confirms. Passed over, its data byte is read as an opcode, and the reader reports a malformed script or no secret while the secret is on the chain."
+    },
+    {
+      "id": "tx-usdsoq-mint-amount-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetAmountOutsideTheRange",
+      "find": "len(authorityPKHash))\n\t}\n\tif err := checkAmount(amount); err != nil {",
+      "replace": "len(authorityPKHash))\n\t}\n\tif err := checkAmount(1); err != nil {",
+      "why": "A mint of 0 or a negative amount builds a transaction no node accepts, and one above MaxMoney is refused only by the node. docs/SECURITY.md tells the reader the builders refuse an amount outside 0 < v <= MaxMoney with ErrInvalidAmount."
+    },
+    {
+      "id": "tx-usdsoq-send-amount-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetAmountOutsideTheRange",
+      "find": "requireSameNetwork(usdsoqInputs, soqInputs); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkAmount(amount); err != nil {",
+      "replace": "requireSameNetwork(usdsoqInputs, soqInputs); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkAmount(1); err != nil {",
+      "why": "A transfer of 0 or a negative amount builds a transaction no node accepts, and one above MaxMoney is refused as insufficient USDSOQ rather than as an invalid amount. docs/SECURITY.md tells the reader the builders refuse an amount outside 0 < v <= MaxMoney with ErrInvalidAmount."
+    },
+    {
+      "id": "tx-usdsoq-mint-recipient-script-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetScriptThatIsNotV7",
+      "find": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkUSDSOQScript(recipientScriptPubKey); err != nil {\n\t\treturn nil, err\n\t}\n\n\ttx := NewTransaction()\n\n\t// Add inputs (SOQ UTXOs for fee payment)",
+      "replace": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := error(nil); err != nil {\n\t\treturn nil, err\n\t}\n\n\ttx := NewTransaction()\n\n\t// Add inputs (SOQ UTXOs for fee payment)",
+      "why": "AddOutputUSDSOQ panics on a script that is not OP_7 <32>. Without the check a mint to a caller's P2WPKH script panics in the library, whatever the funds and the rate, instead of returning an error."
+    },
+    {
+      "id": "tx-usdsoq-send-recipient-script-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetScriptThatIsNotV7",
+      "find": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkUSDSOQScript(recipientScriptPubKey); err != nil {\n\t\treturn nil, err\n\t}\n\ttx := NewTransaction()\n\n\t// Add USDSOQ inputs",
+      "replace": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := error(nil); err != nil {\n\t\treturn nil, err\n\t}\n\ttx := NewTransaction()\n\n\t// Add USDSOQ inputs",
+      "why": "AddOutputUSDSOQ panics on a script that is not OP_7 <32>. Without the check a transfer to a caller's P2WPKH script panics in the library, whatever the funds and the rate, instead of returning an error."
+    },
+    {
+      "id": "tx-usdsoq-send-asset-change-script-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetScriptThatIsNotV7",
+      "find": "\t\tif err := checkUSDSOQScript(usdsoqChangeScriptPubKey); err != nil {",
+      "replace": "\t\tif err := error(nil); err != nil {",
+      "why": "AddOutputUSDSOQ panics on a script that is not OP_7 <32>. Without the check a transfer whose asset change goes to a caller's P2WPKH script panics in the library instead of returning an error."
+    },
+    {
+      "id": "breaker-counts-a-non-v7-usdsoq-script-as-systemic",
+      "file": "resilience/circuit_breaker.go",
+      "package": "./resilience",
+      "test": "TestRecordResultIgnoresPerRequestErrors",
+      "find": "\ttx.ErrNotUSDSOQScript,\n",
+      "replace": "",
+      "why": "A USDSOQ builder refuses a recipient or asset change script that is not witness v7 with ErrNotUSDSOQScript, a fact about that request. Counted as systemic, three such requests open the breaker and stop every withdrawal for its cooldown."
     }
   ]
 }
