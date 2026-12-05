@@ -20,37 +20,52 @@ var relayedLastItemSizes = []int{1, 80, 1312, 1313, 2420, 2421}
 
 // The last witness item of a spend is under no signature and is not part of
 // the transaction id, so the same transaction can reach a node with any of
-// the lengths above in that place. A node keeps the copy it received first,
-// and a block producer with default settings takes a transaction only when
-// its fee covers types.RecommendedFeeRate for the virtual size of that copy.
+// the lengths above in that place. The key item is outside both too: the node
+// takes it as the raw 1,312-byte key or as 0x00 and the key, 1,313 bytes, and
+// hashes the key without the byte (src/script/interpreter.cpp,
+// OP_CHECKDILITHIUMKEYHASH). A node keeps the copy it received first, and a
+// block producer with default settings takes a transaction only when its fee
+// covers types.RecommendedFeeRate for the virtual size of that copy.
 //
-// A claim or a refund built at types.RecommendedFeeRate, the default rate of
-// cmd/soq-htlc, therefore pays that rate for every length a node relays.
+// A claim or a refund therefore pays the rate it was built at for every form
+// a node relays, at every lock height: the script holds the lock height in
+// one to four bytes, and the claim's largest form crosses a virtual byte at
+// 32,768.
 func TestSpendAtTheRecommendedRatePaysItForEveryRelayedLastItem(t *testing.T) {
 	w := newWorld(t)
-	claim, err := BuildClaim(w.p, w.funded, w.preimage, w.payee.addr, types.RecommendedFeeRate, w.m, w.payee.addr)
-	if err != nil {
-		t.Fatalf("BuildClaim: %v", err)
-	}
-	refund, err := BuildRefund(w.p, w.funded, w.payer.addr, types.RecommendedFeeRate, w.m, w.payer.addr)
-	if err != nil {
-		t.Fatalf("BuildRefund: %v", err)
-	}
-	for _, c := range []struct {
-		name string
-		tr   *tx.Transaction
-	}{{"claim", claim}, {"refund", refund}} {
-		fee := testFundedValue - c.tr.Outputs[0].Value
-		for _, size := range relayedLastItemSizes {
-			relayed := clone(c.tr)
-			items := relayed.Inputs[0].WitnessData
-			items[len(items)-1] = make([]byte, size) // begins 0x00
-			if relayed.TxID() != c.tr.TxID() {
-				t.Fatalf("%s: the last witness item changed the transaction id", c.name)
+	for _, lock := range []Height{w.p.LockHeight, 32_767, 32_768, MaxLockHeight} {
+		p := w.p
+		p.LockHeight = lock
+		for _, rate := range []int64{1, types.RecommendedFeeRate, 3_001} {
+			claim, err := BuildClaim(p, w.funded, w.preimage, w.payee.addr, rate, w.m, w.payee.addr)
+			if err != nil {
+				t.Fatalf("BuildClaim at lock height %d and %d shors a vB: %v", lock, rate, err)
 			}
-			if floor := relayed.VSize() * types.RecommendedFeeRate; fee < floor {
-				t.Errorf("%s with a last witness item of %d bytes: %d virtual bytes need %d shors at %d a virtual byte, and the fee is %d",
-					c.name, size, relayed.VSize(), floor, types.RecommendedFeeRate, fee)
+			refund, err := BuildRefund(p, w.funded, w.payer.addr, rate, w.m, w.payer.addr)
+			if err != nil {
+				t.Fatalf("BuildRefund at lock height %d and %d shors a vB: %v", lock, rate, err)
+			}
+			for _, c := range []struct {
+				name string
+				tr   *tx.Transaction
+			}{{"claim", claim}, {"refund", refund}} {
+				fee := testFundedValue - c.tr.Outputs[0].Value
+				key := c.tr.Inputs[0].WitnessData[1]
+				for _, keyItem := range [][]byte{key, append([]byte{0x00}, key...)} {
+					for _, size := range relayedLastItemSizes {
+						relayed := clone(c.tr)
+						items := relayed.Inputs[0].WitnessData
+						items[1] = keyItem
+						items[len(items)-1] = make([]byte, size) // begins 0x00
+						if relayed.TxID() != c.tr.TxID() {
+							t.Fatalf("%s: the key item or the last witness item changed the transaction id", c.name)
+						}
+						if floor := relayed.VSize() * rate; fee < floor {
+							t.Errorf("%s at lock height %d with a key item of %d bytes and a last witness item of %d bytes: %d virtual bytes need %d shors at %d a virtual byte, and the fee is %d",
+								c.name, lock, len(keyItem), size, relayed.VSize(), floor, rate, fee)
+						}
+					}
+				}
 			}
 		}
 	}
