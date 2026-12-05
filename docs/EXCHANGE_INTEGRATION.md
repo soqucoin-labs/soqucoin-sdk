@@ -1368,6 +1368,14 @@ seeing the mempool. `Clamped` is set when the node's rate lay outside the range,
 `NodeRate` carries that rate. The floor is the miner's default inclusion rate, so nothing the
 node reports lowers a withdrawal below what a default miner mines.
 
+The bulk rate is 10 SOQ a kilobyte, 1,000,000 shors a vByte. A node estimate at or above it comes
+back as `tx.MaxFeeRateShorsPerVB`, 100,000, with `Clamped` set and the node's rate in `NodeRate`
+(`FeeRateShorsPerVB` in `rpc/client.go`). That is a tenth of the bulk rate, so a default producer
+takes the transaction only while the lane has room for it. Every builder keeps a transaction under
+`tx.MaxTxLaneWeight`: send at that rate and wait for room in the lane, or hold the withdrawal until
+the estimate falls. At 100,000 shors a vByte, `tx.MaxFeeShors` refuses a transaction of more than
+1,999 vBytes, which includes a payment of two inputs.
+
 Always confirm before you rely on a broadcast:
 
 ```bash

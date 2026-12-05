@@ -425,7 +425,8 @@ func digestOf(b []byte) string {
 // inputsUnderBound is the most inputs a batch of payees and change carries
 // under tx.MaxTxLaneWeight, from the builder's own weights. The lane counts
 // four times the virtual size, up to 3 more than the weight, so the weight is
-// held 3 under the bound. A shorter last batch is held to the same count.
+// held 3 under the bound. Each batch is held to the count for its own payees:
+// a batch of 20 takes up to 24 inputs, a full batch of 500 up to 3.
 func inputsUnderBound(payees int) int {
 	outputs := (payees + 1) * tx.EstimatedOutputWeight
 	if payees+1 > 252 {
