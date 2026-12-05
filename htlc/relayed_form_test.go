@@ -13,14 +13,15 @@ import (
 // relayedLastItemSizes are the lengths a node's relay rule takes for the last
 // witness item of a spend of the contract: 80 bytes or less, or exactly the
 // length of a public key or of a signature, each with or without its one
-// extra byte (soqucoin src/policy/policy.cpp:335-342 and
-// src/policy/policy.h:83-87 at f0b9c1988). Consensus asks only that the item
+// extra byte (soqucoin src/policy/policy.cpp:334-342 and
+// src/policy/policy.h:83-87 at 90c5a545e). Consensus asks only that the item
 // is not empty and begins 0x00.
 var relayedLastItemSizes = []int{1, 80, 1312, 1313, 2420, 2421}
 
-// The last witness item of a spend is under no signature and is not part of
-// the transaction id, so the same transaction can reach a node with any of
-// the lengths above in that place. The key item is outside both too: the node
+// The last witness item of a spend can take any of the lengths above while
+// the transaction id and the signature stay the same, so the same transaction
+// can reach a node with any of them in that place. The key item can change
+// length too: the node
 // takes it as the raw 1,312-byte key or as 0x00 and the key, 1,313 bytes, and
 // hashes the key without the byte (src/script/interpreter.cpp,
 // OP_CHECKDILITHIUMKEYHASH). A node keeps the copy it received first, and a

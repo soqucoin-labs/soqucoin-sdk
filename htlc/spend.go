@@ -54,8 +54,9 @@ const (
 	// every input; relay takes this length.
 	trailerPrefix = 0x00
 
-	// The largest lengths a node relays for the two items outside the
-	// signature and the transaction id: the key item as 0x00 and the key,
+	// The largest lengths a node relays for the two witness items that can
+	// change length while the transaction id and the signature stay the
+	// same: the key item as 0x00 and the key,
 	// which the node hashes without the byte (src/script/interpreter.cpp,
 	// OP_CHECKDILITHIUMKEYHASH), and the trailer at the length of a
 	// signature item (src/policy/policy.cpp, IsWitnessStandard). Anyone who

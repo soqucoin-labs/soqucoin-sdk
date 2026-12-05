@@ -592,7 +592,7 @@ The depth is a number of confirmations. It depends on the amount.
 
 `Fund` refuses an amount below `htlc.MinAmount`, 2,676,000 shors. A claim's one output must hold 0.01 SOQ (`tx.SoftDustLimit`). At the recommended rate a claim's fee is 1,675,000 shors, or 1,676,000 from a lock height of 32,768. A smaller contract can't cover both at every lock height.
 
-A claim and a refund pay for the largest form a node relays. Two witness items sit outside the signature and the transaction id: the key item and the last item. A node relays each at more than one length, and a block producer prices the copy it holds. `htlc.BuildClaim` and `htlc.BuildRefund` price the key item at 1,313 bytes and the last item at 2,421, so the rate you ask holds for every copy.
+A claim and a refund pay for the largest form a node relays. Two witness items can change length while the transaction id and the signature stay the same: the key item and the last item. A node relays each at more than one length, and a block producer prices the copy it holds. `htlc.BuildClaim` and `htlc.BuildRefund` price the key item at 1,313 bytes and the last item at 2,421, so the rate you ask holds for every copy.
 
 `htlc.BuildFunding` builds the same transaction in every chain state. It can't see the chain. Make the check of `Fund` yourself before you broadcast what it built.
 
