@@ -577,3 +577,48 @@ func TestFileStoreWithABatchIsVersionTwo(t *testing.T) {
 		t.Error("a store file of a later version was opened")
 	}
 }
+
+// A batch whose selected inputs and payees weigh more than tx.MaxTxLaneWeight
+// is refused by the batch builder before anything is signed: Process fails
+// the intent with tx.ErrTooHeavy and releases its inputs.
+func TestBatchOverTheLaneBoundFailsAndReleasesItsInputs(t *testing.T) {
+	ctx := context.Background()
+	spent := utxo.NewSpentSet("", nil)
+	var four []types.UTXO
+	for i := range 4 {
+		four = append(four, types.UTXO{TxID: txA, Vout: uint32(i), Value: 1_000 * types.ShorsPerSOQ, Height: 10, Address: payeeAddrN(t, types.Stagenet.HRP, 900+i)})
+	}
+	e := newEngine(t, NewMemStore(), spent, &fakeNet{mode: "ok"}, four)
+	change, err := address.ScriptFor(payeeAddrN(t, types.Stagenet.HRP, 999))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.BuildSignBatch = func(_ context.Context, inputs []types.UTXO, ps []Payee, feeRate int64) (string, string, error) {
+		outputs := make([]tx.TxOutput, len(ps))
+		for i, p := range ps {
+			spk, err := address.ScriptFor(p.Address)
+			if err != nil {
+				return "", "", err
+			}
+			outputs[i] = tx.TxOutput{Value: p.Amount, ScriptPubKey: spk}
+		}
+		return tx.BuildAndSignBatch(inputs, outputs, change, feeRate, nil) // refused before it signs
+	}
+	// 500 payees of 6 SOQ: 3,000 SOQ and the fee, so the selector takes all
+	// four inputs, one more than a batch of 500 carries under the bound.
+	if _, _, err := e.SubmitBatch(ctx, "run-heavy", payees(t, MaxBatchPayees, 6*types.ShorsPerSOQ), 1000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Process(ctx, "run-heavy"); !errors.Is(err, tx.ErrTooHeavy) {
+		t.Fatalf("process: err = %v, want tx.ErrTooHeavy", err)
+	}
+	got, _, _ := e.Store.Get(ctx, "run-heavy")
+	if got.State != StateFailed || got.RawHex != "" {
+		t.Fatalf("state %s, bytes %q: want Failed with nothing built", got.State, got.RawHex)
+	}
+	for _, u := range four {
+		if spent.IsSpent(u.TxID, u.Vout) {
+			t.Fatalf("input %s:%d is still reserved", u.TxID, u.Vout)
+		}
+	}
+}

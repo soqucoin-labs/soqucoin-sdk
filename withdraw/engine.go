@@ -112,8 +112,8 @@ type Payee struct {
 }
 
 // MaxBatchPayees is the most recipients one batch intent pays, the batch
-// builder's own limit: with the selector's 80-input cap the largest batch is
-// half the node's standard transaction weight.
+// builder's own limit. A batch of MaxBatchPayees and change carries at most 3
+// inputs under tx.MaxTxLaneWeight, and a batch of 100 at most 21.
 const MaxBatchPayees = tx.MaxBatchOutputs
 
 // Intent is one withdrawal. ID is the caller's idempotency key: submitting
@@ -622,6 +622,12 @@ func samePayees(a, b []Payee) bool {
 // named twice; an amount outside (0, MaxMoney] or below tx.MinPaymentValue
 // of the payee's script; a total above MaxMoney; an engine with no BuildSignBatch. One bad
 // payee refuses the batch: the engine does not choose whom a caller pays.
+//
+// The weight is known only once Process selects the inputs. A batch whose
+// inputs and payees weigh more than tx.MaxTxLaneWeight is refused there by
+// the batch builder with tx.ErrTooHeavy: the intent is Failed and its inputs
+// are released. Consolidate the hot wallet first, or submit fewer payees
+// under a new id.
 //
 // The registration is one Store.Create bound to the caller's context, as in
 // Submit.

@@ -291,8 +291,8 @@ The hashtype is read from the witness, not supplied by the caller. The node read
 that byte, refuses the `ANYPREVOUT` types on this path, and computes the sighash
 for the other types under BIP 143 rules this SDK does not implement, so any byte
 other than `SIGHASH_ALL` is refused (`tx.ErrHashType`). The check costs about
-50 µs per input; an 80-input payout verifies in a few milliseconds
-(`BenchmarkVerifyAll80Inputs` in `tx/verify_test.go`).
+50 µs per input; a 25-input payout verifies in about a millisecond
+(`BenchmarkVerifyAllMaxInputs` in `tx/verify_test.go`).
 
 ### A signature over your own digest
 

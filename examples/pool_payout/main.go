@@ -255,6 +255,11 @@ func run(ctx context.Context, cfg runConfig) error {
 				}
 				n = len(selected)
 			}
+			// The batch builder refuses a batch over tx.MaxTxLaneWeight and
+			// the intent would fail; stopped here, the batch stays Created.
+			if err := batchFits(len(selected), cfg.batchSize); err != nil {
+				return nil, err
+			}
 			// The node must still have every input; it also drops a block
 			// reward that has not matured. A selection that no longer covers
 			// the batch waits for the next run instead of failing at the
@@ -410,6 +415,29 @@ func lockStateDir(dir string) (unlock func(), err error) {
 func digestOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// inputsUnderBound is the most inputs a batch of payees and change carries
+// under tx.MaxTxLaneWeight, from the builder's own weights. The lane counts
+// four times the virtual size, up to 3 more than the weight, so the weight is
+// held 3 under the bound. A shorter last batch is held to the same count.
+func inputsUnderBound(payees int) int {
+	outputs := (payees + 1) * tx.EstimatedOutputWeight
+	if payees+1 > 252 {
+		outputs += 2 * 4 // the output count is a three-byte varint
+	}
+	n := (tx.MaxTxLaneWeight - 3 - tx.TxOverheadWeight - outputs) / tx.EstimatedInputWeight
+	return min(n, utxo.MaxInputsPerTX)
+}
+
+// batchFits refuses, as transient, a selection of more inputs than a batch of
+// payees carries under tx.MaxTxLaneWeight.
+func batchFits(inputs, payees int) error {
+	if most := inputsUnderBound(payees); inputs > most {
+		return fmt.Errorf("%w: the batch needs %d inputs and a batch of %d payees carries %d under tx.MaxTxLaneWeight: consolidate the pool address (examples/consolidate) or run with a smaller -batch-size",
+			rpc.ErrTransient, inputs, payees, most)
+	}
+	return nil
 }
 
 // runDigest is what a run id stands for: the payees in file order with their

@@ -254,9 +254,9 @@ func (failingStore) List(context.Context, ...withdraw.State) ([]*withdraw.Intent
 
 // The fee target. A wallet holding one output must be able to pay nearly all of
 // it: the fee of a one-input payment is about 1,073 vB, so charging every
-// payout for utxo.MaxInputsPerTX made the last 0.78 SOQ of any hot wallet
-// unspendable at the recommended rate. This is the case that refused the
-// verification transaction of PR 57 before the fix.
+// payout for utxo.MaxInputsPerTX, 80 inputs then, made the last 0.78 SOQ of
+// any hot wallet unspendable at the recommended rate. This is the case that
+// refused the verification transaction of PR 57 before the fix.
 func TestSelectForFeeChargesTheInputsItTakes(t *testing.T) {
 	snap := split.Snapshot{
 		Tip: 1000, HotAddress: hot,
@@ -342,7 +342,7 @@ func TestSelectForFeeRefusesInputsThatCannotPayTheirOwnFee(t *testing.T) {
 func TestVsizeForNeverUndersizesTheTransactionItBudgets(t *testing.T) {
 	recipient := tx.ScriptP2WPKH(make([]byte, 32))
 	change := tx.ScriptP2WPKH(bytes.Repeat([]byte{1}, 32))
-	for _, n := range []int{1, 2, 3, 5, 10, 40, utxo.MaxInputsPerTX} {
+	for _, n := range []int{1, 2, 3, 5, 10, 20, utxo.MaxInputsPerTX} {
 		inputs := make([]types.UTXO, n)
 		for i := range inputs {
 			inputs[i] = types.UTXO{

@@ -9,7 +9,7 @@
 //   - Persistent spent set: Survives process restarts
 //   - Largest-first coin selection: Minimizes TX weight
 //   - Asset-type-aware selection: Separates SOQ from USDSOQ
-//   - Input limit enforcement: MaxInputsPerTX = 80
+//   - Input limit enforcement: MaxInputsPerTX = 25
 //
 // Copyright (c) 2025-2026 Soqucoin Labs Inc. MIT License.
 package utxo
@@ -31,17 +31,16 @@ import (
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
 
-// MaxInputsPerTX is the hard cap on UTXO inputs per transaction.
+// MaxInputsPerTX is the hard cap on UTXO inputs per transaction: the most a
+// payment with change carries under tx.MaxTxLaneWeight, the heaviest
+// transaction the builders return.
 //
 // Each input carries a 2,420-byte ML-DSA-44 signature and a 1,312-byte public
-// key, about 3,900 WU. A signed 80-input, 2-output transaction measures
-// 312,786 WU (docs/EXCHANGE_INTEGRATION.md, Transaction Size), 39% of the
-// node's MAX_STANDARD_TX_WEIGHT of 800,000 WU (src/policy/policy.h:39, the
-// same in every node release from v1.1.0 on). The cap is an operational limit
-// kept from the period when the node's limit was 400,000 WU and transactions
-// of 200 inputs were rejected; raising it is a policy choice, not a protocol
-// change.
-const MaxInputsPerTX = 80
+// key, 3,905 WU. A signed 25-input, 2-output transaction measures 98,011 WU,
+// 98,012 as the standard lane of a default block producer counts it; 26
+// inputs measure 101,916 and the builders refuse them. A payment that needs
+// more inputs needs a consolidation first.
+const MaxInputsPerTX = 25
 
 // ErrNoCandidates is returned by SelectSmallestUTXOs when no output meets the
 // confirmation requirement; there is nothing to consolidate, which a scheduled

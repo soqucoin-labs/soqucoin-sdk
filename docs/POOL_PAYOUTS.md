@@ -51,15 +51,18 @@ submit the batch again under the same id.
 | Limit | Value | Source |
 |-------|-------|--------|
 | Payees in one batch | 500 | `withdraw.MaxBatchPayees` |
-| Inputs in one transaction | 80 | `utxo.MaxInputsPerTX` |
+| Inputs in one transaction | 25, and fewer as the batch grows: 21 for 100 payees, 3 for 500 | `utxo.MaxInputsPerTX`, `tx.MaxTxLaneWeight` |
 | Smallest payout | 1,000,000 shors (0.01 SOQ) | `tx.MinPaymentValue` for an address output |
 | Payee address | Witness version 1, on the engine's network, named once in the batch | `Engine.SubmitBatch` |
 | Fee rate | 1,000 shors per vByte recommended, 100,000 at most | `types.RecommendedFeeRate`, `tx.MaxFeeRateShorsPerVB` |
 | Fee of one transaction | 2 SOQ at most | `tx.MaxFeeShors` |
-| Transaction weight | 800,000 weight units at most | `tx.MaxStandardTxWeight`, the node's standard limit |
+| Transaction weight | 100,000 weight units at most, counted as four times the vBytes | `tx.MaxTxLaneWeight` |
 
-The largest batch the SDK builds, 80 inputs and 500 payees, weighs 398,622 weight units. Every
-batch inside the limits is a standard transaction on the node.
+From node 2.7.0 a block producer with default settings fills a standard lane of 200,000 weight
+units with transactions that pay less than the bulk rate, 10 SOQ a kilobyte. A transaction heavier
+than the room left in the lane goes into a block only at the bulk rate, so at the recommended rate
+it waits in the mempool with its inputs reserved. The bound is half the lane. The builders refuse a
+heavier transaction with `tx.ErrTooHeavy` before anything is signed.
 
 A node asks 0.01 SOQ more in fee for each output below 0.01 SOQ. A batch the SDK builds has no
 such output. `tx.MinPaymentValue` is the smallest amount a batch pays. Change below it is left to
@@ -83,8 +86,8 @@ At the recommended rate of 1,000 shors per vByte:
 | 1 | 1 | 1,073 | 0.01074 SOQ |
 | 1 | 100 | 5,330 | 0.05331 SOQ |
 | 1 | 500 | 22,532 | 0.22533 SOQ |
-| 10 | 500 | 31,318 | 0.31319 SOQ |
-| 80 | 500 | 99,656 | 0.99657 SOQ |
+| 3 | 500 | 24,485 | 0.24486 SOQ |
+| 21 | 100 | 24,855 | 0.24856 SOQ |
 
 One hundred miners paid in one batch cost 0.05331 SOQ. The same hundred paid one transaction each
 cost 1.074 SOQ. An ML-DSA-44 input is 3,905 weight units and an output is 172, so the saving comes
@@ -107,9 +110,13 @@ batches needs one confirmed output set for each batch, or one block between batc
 wallet cannot fund the next batch yet, return the selector's error wrapped in `rpc.ErrTransient`.
 The batch stays `Created` with nothing reserved, and the next `Process` call builds it.
 
-**Eighty inputs is the most one transaction spends.** A wallet of many small outputs pays less per
-batch. Merge them first with [`examples/consolidate`](../examples/consolidate), described under
-[UTXO Consolidation](EXCHANGE_INTEGRATION.md#utxo-consolidation).
+**Twenty-five inputs is the most one transaction spends, and a large batch spends fewer.** A batch
+of 500 payees spends at most 3 inputs, a batch of 100 at most 21. `Process` fails a batch whose
+selected inputs and payees weigh more than `tx.MaxTxLaneWeight`, with `tx.ErrTooHeavy`, and
+releases its inputs. [`examples/pool_payout`](../examples/pool_payout) stops the selection before
+that and returns it as transient, so the batch stays `Created`. Merge small outputs first with
+[`examples/consolidate`](../examples/consolidate), described under
+[UTXO Consolidation](EXCHANGE_INTEGRATION.md#utxo-consolidation), or pay smaller batches.
 
 ## When something goes wrong
 
@@ -119,6 +126,7 @@ batch. Merge them first with [`examples/consolidate`](../examples/consolidate), 
 | An error that is `rpc.ErrUnknownOutcome` | `Built` | The bytes are saved. The reply was lost, so the node may have them. | Call `Process` again with the same id. The same bytes go out. Never pay these miners under a new id. |
 | `withdraw.ErrHeld` | `Built`, `Hold` set | The node refused bytes that an earlier send may have relayed, or accepted them under another id. | An operator resolves it. See [Step 3](EXCHANGE_INTEGRATION.md#step-3-process-withdrawals) of the exchange guide. |
 | A rejection from the node | `Failed` | The node refused the first send. The inputs are free and nothing is outstanding. | Read `Intent.LastError`, correct the cause, and pay those miners under a new id. |
+| An error that is `tx.ErrTooHeavy` | `Failed` | The selected inputs and the payees weigh more than `tx.MaxTxLaneWeight`. Nothing was signed and the inputs are free. | Consolidate the hot wallet, or split the payees into smaller batches, and pay them under new ids. |
 | `withdraw.ErrConflict` from `SubmitBatch` | Unchanged | The id is recorded with other payees. | Fix the caller. The ledger gives one id to one set of payees. |
 | `withdraw.ErrInvalidIntent` from `SubmitBatch` | Nothing recorded | A payee broke a limit. The error names it. | Correct the ledger row and submit again. |
 

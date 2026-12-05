@@ -162,27 +162,26 @@ func TestBatchChangeAtTheRelayFloor(t *testing.T) {
 	}
 }
 
-// The largest batch the limits allow, 80 inputs and MaxBatchOutputs
-// recipients, is under the node's weight limit and under the fee limit at the
-// recommended rate, so neither refusal can be reached through the selector's
-// input cap. BatchFeeAllowance is the fee the further outputs add.
+// The largest batch the limits allow, 3 inputs and MaxBatchOutputs
+// recipients, is under MaxTxLaneWeight and under the fee limit at the
+// recommended rate. BatchFeeAllowance is the fee the further outputs add.
 func TestLargestBatchIsStandardAndTheAllowanceIsExact(t *testing.T) {
 	change := ScriptP2WPKH(hash32(0x03))
 	var inputs []types.UTXO
-	for i := 0; i < 80; i++ {
-		inputs = append(inputs, realUTXO(t, 0x10, uint32(i), 1_000_000_000))
+	for i := 0; i < 3; i++ {
+		inputs = append(inputs, realUTXO(t, 0x10, uint32(i), 200_000_000_000))
 	}
 	outputs := batchOutputs(MaxBatchOutputs, 100_000_000)
 	tr, err := BuildBatchTransaction(inputs, outputs, change, types.RecommendedFeeRate)
 	if err != nil {
 		t.Fatalf("the largest batch was refused: %v", err)
 	}
-	if w := tr.EstimateWeight(); w != 80*EstimatedInputWeight+(MaxBatchOutputs+1)*EstimatedOutputWeight+TxOverheadWeight+2*4 {
+	if w := tr.EstimateWeight(); w != 3*EstimatedInputWeight+(MaxBatchOutputs+1)*EstimatedOutputWeight+TxOverheadWeight+2*4 {
 		// 2 further bytes: the output count is a three-byte varint above 252.
 		t.Errorf("weight %d is not the documented sum", w)
 	}
-	if w := tr.EstimateWeight(); w > MaxStandardTxWeight/2 {
-		t.Errorf("weight %d is over half the relay limit %d", w, MaxStandardTxWeight)
+	if w := 4 * tr.VSize(); w > MaxTxLaneWeight {
+		t.Errorf("lane weight %d is over MaxTxLaneWeight %d", w, MaxTxLaneWeight)
 	}
 	if fee := tr.EstimateFee(types.RecommendedFeeRate); fee > MaxFeeShors {
 		t.Errorf("fee %d exceeds MaxFeeShors %d", fee, MaxFeeShors)

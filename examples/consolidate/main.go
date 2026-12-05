@@ -1,8 +1,8 @@
 // Command consolidate merges the smallest final outputs held by a keystore
 // into one output at a destination address, in one transaction, against your
 // own node. Run it on a schedule so a large withdrawal never needs more than
-// the 80 inputs a transaction may carry, and to sweep deposit outputs whose
-// keys are in the keystore to the hot wallet.
+// the 25 inputs a transaction may carry (utxo.MaxInputsPerTX), and to sweep
+// deposit outputs whose keys are in the keystore to the hot wallet.
 //
 // The shape: every address in the keystore is tracked on the indexer; the
 // selector takes up to -max-inputs of the smallest outputs with at least

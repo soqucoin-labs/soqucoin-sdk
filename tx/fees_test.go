@@ -2,11 +2,11 @@ package tx
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
+	"github.com/soqucoin-labs/soqucoin-sdk/utxo"
 )
 
 // realAddr returns a decodable stagenet v1 address for a distinct program, so
@@ -30,7 +30,7 @@ func realUTXO(t *testing.T, fill byte, vout uint32, value int64) types.UTXO {
 // vsize, so an estimate 2.25 vB per input short (the previous constants) puts
 // every multi-input transaction below the floor at the documented rate.
 func TestEstimateWeightEqualsSerializedWeightOnceSigned(t *testing.T) {
-	for _, n := range []int{1, 2, 10, 80, 253} {
+	for _, n := range []int{1, 2, 10, 25, 80, 253} {
 		tr := NewTransaction()
 		for i := 0; i < n; i++ {
 			if err := tr.AddInput(realUTXO(t, 0x10, uint32(i), 1_000_000_000), ScriptP2WPKH(hash32(0x01))); err != nil {
@@ -48,6 +48,11 @@ func TestEstimateWeightEqualsSerializedWeightOnceSigned(t *testing.T) {
 		if before != measured || tr.EstimateWeight() != measured {
 			t.Errorf("%d inputs: estimate before signing %d, after %d, serialized %d WU",
 				n, before, tr.EstimateWeight(), measured)
+		}
+		// The 25-input row of Transaction Size in docs/EXCHANGE_INTEGRATION.md.
+		if n == 25 && (len(tr.Serialize()) != 94_648 || measured != 98_011 || tr.VSize() != 24_503) {
+			t.Errorf("25 inputs: %d bytes, %d WU, %d vB; the guide says 94,648, 98,011 and 24,503",
+				len(tr.Serialize()), measured, tr.VSize())
 		}
 	}
 }
@@ -153,24 +158,25 @@ func TestBuildSendCapsFees(t *testing.T) {
 	if _, err := BuildSendTransaction(in, spk, 1_000_000_000, spk, 0); err == nil {
 		t.Error("zero fee rate accepted")
 	}
-	// Under the rate cap but over the absolute cap: many inputs at a high rate.
-	many := make([]types.UTXO, 0, 80)
-	for i := 0; i < 80; i++ {
+	// Under the rate cap but over the absolute cap: the most inputs a payment
+	// carries, at a high rate.
+	many := make([]types.UTXO, 0, utxo.MaxInputsPerTX)
+	for i := 0; i < utxo.MaxInputsPerTX; i++ {
 		many = append(many, realUTXO(t, 0x10, uint32(i), 1_000_000_000))
 	}
 	if _, err := BuildSendTransaction(many, spk, 1_000_000_000, spk, MaxFeeRateShorsPerVB); !errors.Is(err, ErrFeeTooHigh) {
 		t.Errorf("fee above MaxFeeShors accepted: %v", err)
 	}
-	// A maximal standard payout at the recommended rate is fine.
+	// The largest payout at the recommended rate is fine.
 	tr, err := BuildSendTransaction(many, spk, 1_000_000_000, spk, types.RecommendedFeeRate)
 	if err != nil {
-		t.Fatalf("80-input payout at the recommended rate refused: %v", err)
+		t.Fatalf("%d-input payout at the recommended rate refused: %v", len(many), err)
 	}
-	fee := int64(80)*1_000_000_000 - tr.Outputs[0].Value - tr.Outputs[1].Value
+	fee := int64(len(many))*1_000_000_000 - tr.Outputs[0].Value - tr.Outputs[1].Value
 	if fee > MaxFeeShors {
 		t.Errorf("fee %d exceeds the cap the builder should have enforced", fee)
 	}
-	t.Log(fmt.Sprintf("80-input fee at %d shors/vB: %d sat", types.RecommendedFeeRate, fee))
+	t.Logf("%d-input fee at %d shors/vB: %d sat", len(many), types.RecommendedFeeRate, fee)
 }
 
 // BuildSignedTransaction is BuildAndSign with the transaction kept, so the
