@@ -3808,6 +3808,15 @@
       "find": "\t\tif err := checkUSDSOQScript(usdsoqChangeScriptPubKey); err != nil {",
       "replace": "\t\tif err := error(nil); err != nil {",
       "why": "AddOutputUSDSOQ panics on a script that is not OP_7 <32>. Without the check a transfer whose asset change goes to a caller's P2WPKH script panics in the library instead of returning an error."
+    },
+    {
+      "id": "breaker-counts-a-non-v7-usdsoq-script-as-systemic",
+      "file": "resilience/circuit_breaker.go",
+      "package": "./resilience",
+      "test": "TestRecordResultIgnoresPerRequestErrors",
+      "find": "\ttx.ErrNotUSDSOQScript,\n",
+      "replace": "",
+      "why": "A USDSOQ builder refuses a recipient or asset change script that is not witness v7 with ErrNotUSDSOQScript, a fact about that request. Counted as systemic, three such requests open the breaker and stop every withdrawal for its cooldown."
     }
   ]
 }

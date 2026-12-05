@@ -196,6 +196,7 @@ func TestRecordResultIgnoresPerRequestErrors(t *testing.T) {
 		fmt.Errorf("build: %w", tx.ErrNoOutputs),
 		fmt.Errorf("build: %w", tx.ErrTooHeavy),
 		fmt.Errorf("build: %w", tx.ErrEmptyScript),
+		fmt.Errorf("build: %w", tx.ErrNotUSDSOQScript),
 		fmt.Errorf("broadcast: %w", &rpc.Error{Code: rpc.CodeVerifyRejected, Message: "rejected"}),
 	}
 	for i := 0; i < 3; i++ {

@@ -144,6 +144,7 @@ var perRequestSentinels = []error{
 	soqaddr.ErrInvalidChar, soqaddr.ErrUnsupportedWitnessVersion, soqaddr.ErrInvalidVersion,
 	tx.ErrInvalidAmount, tx.ErrBelowDust, tx.ErrFeeTooHigh, tx.ErrInsufficientFunds, tx.ErrInputOverflow,
 	tx.ErrNoOutputs, tx.ErrTooHeavy, tx.ErrEmptyScript,
+	tx.ErrNotUSDSOQScript,
 	withdraw.ErrWrongState, withdraw.ErrInvalidIntent, withdraw.ErrConflict,
 }
 
