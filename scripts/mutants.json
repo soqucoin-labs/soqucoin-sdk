@@ -3529,6 +3529,195 @@
       "find": "\t\t\tm.alert(AlertLedgerError, \"MarkFinal %s:%d: %v\", d.TxID, d.Vout, err)\n\t\t\treturn err\n",
       "replace": "\t\t\tm.alert(AlertLedgerError, \"MarkFinal %s:%d: %v\", d.TxID, d.Vout, err)\n\t\t\tcontinue\n",
       "why": "A final mark the ledger did not record is a failure of the exchange's own book. Passed over, the pass reports success while the book still lists the deposit as pending."
+    },
+    {
+      "id": "otherchain-height-lock-of-zero-accepted",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractRefusesLockUnitConfusion",
+      "find": "if c.LockTime == 0 || c.LockTime >= lockTimeThreshold {",
+      "replace": "if c.LockTime >= lockTimeThreshold {",
+      "why": "A lock time of 0 makes the refund valid at once, so the funder can take the output back before the claimant has had any time to claim."
+    },
+    {
+      "id": "otherchain-height-lock-at-the-threshold-accepted",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractRefusesLockUnitConfusion",
+      "find": "if c.LockTime == 0 || c.LockTime >= lockTimeThreshold {",
+      "replace": "if c.LockTime == 0 || c.LockTime > lockTimeThreshold {",
+      "why": "A height of 500,000,000 is read by every chain as a UNIX time in 1985, so the refund would be valid at once."
+    },
+    {
+      "id": "otherchain-time-lock-below-the-threshold-accepted",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractRefusesLockUnitConfusion",
+      "find": "if c.LockTime < lockTimeThreshold {",
+      "replace": "if c.LockTime < lockTimeThreshold-1 {",
+      "why": "A time below 500,000,000 is read as a block height, which every chain has passed, so the refund would be valid at once."
+    },
+    {
+      "id": "otherchain-contract-without-a-lock-unit-accepted",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractRefusesLockUnitConfusion",
+      "find": "\tdefault:\n\t\treturn nil, fmt.Errorf(\"otherchain: lock unit %d is neither Height nor UnixTime\", c.LockUnit)\n",
+      "replace": "\tdefault:\n",
+      "why": "The script does not carry the lock's unit. A contract built without one leaves the caller's reading of the lock time unchecked."
+    },
+    {
+      "id": "otherchain-contract-without-the-size-check",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractMatchesReferenceBytes",
+      "find": "s = append(s, opIf, opSize, 1, secretSize, opEqualVerify, opSHA256, 32)",
+      "replace": "s = append(s, opIf, opSHA256, 32)",
+      "why": "Without the size check a secret of another length opens this contract and not the one on the other chain, and the counterparty's tools do not recognise the script."
+    },
+    {
+      "id": "otherchain-claim-branch-pays-the-refund-key",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractFieldsLandInTheirBranch",
+      "find": "s = append(s, c.ClaimKeyHash[:]...)",
+      "replace": "s = append(s, c.RefundKeyHash[:]...)",
+      "why": "The claim branch must name the claimant's key. Naming the funder's lets the funder take both the secret's payment and the refund."
+    },
+    {
+      "id": "otherchain-lock-push-sixteen-as-data",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractLockTimePush",
+      "find": "if n >= 1 && n <= 16 {",
+      "replace": "if n >= 1 && n <= 15 {",
+      "why": "A push that is not minimal gives a script other than the reference's, so the counterparty's audit refuses the contract."
+    },
+    {
+      "id": "otherchain-lock-push-sign-byte-wrong",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractLockTimePush",
+      "find": "if le[len(le)-1]&0x80 != 0 {",
+      "replace": "if le[len(le)-1]&0x40 != 0 {",
+      "why": "Without the extra zero byte a lock time whose top bit is set is read by the script as a negative number, and CHECKLOCKTIMEVERIFY fails every refund."
+    },
+    {
+      "id": "otherchain-lock-push-drops-its-top-byte",
+      "file": "otherchain/contract.go",
+      "package": "./otherchain",
+      "test": "TestContractLockTimePush",
+      "find": "for v := n >> 8; v > 0; v >>= 8 {",
+      "replace": "for v := n >> 8; v > 0xff; v >>= 8 {",
+      "why": "A lock time pushed without its top byte is another height or time than the one agreed."
+    },
+    {
+      "id": "otherchain-secret-of-any-length-returned",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretRefusesAPreimageOfAnotherLength",
+      "find": "if len(item) == secretSize {",
+      "replace": "if len(item) > 0 {",
+      "why": "A preimage of another length cannot open a contract with the size check. Returned as the secret, the responder would try to claim with it and lose the coin."
+    },
+    {
+      "id": "otherchain-secret-of-another-length-reported-as-absent",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretRefusesAPreimageOfAnotherLength",
+      "find": "\t\terr = ErrSecretLength\n",
+      "replace": "\t\terr = ErrNoSecret\n",
+      "why": "A preimage of another length means the counterparty built a contract that does not match the terms; reporting it as no secret hides that."
+    },
+    {
+      "id": "otherchain-truncated-scriptsig-error-replaces-the-secret",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretFromScriptSigReadsTheSecretBeforeACut",
+      "find": "if err != nil && parseErr != nil {",
+      "replace": "if parseErr != nil {",
+      "why": "The secret proves itself by its hash. A scriptSig cut short after the secret still yields it, and the responder needs it to claim before the lock time."
+    },
+    {
+      "id": "otherchain-pushdata-length-width-fixed",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretSurvivesReencoding",
+      "find": "width := 1 << (op - opPushData1) // 1, 2 or 4 bytes of length",
+      "replace": "width := 1 // 1, 2 or 4 bytes of length",
+      "why": "A relay can re-encode the secret's push as OP_PUSHDATA2 or OP_PUSHDATA4. Misreading the length loses the secret."
+    },
+    {
+      "id": "otherchain-litecoin-script-address-takes-the-old-prefix",
+      "file": "otherchain/address.go",
+      "package": "./otherchain",
+      "test": "TestAddressVectors",
+      "find": "Mainnet: {Litecoin, Mainnet, 50, \"ltc\"},",
+      "replace": "Mainnet: {Litecoin, Mainnet, 5, \"ltc\"},",
+      "why": "Litecoin writes script-hash addresses with prefix 50. With 5 the address reads as a Bitcoin address to a person and to many wallets."
+    },
+    {
+      "id": "otherchain-witness-form-accepted-on-dogecoin",
+      "file": "otherchain/address.go",
+      "package": "./otherchain",
+      "test": "TestAddressRefusesWitnessFormWithoutSegWit",
+      "find": "if p.witnessHRP == \"\" {",
+      "replace": "if false {",
+      "why": "Dogecoin has no SegWit, so an output of the witness form there can be spent by anyone."
+    },
+    {
+      "id": "otherchain-zero-params-accepted",
+      "file": "otherchain/address.go",
+      "package": "./otherchain",
+      "test": "TestAddressRefusesParamsNotFromTheTable",
+      "find": "if p.chain == \"\" {",
+      "replace": "if false {",
+      "why": "Zero-value parameters carry version byte 0, a Bitcoin key-hash address, so a funder would be shown an address that is not the contract's."
+    },
+    {
+      "id": "otherchain-script-hash-output-with-equalverify",
+      "file": "otherchain/address.go",
+      "package": "./otherchain",
+      "test": "TestOutputScriptForms",
+      "find": "return append(append([]byte{opHash160, 20}, hash...), opEqual), nil",
+      "replace": "return append(append([]byte{opHash160, 20}, hash...), opEqualVerify), nil",
+      "why": "The chains recognise pay-to-script-hash only as HASH160 <20> EQUAL. Any other output is a bare script that nobody can spend as a contract."
+    },
+    {
+      "id": "otherchain-hash160-skips-the-sha256",
+      "file": "otherchain/address.go",
+      "package": "./otherchain",
+      "test": "TestScriptHashAddressOfTheReferenceExample",
+      "find": "h.Write(sum[:])",
+      "replace": "h.Write(b)\n\t_ = sum",
+      "why": "HASH160 is RIPEMD-160 of SHA-256. Without the SHA-256 the output names a hash no spend can match, and the funds are locked for good."
+    },
+    {
+      "id": "otherchain-bech32-takes-the-bech32m-constant",
+      "file": "otherchain/address.go",
+      "package": "./otherchain",
+      "test": "TestWitnessAddressOfTheBIP173Examples",
+      "find": "checksum := bech32Polymod(values) ^ 1",
+      "replace": "checksum := bech32Polymod(values) ^ 0x2bc830a3",
+      "why": "A version 0 witness address carries the bech32 checksum. With the bech32m constant every wallet refuses the address."
+    },
+    {
+      "id": "otherchain-small-number-pushes-skipped",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretReadsSmallNumberPushesAsItems",
+      "find": "\t\tcase op >= op1 && op <= op16:\n\t\t\tpushes = append(pushes, []byte{op - op1 + 1})\n\t\t\tcontinue\n",
+      "replace": "",
+      "why": "OP_1 to OP_16 put an item on the stack. Skipped, a scriptSig and a witness that carry the same preimage of another length report different errors."
+    },
+    {
+      "id": "otherchain-one-byte-push-not-parsed",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestSecretSurvivesReencoding",
+      "find": "\t\tcase op >= 1 && op < opPushData1:\n",
+      "replace": "\t\tcase op > 1 && op < opPushData1:\n",
+      "why": "Anyone can put a one-byte push in front of a claim before it confirms. Passed over, its data byte is read as an opcode, and the reader reports a malformed script or no secret while the secret is on the chain."
     }
   ]
 }

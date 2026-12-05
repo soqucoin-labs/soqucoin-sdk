@@ -1,0 +1,57 @@
+{
+  "_comment": [
+    "Vectors for the other chain's leg of a swap: the contract, its two output",
+    "scripts and its addresses on Bitcoin, Litecoin and Dogecoin.",
+    "",
+    "Where each value comes from is stated beside it. 'reference' is",
+    "decred/atomicswap at commit fdc473d3510233396a43c89ce38ff41d1ec2b456.",
+    "The contract script is assembled by hand from the opcode sequence of the",
+    "reference's builder (cmd/btcatomicswap/main.go lines 1137 to 1182) and the",
+    "push encodings of the script builder it calls. The addresses marked",
+    "'computed' come from a second implementation of base58check and bech32",
+    "that reproduces the three published strings in this file; none has been",
+    "compared with a node's decodescript yet."
+  ],
+  "contract": {
+    "source": "inputs from the reference README.md lines 247 to 283; script assembled by hand",
+    "secret": "3e0b064c97247732a3b345ce7b2a835d928623cb2871c26db4c2539a38e61a16",
+    "secret_hash": "e6a26b20f6cba07c4ed133b1ec1dfb7ea00d4edccfbca1f56f2a2982e8346947",
+    "claim_key_hash": "ebcf822c4a2cdb5f6a6b9c4a59b74d66461da581",
+    "refund_key_hash": "06fb26221375b1cbe2c17c14f1bc2510b9f8f8ff",
+    "lock_time": 1505568983,
+    "lock_unit": "time",
+    "script": "6382012088a820e6a26b20f6cba07c4ed133b1ec1dfb7ea00d4edccfbca1f56f2a2982e83469478876a914ebcf822c4a2cdb5f6a6b9c4a59b74d66461da5816704d728bd59b17576a91406fb26221375b1cbe2c17c14f1bc2510b9f8f8ff6888ac",
+    "p2sh_script": "a91444082b61bb7df41bcc27e69acf95197f06d0c20287",
+    "p2wsh_script": "0020127e1e637d876477e980e8814179cf804dca1261dcd56c1e6142faf5b2ad7493"
+  },
+  "reference_first_form": {
+    "source": "printed by the reference tool: README.md lines 253, 254 and 380",
+    "note": "the first form of the contract hashed the secret with RIPEMD-160 and had no size check; everything after its first 24 bytes is unchanged at the commit read",
+    "script": "63a61429c36b8dd380e0426bdc1d834e74a630bfd5d1118876a914ebcf822c4a2cdb5f6a6b9c4a59b74d66461da5816704d728bd59b17576a91406fb26221375b1cbe2c17c14f1bc2510b9f8f8ff6888ac",
+    "bitcoin_testnet_address": "2MwQAMPeRGdCzFzPy7DmCnQudDVGNBFJK8S",
+    "claim_script_sig": "483045022100f43430384ca5ecfc9ca31dd074d223836cef4801b3644c651c3a30d80fbf63b8022017dae9e7ec6f3f5ee0e0b60d146963ba85d9b31003d7f60852126f2a35492759012103b10e3690bcaf0eae7098ec794666963803bcec5acfbe6a112bc8cdc93797f002203e0b064c97247732a3b345ce7b2a835d928623cb2871c26db4c2539a38e61a16514c5163a61429c36b8dd380e0426bdc1d834e74a630bfd5d1118876a914ebcf822c4a2cdb5f6a6b9c4a59b74d66461da5816704d728bd59b17576a91406fb26221375b1cbe2c17c14f1bc2510b9f8f8ff6888ac"
+  },
+  "bip173": {
+    "source": "BIP173, the pay-to-witness-script-hash examples",
+    "script": "210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ac",
+    "bitcoin_mainnet_address": "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3",
+    "bitcoin_testnet_address": "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7"
+  },
+  "addresses": [
+    {"chain": "bitcoin", "network": "mainnet", "form": "p2sh", "address": "37tjfDGHPZvUfs23borxbw3cQ1WVtEirii", "source": "computed"},
+    {"chain": "bitcoin", "network": "testnet", "form": "p2sh", "address": "2MySwixCK12RpseebGwUqDt2scMiffBRkF7", "source": "computed"},
+    {"chain": "bitcoin", "network": "regtest", "form": "p2sh", "address": "2MySwixCK12RpseebGwUqDt2scMiffBRkF7", "source": "computed"},
+    {"chain": "litecoin", "network": "mainnet", "form": "p2sh", "address": "ME6sy6gFLgmuUNHwhgrJRaJ1ii6wq7szkM", "source": "computed"},
+    {"chain": "litecoin", "network": "testnet", "form": "p2sh", "address": "QSohqy4Z28Uv1qQdu3WrJaUJkkAVZMYVcy", "source": "computed"},
+    {"chain": "litecoin", "network": "regtest", "form": "p2sh", "address": "QSohqy4Z28Uv1qQdu3WrJaUJkkAVZMYVcy", "source": "computed"},
+    {"chain": "dogecoin", "network": "mainnet", "form": "p2sh", "address": "9xdzQ4LBTdoNaEPX1wXNr4fz6atXycJjid", "source": "computed"},
+    {"chain": "dogecoin", "network": "testnet", "form": "p2sh", "address": "2MySwixCK12RpseebGwUqDt2scMiffBRkF7", "source": "computed"},
+    {"chain": "dogecoin", "network": "regtest", "form": "p2sh", "address": "2MySwixCK12RpseebGwUqDt2scMiffBRkF7", "source": "computed"},
+    {"chain": "bitcoin", "network": "mainnet", "form": "p2wsh", "address": "bc1qzflpucmasaj806vqazq5z7w0spxu5ynpmn2kc8npgta0tv4dwjfsmrpa8s", "source": "computed"},
+    {"chain": "bitcoin", "network": "testnet", "form": "p2wsh", "address": "tb1qzflpucmasaj806vqazq5z7w0spxu5ynpmn2kc8npgta0tv4dwjfsvthjal", "source": "computed"},
+    {"chain": "bitcoin", "network": "regtest", "form": "p2wsh", "address": "bcrt1qzflpucmasaj806vqazq5z7w0spxu5ynpmn2kc8npgta0tv4dwjfspja5g9", "source": "computed"},
+    {"chain": "litecoin", "network": "mainnet", "form": "p2wsh", "address": "ltc1qzflpucmasaj806vqazq5z7w0spxu5ynpmn2kc8npgta0tv4dwjfsc80da4", "source": "computed"},
+    {"chain": "litecoin", "network": "testnet", "form": "p2wsh", "address": "tltc1qzflpucmasaj806vqazq5z7w0spxu5ynpmn2kc8npgta0tv4dwjfsngtnzq", "source": "computed"},
+    {"chain": "litecoin", "network": "regtest", "form": "p2wsh", "address": "rltc1qzflpucmasaj806vqazq5z7w0spxu5ynpmn2kc8npgta0tv4dwjfsf3ht8g", "source": "computed"}
+  ]
+}
