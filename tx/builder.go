@@ -118,6 +118,9 @@ var (
 	ErrFeeTooHigh        = errors.New("tx: fee exceeds the configured sanity limit")
 	ErrInsufficientFunds = errors.New("tx: insufficient funds")
 	ErrInputOverflow     = errors.New("tx: input values overflow")
+	// ErrNotUSDSOQScript is returned by the two USDSOQ builders for a recipient
+	// or asset change script that is not a witness v7 program (OP_7 <32>).
+	ErrNotUSDSOQScript = errors.New("tx: a USDSOQ output needs a witness v7 scriptPubKey (OP_7 <32>)")
 )
 
 // MinOutputValue is the node's per-byte floor for an output carrying this
@@ -637,7 +640,7 @@ func ScriptV7USDSOQHolding(pubkeyHash []byte) []byte {
 // Used for minting USDSOQ tokens. The recipient receives USDSOQ, while any
 // change outputs should use AddOutput (native SOQ for fee change).
 func (tx *Transaction) AddOutputUSDSOQ(value int64, scriptPubKey []byte) {
-	if !(len(scriptPubKey) == 34 && scriptPubKey[0] == 0x57 && scriptPubKey[1] == 0x20) {
+	if !isV7USDSOQHolding(scriptPubKey) {
 		panic("AddOutputUSDSOQ requires a witness v7 scriptPubKey (OP_7 <32>); " +
 			"asset type follows the witness version, use ScriptV7USDSOQHolding")
 	}
@@ -645,6 +648,21 @@ func (tx *Transaction) AddOutputUSDSOQ(value int64, scriptPubKey []byte) {
 		Value:        value,
 		ScriptPubKey: scriptPubKey,
 	})
+}
+
+// isV7USDSOQHolding reports whether scriptPubKey has the shape the node reads as
+// a USDSOQ holding: size 34, OP_7, a push of 32 bytes.
+func isV7USDSOQHolding(scriptPubKey []byte) bool {
+	return len(scriptPubKey) == 34 && scriptPubKey[0] == 0x57 && scriptPubKey[1] == 0x20
+}
+
+// checkUSDSOQScript refuses, with ErrNotUSDSOQScript, a script AddOutputUSDSOQ
+// panics on, so that a builder returns an error for a caller's script.
+func checkUSDSOQScript(scriptPubKey []byte) error {
+	if !isV7USDSOQHolding(scriptPubKey) {
+		return fmt.Errorf("%w: got %d bytes", ErrNotUSDSOQScript, len(scriptPubKey))
+	}
+	return nil
 }
 
 // ScriptWitnessV5 creates a witness v5 (USDSOQ authority) scriptPubKey:
@@ -693,6 +711,10 @@ func (tx *Transaction) AddOutputWitnessV5(authorityPKHash []byte) {
 // the TX because it has SOQ inputs but USDSOQ outputs ('bad-txns-usdsoq-input-mismatch').
 //
 // authorityPKHash is SHA256(authority_public_key) — the 32-byte witness v5 program.
+//
+// An amount outside 0 < v <= MaxMoney is refused with ErrInvalidAmount, and a
+// recipient script that is not a witness v7 program with ErrNotUSDSOQScript,
+// before anything is built.
 func BuildMintUSDSOQTransaction(
 	inputs []types.UTXO,
 	recipientScriptPubKey []byte,
@@ -706,6 +728,12 @@ func BuildMintUSDSOQTransaction(
 	}
 	if len(authorityPKHash) != 32 {
 		return nil, fmt.Errorf("authority pubkey hash must be 32 bytes, got %d", len(authorityPKHash))
+	}
+	if err := checkAmount(amount); err != nil {
+		return nil, err
+	}
+	if err := checkUSDSOQScript(recipientScriptPubKey); err != nil {
+		return nil, err
 	}
 
 	tx := NewTransaction()
@@ -791,6 +819,11 @@ func BuildMintUSDSOQTransaction(
 // fee. The asset change is compared with MinOutputValue, as before. The fee is
 // the fee by size and softDustFee of vout[0] and vout[1]: a peer asks
 // SoftDustLimit for an asset amount or asset change below 1,000,000 units.
+//
+// An amount outside 0 < v <= MaxMoney is refused with ErrInvalidAmount, and a
+// recipient script that is not a witness v7 program with ErrNotUSDSOQScript,
+// before anything is built. An asset change script of another shape is refused
+// with ErrNotUSDSOQScript when the change is an output.
 func BuildSendUSDSOQTransaction(
 	usdsoqInputs []types.UTXO,
 	soqInputs []types.UTXO,
@@ -801,6 +834,12 @@ func BuildSendUSDSOQTransaction(
 	feeRate int64,
 ) (*Transaction, error) {
 	if err := requireSameNetwork(usdsoqInputs, soqInputs); err != nil {
+		return nil, err
+	}
+	if err := checkAmount(amount); err != nil {
+		return nil, err
+	}
+	if err := checkUSDSOQScript(recipientScriptPubKey); err != nil {
 		return nil, err
 	}
 	tx := NewTransaction()
@@ -857,6 +896,9 @@ func BuildSendUSDSOQTransaction(
 	// vout[1]: USDSOQ change output (witness v7, if above dust)
 	usdsoqChange := totalUSDSOQ - amount
 	if usdsoqChange >= MinOutputValue(usdsoqChangeScriptPubKey) {
+		if err := checkUSDSOQScript(usdsoqChangeScriptPubKey); err != nil {
+			return nil, err
+		}
 		tx.AddOutputUSDSOQ(usdsoqChange, usdsoqChangeScriptPubKey)
 	}
 

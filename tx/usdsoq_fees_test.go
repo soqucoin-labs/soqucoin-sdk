@@ -138,3 +138,92 @@ func TestUSDSOQBuildersCapFees(t *testing.T) {
 		t.Errorf("send at the recommended rate refused: %v", err)
 	}
 }
+
+// The two USDSOQ builders took any asset amount: a mint or a send of 0 or -1
+// built a transaction. docs/SECURITY.md says the builders refuse an amount
+// outside 0 < v <= MaxMoney with ErrInvalidAmount, and so they do now, before
+// anything is built.
+func TestUSDSOQBuildersRefuseAnAssetAmountOutsideTheRange(t *testing.T) {
+	recipient := ScriptV7USDSOQHolding(hash32(0x07))
+	assetChange := ScriptV7USDSOQHolding(hash32(0x08))
+	native := ScriptP2WPKH(hash32(0x02))
+	authority := hash32(0x05)
+	in := []types.UTXO{realUTXO(t, 0x10, 0, 100*types.ShorsPerSOQ)}
+	asset := []types.UTXO{realUTXO(t, 0x20, 0, MaxMoney)}
+	rate := types.RecommendedFeeRate
+
+	for _, amount := range []int64{0, -1, MaxMoney + 1} {
+		if _, err := BuildMintUSDSOQTransaction(in, recipient, amount, native, authority,
+			rate); !errors.Is(err, ErrInvalidAmount) {
+			t.Errorf("mint of %d: got %v, want ErrInvalidAmount", amount, err)
+		}
+		if _, err := BuildSendUSDSOQTransaction(asset, in, recipient, amount, assetChange,
+			native, rate); !errors.Is(err, ErrInvalidAmount) {
+			t.Errorf("send of %d: got %v, want ErrInvalidAmount", amount, err)
+		}
+	}
+	for _, amount := range []int64{1, MaxMoney} {
+		if _, err := BuildMintUSDSOQTransaction(in, recipient, amount, native, authority,
+			rate); err != nil {
+			t.Errorf("mint of %d refused: %v", amount, err)
+		}
+		if _, err := BuildSendUSDSOQTransaction(asset, in, recipient, amount, assetChange,
+			native, rate); err != nil {
+			t.Errorf("send of %d refused: %v", amount, err)
+		}
+	}
+}
+
+// AddOutputUSDSOQ panics on a script that is not OP_7 <32>, and both USDSOQ
+// builders reached it with the caller's script before the fee and balance
+// checks. A builder returns an error for a caller's input: a recipient script,
+// or asset change script, of another shape is refused with ErrNotUSDSOQScript
+// whatever the funds and the rate.
+func TestUSDSOQBuildersRefuseAnAssetScriptThatIsNotV7(t *testing.T) {
+	v7 := ScriptV7USDSOQHolding(hash32(0x07))
+	assetChange := ScriptV7USDSOQHolding(hash32(0x08))
+	p2wpkh := ScriptP2WPKH(hash32(0x07))
+	native := ScriptP2WPKH(hash32(0x02))
+	authority := hash32(0x05)
+	asset := []types.UTXO{realUTXO(t, 0x20, 0, 9_000_000_000)}
+	rate := types.RecommendedFeeRate
+
+	for _, c := range []struct {
+		name string
+		soq  int64
+		rate int64
+	}{
+		{"with too little SOQ", 1_000, rate},
+		{"at rate 0", 100 * types.ShorsPerSOQ, 0},
+		{"with enough funds", 100 * types.ShorsPerSOQ, rate},
+	} {
+		in := []types.UTXO{realUTXO(t, 0x10, 0, c.soq)}
+		refusedWithoutPanic(t, "mint to a P2WPKH script "+c.name, ErrNotUSDSOQScript,
+			func() (*Transaction, error) {
+				return BuildMintUSDSOQTransaction(in, p2wpkh, 1_000_000_000, native, authority, c.rate)
+			})
+		refusedWithoutPanic(t, "send to a P2WPKH script "+c.name, ErrNotUSDSOQScript,
+			func() (*Transaction, error) {
+				return BuildSendUSDSOQTransaction(asset, in, p2wpkh, 1_000_000_000, assetChange,
+					native, c.rate)
+			})
+	}
+
+	in := []types.UTXO{realUTXO(t, 0x10, 0, 100*types.ShorsPerSOQ)}
+	refusedWithoutPanic(t, "send with P2WPKH asset change", ErrNotUSDSOQScript,
+		func() (*Transaction, error) {
+			return BuildSendUSDSOQTransaction(asset, in, v7, 1_000_000_000, p2wpkh, native, rate)
+		})
+}
+
+func refusedWithoutPanic(t *testing.T, what string, want error, build func() (*Transaction, error)) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%s panicked: %v", what, r)
+		}
+	}()
+	if _, err := build(); !errors.Is(err, want) {
+		t.Errorf("%s: got %v, want %v", what, err, want)
+	}
+}

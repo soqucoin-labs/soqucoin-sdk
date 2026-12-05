@@ -3763,6 +3763,51 @@
       "find": "\t\t\tm.alert(AlertLedgerError, \"MarkFinal %s:%d: %v\", d.TxID, d.Vout, err)\n\t\t\treturn err\n",
       "replace": "\t\t\tm.alert(AlertLedgerError, \"MarkFinal %s:%d: %v\", d.TxID, d.Vout, err)\n\t\t\tcontinue\n",
       "why": "A final mark the ledger did not record is a failure of the exchange's own book. Passed over, the pass reports success while the book still lists the deposit as pending."
+    },
+    {
+      "id": "tx-usdsoq-mint-amount-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetAmountOutsideTheRange",
+      "find": "len(authorityPKHash))\n\t}\n\tif err := checkAmount(amount); err != nil {",
+      "replace": "len(authorityPKHash))\n\t}\n\tif err := checkAmount(1); err != nil {",
+      "why": "A mint of 0 or a negative amount builds a transaction no node accepts, and one above MaxMoney is refused only by the node. docs/SECURITY.md tells the reader the builders refuse an amount outside 0 < v <= MaxMoney with ErrInvalidAmount."
+    },
+    {
+      "id": "tx-usdsoq-send-amount-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetAmountOutsideTheRange",
+      "find": "requireSameNetwork(usdsoqInputs, soqInputs); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkAmount(amount); err != nil {",
+      "replace": "requireSameNetwork(usdsoqInputs, soqInputs); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkAmount(1); err != nil {",
+      "why": "A transfer of 0 or a negative amount builds a transaction no node accepts, and one above MaxMoney is refused as insufficient USDSOQ rather than as an invalid amount. docs/SECURITY.md tells the reader the builders refuse an amount outside 0 < v <= MaxMoney with ErrInvalidAmount."
+    },
+    {
+      "id": "tx-usdsoq-mint-recipient-script-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetScriptThatIsNotV7",
+      "find": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkUSDSOQScript(recipientScriptPubKey); err != nil {\n\t\treturn nil, err\n\t}\n\n\ttx := NewTransaction()\n\n\t// Add inputs (SOQ UTXOs for fee payment)",
+      "replace": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := error(nil); err != nil {\n\t\treturn nil, err\n\t}\n\n\ttx := NewTransaction()\n\n\t// Add inputs (SOQ UTXOs for fee payment)",
+      "why": "AddOutputUSDSOQ panics on a script that is not OP_7 <32>. Without the check a mint to a caller's P2WPKH script panics in the library, whatever the funds and the rate, instead of returning an error."
+    },
+    {
+      "id": "tx-usdsoq-send-recipient-script-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetScriptThatIsNotV7",
+      "find": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkUSDSOQScript(recipientScriptPubKey); err != nil {\n\t\treturn nil, err\n\t}\n\ttx := NewTransaction()\n\n\t// Add USDSOQ inputs",
+      "replace": "checkAmount(amount); err != nil {\n\t\treturn nil, err\n\t}\n\tif err := error(nil); err != nil {\n\t\treturn nil, err\n\t}\n\ttx := NewTransaction()\n\n\t// Add USDSOQ inputs",
+      "why": "AddOutputUSDSOQ panics on a script that is not OP_7 <32>. Without the check a transfer to a caller's P2WPKH script panics in the library, whatever the funds and the rate, instead of returning an error."
+    },
+    {
+      "id": "tx-usdsoq-send-asset-change-script-not-checked",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestUSDSOQBuildersRefuseAnAssetScriptThatIsNotV7",
+      "find": "\t\tif err := checkUSDSOQScript(usdsoqChangeScriptPubKey); err != nil {",
+      "replace": "\t\tif err := error(nil); err != nil {",
+      "why": "AddOutputUSDSOQ panics on a script that is not OP_7 <32>. Without the check a transfer whose asset change goes to a caller's P2WPKH script panics in the library instead of returning an error."
     }
   ]
 }
