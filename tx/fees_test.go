@@ -85,13 +85,13 @@ func TestMinOutputValueFollowsScriptSize(t *testing.T) {
 func TestBuildSendRefusesRecipientBelowRelayFloor(t *testing.T) {
 	in := []types.UTXO{realUTXO(t, 0x10, 0, 5_000_000_000)}
 	spk := ScriptP2WPKH(hash32(0x02))
-	for _, amt := range []int64{1, 100_000, 279_499} {
+	for _, amt := range []int64{1, 100_000, 279_499, 279_500, 999_999} {
 		_, err := BuildSendTransaction(in, spk, amt, spk, types.RecommendedFeeRate)
 		if !errors.Is(err, ErrBelowDust) {
-			t.Errorf("amount %d accepted: %v (the node would reject the output as non-standard)", amt, err)
+			t.Errorf("amount %d accepted: %v (below MinPaymentValue)", amt, err)
 		}
 	}
-	if _, err := BuildSendTransaction(in, spk, 279_500, spk, types.RecommendedFeeRate); err != nil {
+	if _, err := BuildSendTransaction(in, spk, 1_000_000, spk, types.RecommendedFeeRate); err != nil {
 		t.Errorf("amount at the floor refused: %v", err)
 	}
 }
@@ -101,7 +101,7 @@ func TestBuildSendFoldsSubFloorChangeIntoFee(t *testing.T) {
 	// Fee for 1 input, 2 outputs at 1000 shors/vB is (1073+1)*1000.
 	fee := int64(1074) * types.RecommendedFeeRate
 	amount := int64(1_000_000_000)
-	for _, change := range []int64{0, 100_000, 279_499} {
+	for _, change := range []int64{0, 100_000, 279_499, 279_500, 999_999} {
 		in := []types.UTXO{realUTXO(t, 0x10, 0, amount+fee+change)}
 		tr, err := BuildSendTransaction(in, spk, amount, ScriptP2WPKH(hash32(0x03)), types.RecommendedFeeRate)
 		if err != nil {
@@ -111,12 +111,12 @@ func TestBuildSendFoldsSubFloorChangeIntoFee(t *testing.T) {
 			t.Errorf("change %d: %d outputs, want the sub-floor change folded into fee", change, len(tr.Outputs))
 		}
 	}
-	in := []types.UTXO{realUTXO(t, 0x10, 0, amount+fee+279_500)}
+	in := []types.UTXO{realUTXO(t, 0x10, 0, amount+fee+1_000_000)}
 	tr, err := BuildSendTransaction(in, spk, amount, ScriptP2WPKH(hash32(0x03)), types.RecommendedFeeRate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tr.Outputs) != 2 || tr.Outputs[1].Value != 279_500 {
+	if len(tr.Outputs) != 2 || tr.Outputs[1].Value != 1_000_000 {
 		t.Errorf("change at the floor should be emitted: %+v", tr.Outputs)
 	}
 }

@@ -7,7 +7,7 @@
 //	soq-htlc key-hash -keystore F -address A
 //	soq-htlc script   CONTRACT
 //	soq-htlc fund     CONTRACT PARTY -amount SOQ -inputs txid:vout,... -record FILE
-//	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout
+//	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout -blocks-to-lock N
 //	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A -inclusion N -record FILE
 //	soq-htlc refund   CONTRACT PARTY -outpoint txid:vout -to A -record FILE
 //	soq-htlc secret   CONTRACT -outpoint txid:vout -from-height H
@@ -166,7 +166,7 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 			case "lock-margin":
 				fs.Int64Var(&o.lockMargin, name, 0, "least number of blocks between the tip and the lock height")
 			case "blocks-to-lock":
-				fs.Int64Var(&o.blocksToLock, name, 0, "least number of blocks the tip must leave before the lock height")
+				fs.Int64Var(&o.blocksToLock, name, 0, "least number of blocks the tip must leave before the lock height, 1 or more; required")
 			case "secret-file":
 				fs.StringVar(&o.secretFile, name, "", "file, readable by its owner alone, with the secret as 64 hexadecimal digits")
 			case "inclusion":
@@ -517,6 +517,9 @@ func (e env) fund(ctx context.Context, o *options) error {
 }
 
 func (e env) audit(ctx context.Context, o *options) error {
+	if o.blocksToLock < 1 {
+		return fmt.Errorf("-blocks-to-lock: name the blocks the tip must leave before the lock height, 1 or more: %w", htlc.ErrLockTooNear)
+	}
 	network, p, err := o.contract()
 	if err != nil {
 		return err

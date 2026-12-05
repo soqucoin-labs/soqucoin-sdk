@@ -122,8 +122,8 @@ func TestBatchPaysEveryRecipientExactlyInOrder(t *testing.T) {
 	}
 }
 
-// A remainder under the relay floor is left as fee and no output carries it;
-// a remainder at the floor is the change output.
+// A remainder under MinPaymentValue of the change script is left as fee and
+// no output carries it; a remainder at that floor is the change output.
 func TestBatchChangeAtTheRelayFloor(t *testing.T) {
 	const rate = int64(1000)
 	change := ScriptP2WPKH(hash32(0x03))
@@ -133,7 +133,7 @@ func TestBatchChangeAtTheRelayFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	fee := probe.EstimateFee(rate)
-	floor := MinOutputValue(change)
+	floor := MinPaymentValue(change)
 
 	at, err := BuildBatchTransaction([]types.UTXO{realUTXO(t, 0x10, 0, 4_000_000_000+fee+floor)}, outputs, change, rate)
 	if err != nil {

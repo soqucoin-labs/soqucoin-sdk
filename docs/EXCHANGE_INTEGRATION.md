@@ -1058,11 +1058,16 @@ func main() {
 }
 ```
 
-`tx.BuildAndSign` measures the transaction's weight on its real serialized form, refuses recipient
-amounts below the node's relay floor (`tx.MinOutputValue`, 279,500 shors for a normal output),
-refuses amounts outside the node's range, and refuses fees above `tx.MaxFeeShors` or rates above
-`tx.MaxFeeRateShorsPerVB`. Change below the floor is left to the miner rather than emitted as an
-output the node would reject. Before returning, it verifies every input as the node will
+`tx.BuildAndSign` measures the transaction's weight on its real serialized form. It refuses a
+recipient amount below `tx.MinPaymentValue`. It refuses an amount outside the node's range. It
+refuses a fee above `tx.MaxFeeShors` and a rate above `tx.MaxFeeRateShorsPerVB`.
+
+A node asks 0.01 SOQ more in fee for each output below 0.01 SOQ. `tx.BuildAndSign` makes no such
+output. `tx.MinPaymentValue` is the smallest amount it pays. For an address it's 1,000,000 shors.
+Change below it is left to the miner as fee. The fee paid can then pass `tx.MaxFeeShors` by less
+than `tx.MinPaymentValue` of the change script.
+
+Before returning, `tx.BuildAndSign` verifies every input as the node will
 (`tx.Transaction.VerifyAll`: the hashtype read from the witness, the key hashed against the
 output's program, the signature checked over the recomputed sighash), so a signer fault surfaces
 as a build error rather than as a rejected broadcast. A payout is pre-flighted with `VerifyAll`,

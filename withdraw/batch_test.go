@@ -109,7 +109,7 @@ func TestSubmitBatchRefusesAndRecordsNothing(t *testing.T) {
 		return edit(append([]Payee(nil), good...))
 	}
 	floorScript, _ := address.ScriptFor(good[0].Address)
-	floor := tx.MinOutputValue(floorScript)
+	floor := tx.MinPaymentValue(floorScript)
 
 	cases := []struct {
 		name   string
@@ -134,7 +134,7 @@ func TestSubmitBatchRefusesAndRecordsNothing(t *testing.T) {
 		}), 1000},
 		{"an amount of zero", "b", with(func(ps []Payee) []Payee { ps[0].Amount = 0; return ps }), 1000},
 		{"a negative amount", "b", with(func(ps []Payee) []Payee { ps[0].Amount = -5; return ps }), 1000},
-		{"an amount one shor under the relay floor", "b", with(func(ps []Payee) []Payee { ps[1].Amount = floor - 1; return ps }), 1000},
+		{"an amount one shor under the floor", "b", with(func(ps []Payee) []Payee { ps[1].Amount = floor - 1; return ps }), 1000},
 		{"an amount above MaxMoney", "b", with(func(ps []Payee) []Payee { ps[1].Amount = types.MaxMoney + 1; return ps }), 1000},
 		{"a total above MaxMoney", "b", with(func(ps []Payee) []Payee {
 			ps[0].Amount, ps[1].Amount = types.MaxMoney, types.MaxMoney
@@ -157,7 +157,7 @@ func TestSubmitBatchRefusesAndRecordsNothing(t *testing.T) {
 	// The amount exactly at the floor is accepted, so the floor is the bound.
 	atFloor := with(func(ps []Payee) []Payee { ps[1].Amount = floor; return ps })
 	if _, _, err := e.SubmitBatch(ctx, "at-floor", atFloor, 1000); err != nil {
-		t.Errorf("an amount at the relay floor was refused: %v", err)
+		t.Errorf("an amount at the floor was refused: %v", err)
 	}
 
 	noBatch := newEngine(t, store, utxo.NewSpentSet("", nil), &fakeNet{mode: "ok"}, bigCoins())

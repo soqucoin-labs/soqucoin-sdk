@@ -533,11 +533,13 @@ exactly; the RPC client reads every output value the node prints through it, and
 the same form from a user (`"12.5"`, up to eight fraction digits, no sign or
 exponent). Nothing validates the amount's meaning on your behalf.
 
-Do not route an amount through `float64`. The builders
-refuse amounts outside `0 < v <= tx.MaxMoney` (`tx.ErrInvalidAmount`), recipient
-amounts below the node's relay floor (`tx.MinOutputValue`, `tx.ErrBelowDust`), and
-input sums that would overflow; treat all of those as per-request errors, not as
-system failures:
+Do not route an amount through `float64`. The builders refuse an amount outside
+`0 < v <= tx.MaxMoney` (`tx.ErrInvalidAmount`). The SOQ payment builders refuse a recipient
+amount below `tx.MinPaymentValue` (`tx.ErrBelowDust`). The two USDSOQ builders take a smaller
+asset amount. A node asks 0.01 SOQ more in fee for each output below 1,000,000. A mint's
+authority marker always counts. The USDSOQ builders add 0.01 SOQ to the fee for each such
+output. The SOQ payment builders refuse input sums that would overflow.
+Treat each refusal as an error of that one request:
 
 ```go
 // Reject anything non-positive before it reaches a builder.
@@ -588,7 +590,7 @@ The depth is a number of confirmations. It depends on the amount.
 
 `htlc.MinDepth` gives the depth for an amount. You can ask for more. `Fund` refuses less.
 
-`Fund` refuses an amount below `htlc.MinAmount`, 419,300 shors. A claim of a smaller output can't pay its fee and stay above the node's relay floor.
+`Fund` refuses an amount below `htlc.MinAmount`, 2,399,000 shors. A claim's one output must hold 0.01 SOQ (`tx.SoftDustLimit`). At the recommended rate a claim's fee is 1,398,000 shors, or 1,399,000 from a lock height of 8,388,608. A smaller contract can't cover both at every lock height.
 
 `htlc.BuildFunding` builds the same transaction in every chain state. It can't see the chain. Make the check of `Fund` yourself before you broadcast what it built.
 
@@ -599,6 +601,8 @@ The node refuses a public key whose first byte is `0xff`. One ML-DSA-44 key in 2
 ### Audit before you act
 
 `htlc.Audit` compares the funded output with the terms you agreed. It derives the script from the four parameters. An address the other party sent takes no part. `Audit` refuses a spent output and an output with a spend in the mempool. It refuses a value below the amount. It refuses a funding below the depth.
+
+`Audit` also takes the number of blocks the tip must leave before the lock height. Pass the blocks you need to finish your next step. From the lock height on, the payer's refund is valid in the next block. `Audit` refuses when fewer blocks are left. It refuses a number below 1 before it asks the node. `soq-htlc audit` requires the number as `-blocks-to-lock`.
 
 ### Claim with a margin
 

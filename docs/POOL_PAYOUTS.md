@@ -52,7 +52,7 @@ submit the batch again under the same id.
 |-------|-------|--------|
 | Payees in one batch | 500 | `withdraw.MaxBatchPayees` |
 | Inputs in one transaction | 80 | `utxo.MaxInputsPerTX` |
-| Smallest payout | 279,500 shors (0.002795 SOQ) | `tx.MinOutputValue`, the node's relay floor for an address output |
+| Smallest payout | 1,000,000 shors (0.01 SOQ) | `tx.MinPaymentValue` for an address output |
 | Payee address | Witness version 1, on the engine's network, named once in the batch | `Engine.SubmitBatch` |
 | Fee rate | 1,000 shors per vByte recommended, 100,000 at most | `types.RecommendedFeeRate`, `tx.MaxFeeRateShorsPerVB` |
 | Fee of one transaction | 2 SOQ at most | `tx.MaxFeeShors` |
@@ -61,8 +61,11 @@ submit the batch again under the same id.
 The largest batch the SDK builds, 80 inputs and 500 payees, weighs 398,622 weight units. Every
 batch inside the limits is a standard transaction on the node.
 
-Set the pool's minimum payout at or above the smallest payout. A balance under it stays in the
-ledger until it grows.
+A node asks 0.01 SOQ more in fee for each output below 0.01 SOQ. A batch the SDK builds has no
+such output. `tx.MinPaymentValue` is the smallest amount a batch pays. Change below it is left to
+the miner as fee. The fee paid can then pass `tx.MaxFeeShors` by less than `tx.MinPaymentValue` of
+the change script. Set the pool's minimum payout at or above the smallest payout. A balance under
+it stays in the ledger until it grows.
 
 ## Fees
 
