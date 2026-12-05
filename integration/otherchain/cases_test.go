@@ -212,15 +212,32 @@ func (l *lossy) Call(ctx context.Context, method string, params ...interface{}) 
 	return nil, errors.New("read tcp 127.0.0.1: connection reset by peer (the answer was lost)")
 }
 
-// nodeRefused requires err to be a refusal by the node and returns its text.
-func nodeRefused(t *testing.T, err error, what string) string {
+// nodeRefused requires err to be a refusal by the node whose text holds one
+// of want, and returns the text.
+func nodeRefused(t *testing.T, err error, what string, want ...string) string {
 	t.Helper()
 	var e *rpc.Error
 	if !errors.As(err, &e) {
 		t.Fatalf("%s: want a refusal by the node; got %v", what, err)
 	}
 	t.Logf("%s: the node refused: %s", what, e.Message)
-	return e.Message
+	for _, w := range want {
+		if strings.Contains(e.Message, w) {
+			return e.Message
+		}
+	}
+	t.Fatalf("%s: the node refused with %q; want a text holding one of %q", what, e.Message, want)
+	return ""
+}
+
+// lowFee is the node's text for a spend below its relay floor. Dogecoin Core
+// 1.14.9 answers "insufficient priority" for a spend below its floor whose
+// coin-age priority is too low as well, which every spend of the cases is.
+func lowFee(chain otherchain.Chain) string {
+	if chain == otherchain.Dogecoin {
+		return "insufficient priority"
+	}
+	return "min relay fee not met"
 }
 
 // toolRefused requires err to be the package's own refusal, sent nowhere.
@@ -279,7 +296,8 @@ func (c *caseRun) fund(r *regtest, hash [32]byte, amount, blocks int64) othercha
 }
 
 // claimable funds a contract and mines it to the depth Audit asks, leaving
-// room for a claim: the lock height is 20 blocks past the margin Redeem keeps.
+// room for a claim: the tip is then MinDepth + 20 blocks below the lock
+// height, 19 more than the MinDepth + 1 Redeem keeps with an inclusion of 1.
 func (c *caseRun) claimable(r *regtest) ([32]byte, otherchain.Lock) {
 	r.t.Helper()
 	s, hash := newSecret()
@@ -297,12 +315,13 @@ func (c *caseRun) audited(r *regtest, l otherchain.Lock) otherchain.Lock {
 	return a
 }
 
-// refundable funds a contract of amount whose lock height the tip then
-// reaches, so the refund is valid in the next block.
+// refundable funds a contract of amount whose lock height is MinDepth + 1
+// blocks above the tip, the nearest Participate takes, and mines to the lock
+// height, so the refund is valid in the next block.
 func (c *caseRun) refundable(r *regtest, amount int64) otherchain.Lock {
 	r.t.Helper()
 	_, hash := newSecret()
-	l := c.fund(r, hash, amount, 2)
+	l := c.fund(r, hash, amount, c.depth+1)
 	r.mineTo(int64(l.Contract.LockTime))
 	return l
 }
@@ -311,7 +330,7 @@ func (c *caseRun) refundable(r *regtest, amount int64) otherchain.Lock {
 
 // whileInvalidated is the refusal of a node whose tip invalidateblock has
 // taken below its best header. Dogecoin Core 1.14.9 keeps the invalidated
-// branch's tip as its best header, so until the active chain passes that
+// branch's tip as its best header, so until the active chain reaches that
 // height the package finds the node behind its headers. Bitcoin Core 32.1
 // and Litecoin Core 0.21.5.8 drop it, and the package answers other.
 func (c *caseRun) whileInvalidated(other error) error {
@@ -434,8 +453,9 @@ func (c *caseRun) reorganisations(t *testing.T) {
 			}
 			return
 		}
-		if msg := nodeRefused(t, err, "the refund on the second branch while the claim waits"); !strings.Contains(msg, "txn-mempool-conflict") || rid == "" || r.confs(rid) != -1 {
-			t.Fatalf("want the refund refused for the waiting claim, with its identifier: %q, %q", rid, msg)
+		nodeRefused(t, err, "the refund on the second branch while the claim waits", "txn-mempool-conflict")
+		if rid == "" || r.confs(rid) != -1 {
+			t.Fatalf("want the refused refund's identifier, unknown to the node: %q", rid)
 		}
 		r.call("prioritisetransaction", cid, 0, 100_000_000) // undo deprioritise
 		r.mine(1)
@@ -469,7 +489,7 @@ func (c *caseRun) reorganisations(t *testing.T) {
 		}
 		r.mine(1)
 		if c.chain == otherchain.Dogecoin {
-			r.mine(1) // past the invalidated branch's tip, its best header
+			r.mine(1) // to the height of the invalidated branch's tip, its best header
 		}
 		rid2, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), c.rate)
 		if err != nil || rid2 != rid {
@@ -528,7 +548,7 @@ func (c *caseRun) feeFloor(t *testing.T) {
 				floor, id = rate, rid
 				break
 			}
-			nodeRefused(t, err, fmt.Sprintf("Refund at %d per 1,000 bytes", rate))
+			nodeRefused(t, err, fmt.Sprintf("Refund at %d per 1,000 bytes", rate), lowFee(c.chain))
 			if rid == "" || r.confs(rid) != -1 {
 				t.Fatalf("the refused refund %q is known to the node, or came with no identifier", rid)
 			}
@@ -540,7 +560,24 @@ func (c *caseRun) feeFloor(t *testing.T) {
 		if r.confs(id) != 1 {
 			t.Fatalf("the refund taken at %d is not in the next block", floor)
 		}
-		t.Logf("the node's floor on %s: %d per 1,000 bytes", c.chain, floor)
+		// The node's relay fee is 100 base units per 1,000 bytes on Bitcoin
+		// Core 32.1, 1,000 on Litecoin Core 0.21.5.8 and 100,000 on Dogecoin
+		// Core 1.14.9. The package measures a spend with a 73-byte signature
+		// and rounds the fee up, so on Bitcoin 97 is the first rate of the
+		// list whose fee meets the node's; on the other two the first rate
+		// taken is the relay fee itself.
+		var info struct {
+			RelayFee json.Number `json:"relayfee"`
+		}
+		r.unmarshal(r.call("getnetworkinfo"), &info)
+		want := map[otherchain.Chain]struct{ relay, floor int64 }{
+			otherchain.Bitcoin:  {100, 97},
+			otherchain.Litecoin: {1000, 1000},
+			otherchain.Dogecoin: {100_000, 100_000},
+		}[c.chain]
+		if relay := units(t, info.RelayFee); relay != want.relay || floor != want.floor {
+			t.Fatalf("on %s the relay fee is %d and the first rate taken %d per 1,000 bytes; want %d and %d", c.chain, relay, floor, want.relay, want.floor)
+		}
 	})
 
 	// Dogecoin Core caps a raw transaction's fee at 100 DOGE
@@ -560,7 +597,7 @@ func (c *caseRun) feeFloor(t *testing.T) {
 			}
 			return
 		}
-		nodeRefused(t, err, "Refund at 50,000,000 per 1,000 bytes")
+		nodeRefused(t, err, "Refund at 50,000,000 per 1,000 bytes", "Fee exceeds maximum")
 		if rid == "" || r.inMempool(rid) {
 			t.Fatalf("the refused refund %q is in the mempool or came with no identifier", rid)
 		}
@@ -585,8 +622,9 @@ func (c *caseRun) feeFloor(t *testing.T) {
 		}
 		r2, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, to, 20*floor)
 		if c.chain == otherchain.Litecoin {
-			if msg := nodeRefused(t, err, "Refund at twenty times the rate"); !strings.Contains(msg, "txn-mempool-conflict") || r2 == "" || !r.inMempool(r1) {
-				t.Fatalf("want the second refund refused for the first, with its identifier: %q, %q", r2, msg)
+			nodeRefused(t, err, "Refund at twenty times the rate", "txn-mempool-conflict")
+			if r2 == "" || !r.inMempool(r1) {
+				t.Fatalf("want the refused second refund's identifier and the first waiting: %q", r2)
 			}
 			r.mine(1)
 			if r.confs(r1) != 1 {
@@ -610,7 +648,7 @@ func (c *caseRun) feeFloor(t *testing.T) {
 		r := c.r.on(t)
 		s, lock := c.claimable(r)
 		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), 1, 1)
-		nodeRefused(t, err, "Redeem at 1 per 1,000 bytes")
+		nodeRefused(t, err, "Redeem at 1 per 1,000 bytes", lowFee(c.chain))
 		if cid == "" || r.confs(cid) != -1 {
 			t.Fatalf("the refused claim %q is known to the node, or came with no identifier", cid)
 		}
@@ -772,7 +810,7 @@ func (c *caseRun) payee(t *testing.T) {
 		case "package":
 			toolRefused(t, err, rid, v.name)
 		case "node":
-			nodeRefused(t, err, v.name)
+			nodeRefused(t, err, v.name, "scriptpubkey", "maxburnamount")
 			if rid == "" || r.confs(rid) != -1 {
 				t.Errorf("%s: the refused refund %q is known to the node, or came with no identifier", v.name, rid)
 			}
@@ -891,7 +929,7 @@ func (c *caseRun) claimShapes(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := r.send(tx); err != nil {
-				nodeRefused(t, err, "sent to the node")
+				nodeRefused(t, err, "sent to the node", "script-verify-flag")
 				if c.chain == otherchain.Dogecoin {
 					t.Logf("relay refuses this shape and Dogecoin Core 1.14.9 has no generateblock to mine it")
 					return
@@ -995,7 +1033,7 @@ func (c *caseRun) claimShapes(t *testing.T) {
 			t.Fatalf("with the outpoint's identifier in capitals: %x, %v", got, err)
 		}
 		_, err = otherchain.ExtractSecret(c.ctx, r.rpc, r.p, strings.Repeat("cd", 32), l)
-		nodeRefused(t, err, "ExtractSecret over an identifier the node does not know")
+		nodeRefused(t, err, "ExtractSecret over an identifier the node does not know", "No such mempool or blockchain transaction")
 		r.mine(1)
 	})
 }
