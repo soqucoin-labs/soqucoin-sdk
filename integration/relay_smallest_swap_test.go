@@ -116,7 +116,7 @@ func TestSmallestSwapContractIsClaimedThroughAPeer(t *testing.T) {
 	const (
 		wait      = 60 * time.Second
 		inclusion = 6
-		claimFee  = 1_398_000 // 1,397 virtual bytes and the margin, at types.RecommendedFeeRate, below lock height 8,388,608
+		claimFee  = 1_675_000 // the largest relayed form, 1,674 virtual bytes, and the margin, at types.RecommendedFeeRate, below lock height 32,768
 	)
 	secret := sha256.Sum256([]byte("the smallest contract, claimed"))
 	terms := s.terms(secret, s.sender.height()+200)
@@ -147,7 +147,7 @@ func TestSmallestSwapContractIsRefundedThroughAPeer(t *testing.T) {
 	ctx := context.Background()
 	const (
 		wait      = 60 * time.Second
-		refundFee = 1_390_000 // 1,389 virtual bytes and the margin, at types.RecommendedFeeRate
+		refundFee = 1_667_000 // the largest relayed form, 1,666 virtual bytes, and the margin, at types.RecommendedFeeRate
 	)
 	secret := sha256.Sum256([]byte("the smallest contract, refunded"))
 	// A lock height from 128 up, so that the script holds it in more than one

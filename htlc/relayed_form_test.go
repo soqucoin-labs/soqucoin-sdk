@@ -70,3 +70,14 @@ func TestSpendAtTheRecommendedRatePaysItForEveryRelayedLastItem(t *testing.T) {
 		}
 	}
 }
+
+// largestForm returns a copy of a spend with the key item and the trailer at
+// the largest lengths a node relays, the form whose size the builders' fee
+// pays for.
+func largestForm(tr *tx.Transaction) *tx.Transaction {
+	c := clone(tr)
+	items := c.Inputs[0].WitnessData
+	items[1] = append([]byte{0x00}, items[1]...)
+	items[len(items)-1] = make([]byte, types.SignatureSize+1)
+	return c
+}

@@ -1725,9 +1725,27 @@
       "file": "htlc/spend.go",
       "package": "./htlc",
       "test": "TestClaimHasTheRuledShape",
-      "find": "\tt.Inputs[0].WitnessData = witness(make([]byte, signatureItemSize), publicKey, preimage, script)\n\tfee := t.EstimateFee(feeRate)",
+      "find": "\tt.Inputs[0].WitnessData = sizing\n\tfee := t.EstimateFee(feeRate)",
       "replace": "\tfee := t.EstimateFee(feeRate)",
       "why": "An input with no witness is sized as a two-item payment witness, about 1,470 bytes smaller than a claim's. A fee measured that way is about a quarter under the rate asked for, and under the relay floor when the rate asked is near it."
+    },
+    {
+      "id": "htlc-fee-key-item-at-the-length-it-is-signed-with",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestClaimHasTheRuledShape",
+      "find": "\tsizing[1] = make([]byte, relayedKeyItemSize)\n",
+      "replace": "",
+      "why": "The key item is outside the signature and the transaction id, and a node relays it as 0x00 and the key. A fee measured on the raw key pays for that form of a claim from lock height 32,768 only by spending tx.FeeMarginVBytes, the margin kept for a rounding difference against the node's size."
+    },
+    {
+      "id": "htlc-fee-trailer-at-the-length-it-is-built-with",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSpendAtTheRecommendedRatePaysItForEveryRelayedLastItem",
+      "find": "\tsizing[len(sizing)-1] = make([]byte, relayedTrailerSize)\n",
+      "replace": "",
+      "why": "The last witness item is outside the signature and the transaction id, and a node relays it at 2,421 bytes. A fee measured on the 1,313 bytes the builder writes pays about 835 shors a virtual byte at the recommended rate for that form, which a default block producer leaves out of its blocks."
     },
     {
       "id": "htlc-verify-digest-over-the-output-script",
@@ -2762,24 +2780,24 @@
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
       "find": "\tif t.Amount < MinAmount {",
       "replace": "\tif false && t.Amount < MinAmount {",
-      "why": "An output below MinAmount is funded and then spent by no claim of the package at the recommended fee rate: the claim would leave its one output below tx.SoftDustLimit. A refund at that rate takes it back from 2,390,000 shors up."
+      "why": "An output below MinAmount is funded and then spent by no claim of the package at the recommended fee rate: the claim would leave its one output below tx.SoftDustLimit. A refund at that rate takes it back from 2,667,000 shors up."
     },
     {
       "id": "htlc-min-amount-one-shor-low",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 2_399_000",
-      "replace": "const MinAmount = 2_398_999",
-      "why": "MinAmount is the least value BuildClaim takes at the recommended fee rate. One shor lower, the terms pass an amount whose claim the builder refuses at a lock height from 8,388,608."
+      "find": "const MinAmount = 2_676_000",
+      "replace": "const MinAmount = 2_675_999",
+      "why": "MinAmount is the least value BuildClaim takes at the recommended fee rate. One shor lower, the terms pass an amount whose claim the builder refuses at a lock height from 32,768."
     },
     {
       "id": "htlc-min-amount-one-shor-high",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 2_399_000",
-      "replace": "const MinAmount = 2_399_001",
+      "find": "const MinAmount = 2_676_000",
+      "replace": "const MinAmount = 2_676_001",
       "why": "The constant is pinned from both sides: one shor higher, the terms refuse an amount a claim can spend."
     },
     {
