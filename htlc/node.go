@@ -511,15 +511,23 @@ func audit(ctx context.Context, node Node, network types.Network, terms Terms, d
 	}, nil
 }
 
+// DefaultInclusion is the inclusion soq-htlc's claim takes when -inclusion
+// is not given: 30 blocks for a claim to get into a block. Within them Raise
+// at no rate pays the node's estimate, then BulkFeeRate in the last
+// BulkBlocks.
+const DefaultInclusion int64 = 30
+
 // Claim audits the contract's output, then builds, signs and broadcasts the
 // claim that takes it with the secret. The party is the payee.
 //
 // A claim shows the secret to every node it reaches, so each check comes
 // before the signer is asked: the party's own key under the 0xff rule and
 // against Params.PayeeKeyHash (ErrWrongKey); the preimage against Params.Hash
-// (ErrPreimage); every check of Audit, with depth + inclusion as the blocks
-// the tip must leave before the lock height. inclusion is the number of
-// blocks allowed for the claim to get into a block, at least 1; the claim
+// (ErrPreimage); a destination the party's signer holds a key for
+// (ErrDestination), since only that key can sign a child that raises the
+// claim's fee (Raise); every check of Audit, with depth + inclusion as the
+// blocks the tip must leave before the lock height. inclusion is the number
+// of blocks allowed for the claim to get into a block, at least 1; the claim
 // then lies at least the depth below the lock height, from which the payer's
 // refund is valid. Past that point Claim refuses (ErrLockTooNear), and a
 // secret that no chain shows yet stays private. An inclusion whose sum with
@@ -529,41 +537,27 @@ func audit(ctx context.Context, node Node, network types.Network, terms Terms, d
 // The claim is built by BuildClaim on the value the node holds. record, when
 // set, receives it before it is sent; its bytes hold the secret. The
 // transaction is returned whenever one was signed and verified, also beside
-// an error of the record, of the second read below or of the broadcast. A claim does not
-// signal replacement: its fee is raised by a transaction that spends its
-// output.
+// an error of the record, of the second audit below or of the broadcast. A
+// claim does not signal replacement: Raise raises its fee with a child that
+// spends its output.
 //
-// Neither the signer nor the record is bounded in time, so the tip is read a
-// second time after the record returned and just before the broadcast. When
-// that read finds the lock height nearer than depth + inclusion, or cannot
-// read the tip (the node does not answer, is on another chain or is not
-// synchronised), Claim returns ErrLockTooNear, with the cause where the read
-// failed, beside the signed claim. Nothing was sent.
+// Neither the signer nor the record is bounded in time, so every check of
+// Audit runs a second time after the record returned and just before the
+// broadcast: the tip, the margin and the output, unspent, at the depth and
+// of the value. When that audit refuses, Claim returns ErrLockTooNear with
+// the cause beside the signed claim. Nothing was sent.
 //
 // What the caller does with those bytes depends on the secret. The rule is
 // for a claim that shows the secret for the first time: its bytes are not
 // sent later, by Claim or by the caller, since they show the secret and from
 // the lock height on the payer's refund is valid. A caller that still wants
 // the output calls Claim again, which audits again and refuses before the
-// signer once the margin is gone. A payee whose secret the other chain
-// already shows has nothing to keep private: its claim has to be mined before
-// the payer's refund, so it sends the recorded bytes at once. Claim does not
-// send for that payee either; inside the margin it refuses every caller.
+// signer once the margin is gone. A payee whose secret is already public,
+// because the other chain or a mempool shows it, has nothing to keep
+// private: its claim has to be mined before the payer's refund, and
+// ClaimPublicSecret sends it inside the margin.
 func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string, vout uint32, preimage [32]byte, s Spend, inclusion int64, record Record) (*tx.Transaction, error) {
-	own, err := party.keyHash()
-	if err != nil {
-		return nil, err
-	}
-	if own != terms.Params.PayeeKeyHash {
-		return nil, fmt.Errorf("%w: the payee of the contract is not the party", ErrWrongKey)
-	}
-	if sha256.Sum256(preimage[:]) != terms.Params.Hash {
-		return nil, ErrPreimage
-	}
-	if _, err := party.Signer.PublicKeyFor(s.PayToAddress); err != nil {
-		return nil, fmt.Errorf("%w: the signer holds no key for the destination, so no child could raise the claim's fee: %w", ErrDestination, err)
-	}
-	depth, script, err := terms.check()
+	depth, script, err := claimChecks(party, terms, preimage, s)
 	if err != nil {
 		return nil, err
 	}
@@ -585,15 +579,72 @@ func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string
 	if err := keep(t, record); err != nil {
 		return t, err
 	}
-	info, err := chain(ctx, node, party.Network)
-	if err != nil {
-		return t, fmt.Errorf("%w: the tip could not be read again after the record, and nothing was sent: %w", ErrLockTooNear, err)
-	}
-	if left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {
-		return t, fmt.Errorf("%w: %d blocks from the tip at %d after the record, want %d; nothing was sent", ErrLockTooNear, left, info.Blocks, depth+inclusion)
+	if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {
+		if errors.Is(err, ErrLockTooNear) {
+			return t, fmt.Errorf("%w, at the second audit after the record; nothing was sent", err)
+		}
+		return t, fmt.Errorf("%w: the second audit after the record refused, and nothing was sent: %w", ErrLockTooNear, err)
 	}
 	_, err = node.Broadcast(ctx, t.SerializeHex(), t.TxID())
 	return t, err
+}
+
+// ClaimPublicSecret is Claim for a payee whose secret is already public: the
+// other chain shows it, or a mempool holds a claim that shows it. Such a
+// payee loses the output to the payer's refund unless its claim is mined
+// first, and showing the secret again costs it nothing. ClaimPublicSecret
+// therefore sends inside the margin, at the lock height and past it, while
+// the output is unspent.
+//
+// Every check of Claim but the margin comes before the signer is asked: the
+// party, the preimage, the destination, the terms, the node's chain and
+// synchronisation, the activation rules, and the output unspent in a block
+// and in the mempool (ErrNotFunded), of the script, the value and the depth.
+// There is no second audit: the secret is public, so a send after the tip
+// moves shows nothing new, and a node refuses a claim of a spent output.
+// The fee is the rate of s, the node's estimate at none; Raise raises it.
+//
+// The caller states the fact this function cannot check: a payee whose
+// secret no chain shows yet, and that calls it inside the margin, shows the
+// secret at a tip from which the payer's refund can win.
+func ClaimPublicSecret(ctx context.Context, node Node, party Party, terms Terms, txid string, vout uint32, preimage [32]byte, s Spend, record Record) (*tx.Transaction, error) {
+	depth, script, err := claimChecks(party, terms, preimage, s)
+	if err != nil {
+		return nil, err
+	}
+	// No margin: math.MinInt64 blocks before the lock height is no bound.
+	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64)
+	if err != nil {
+		return nil, err
+	}
+	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
+	if err != nil {
+		return nil, err
+	}
+	t, err := buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)
+	if err != nil {
+		return nil, err
+	}
+	return t, send(ctx, node, t, record)
+}
+
+// claimChecks are the checks of Claim and ClaimPublicSecret that ask no node:
+// the party, the preimage, the destination and the terms.
+func claimChecks(party Party, terms Terms, preimage [32]byte, s Spend) (depth int64, script []byte, err error) {
+	own, err := party.keyHash()
+	if err != nil {
+		return 0, nil, err
+	}
+	if own != terms.Params.PayeeKeyHash {
+		return 0, nil, fmt.Errorf("%w: the payee of the contract is not the party", ErrWrongKey)
+	}
+	if sha256.Sum256(preimage[:]) != terms.Params.Hash {
+		return 0, nil, ErrPreimage
+	}
+	if _, err := party.Signer.PublicKeyFor(s.PayToAddress); err != nil {
+		return 0, nil, fmt.Errorf("%w: the signer holds no key for the destination, so no child could raise the claim's fee: %w", ErrDestination, err)
+	}
+	return terms.check()
 }
 
 // Refund builds, signs and broadcasts the refund that takes the contract's

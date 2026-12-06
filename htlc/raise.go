@@ -32,6 +32,17 @@ var (
 	ErrSpent = errors.New("htlc: a block spends the contract's output")
 )
 
+// BulkBlocks is the count of last blocks of a claim's inclusion in which
+// Raise at no rate pays BulkFeeRate: from the tip at which the lock height is
+// depth + BulkBlocks blocks away, and on past the lock height. A producer of
+// the default settings fills 3,000,000 weight a block, 750,000 virtual bytes,
+// of which the standard lane is 50,000 (soqucoin src/policy/policy.h,
+// DEFAULT_BLOCK_MAX_WEIGHT and DEFAULT_BLOCK_LANE_WEIGHT). Holding a claim
+// that pays the bulk rate out of a block takes the other 700,000 at the bulk
+// rate or above, 7,000 SOQ a block and 70,000 for the ten; the blocks before
+// them, 20 of DefaultInclusion, pay the lane's rate when no sender does that.
+const BulkBlocks int64 = 10
+
 // childSequence is the sequence of every input of a child: it signals
 // replacement, so a later raise replaces the child.
 const childSequence uint32 = 0xfffffffd
@@ -46,7 +57,8 @@ const incrementalRelayRate int64 = 10
 type Raising struct {
 	// FeeRate is the rate in shors per virtual byte that a claim and its
 	// child pay together, or that the new refund pays. Zero takes the node's
-	// estimate (Spend.FeeRate).
+	// estimate (Spend.FeeRate), and for a claim BulkFeeRate with Bulk in the
+	// last BulkBlocks blocks.
 	FeeRate int64
 	// Bulk raises the ceiling to BulkFeeRate, as Spend.Bulk does.
 	Bulk bool
@@ -65,6 +77,13 @@ type Raising struct {
 // (ErrSpent otherwise) and the spend must pass VerifySpend at the output's
 // value. The node's mempool must hold the spend (ErrNotWaiting). Raise sends
 // no claim the mempool does not hold.
+//
+// At no rate a claim is raised at the node's estimate until the tip leaves
+// depth + BulkBlocks blocks before the lock height, and at BulkFeeRate from
+// there on, past the lock height too: a block producer of the default
+// settings takes a transaction at the bulk rate outside the standard lane. A
+// claim in the mempool has shown its secret, so Raise has no margin. A refund
+// at no rate is raised at the estimate.
 //
 // A claim does not signal replacement, so Raise does not sign it again. It
 // sends a child: a payment that spends the claim's one output, with
@@ -99,14 +118,12 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 	if (claim && own != terms.Params.PayeeKeyHash) || (!claim && own != terms.Params.PayerKeyHash) {
 		return nil, fmt.Errorf("%w: the spend is not the party's own", ErrWrongKey)
 	}
-	if _, _, err := terms.check(); err != nil {
-		return nil, err
-	}
-	script, err := terms.Params.OutputScript()
+	depth, script, err := terms.check()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := chain(ctx, node, party.Network); err != nil {
+	info, err := chain(ctx, node, party.Network)
+	if err != nil {
 		return nil, err
 	}
 
@@ -137,6 +154,9 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 	}
 	if entry == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNotWaiting, spend.TxID())
+	}
+	if claim && r.FeeRate == 0 && int64(terms.Params.LockHeight)-info.Blocks-depth <= BulkBlocks {
+		r.FeeRate, r.Bulk = BulkFeeRate, true
 	}
 	rate, err := feeRate(ctx, node, r.FeeRate, r.Bulk)
 	if err != nil {

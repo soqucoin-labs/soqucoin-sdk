@@ -719,8 +719,8 @@ func TestClaimBuildsOnTheNodesValue(t *testing.T) {
 	if len(b.node.ids) != 1 || b.node.ids[0] != tr.TxID() {
 		t.Errorf("the claim was sent under the ids %v, want its own, by which a lost reply is resolved", b.node.ids)
 	}
-	if len(b.node.withMempool) != 1 || !b.node.withMempool[0] {
-		t.Errorf("the output was read with the mempool %v, want once with it", b.node.withMempool)
+	if len(b.node.withMempool) != 2 || !b.node.withMempool[0] || !b.node.withMempool[1] {
+		t.Errorf("the output was read with the mempool %v, want twice with it: the audit and the second audit", b.node.withMempool)
 	}
 }
 

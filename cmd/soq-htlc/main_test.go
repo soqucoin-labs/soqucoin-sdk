@@ -1269,7 +1269,9 @@ func TestRaiseRaisesTheSpendOfARecord(t *testing.T) {
 	claim := held(b, claimRec)
 	b.node.estimate = estimate
 	rec := filepath.Join(b.dir, "raise.json")
-	if err := raise(b, claimRec, rec); err != nil {
+	// The bench's tip is in the last blocks before the margin, where a raise
+	// at no rate pays the bulk rate: the rate is given.
+	if err := raise(b, claimRec, rec, "-fee-rate", "20000"); err != nil {
 		t.Fatal(err)
 	}
 	step, txid, rawHex := b.record(rec)

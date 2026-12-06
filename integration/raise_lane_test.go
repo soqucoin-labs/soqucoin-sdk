@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -239,19 +240,32 @@ func TestAClaimUnderALaneKeptFullIsRaisedAndMinedBeforeTheLockHeight(t *testing.
 	// The payee's child takes a coinbase output of its signer's: the bulk rate
 	// for the claim and the child is more than the claim's output holds.
 	extra := []types.UTXO{s.coins[2]}
+	// The node's estimate is read from its mempool, where the holder has not
+	// bid again yet after a block: a raise at the estimate can find the claim
+	// and its child already at it (htlc.ErrRaised), and the child stays.
 	var child *tx.Transaction
 	for {
 		tip := s.sender.height()
-		child, err = htlc.Raise(ctx, s.sender.rpc, s.party(s.payee), terms, claim, htlc.Raising{Inputs: extra}, nil)
-		if err != nil {
+		raised, err := htlc.Raise(ctx, s.sender.rpc, s.party(s.payee), terms, claim, htlc.Raising{Inputs: extra}, nil)
+		switch {
+		case err == nil:
+			child = raised
+			if _, ok := s.reachesPeer(child.TxID(), wait); !ok {
+				t.Fatalf("the child at tip %d did not reach the peer\n%s", tip, s.peerLog(child.TxID()))
+			}
+		case errors.Is(err, htlc.ErrRaised) && child != nil && lock-tip-depth > htlc.BulkBlocks:
+			t.Logf("tip %d: %v", tip, err)
+		default:
 			t.Fatalf("Raise at tip %d, lock height %d: %v", tip, lock, err)
-		}
-		if _, ok := s.reachesPeer(child.TxID(), wait); !ok {
-			t.Fatalf("the child at tip %d did not reach the peer\n%s", tip, s.peerLog(child.TxID()))
 		}
 		pays := s.stepAbove(t, claim.TxID()) - 10
 		if lock-tip-depth <= htlc.BulkBlocks {
-			t.Logf("tip %d, %d blocks before the depth below the lock height: the claim and its child pay %d shors a vB", tip, lock-tip-depth, pays)
+			e, err := s.sender.rpc.GetMempoolEntry(ctx, claim.TxID())
+			if err != nil || e == nil {
+				t.Fatalf("the sender's mempool entry of the claim: %+v, %v", e, err)
+			}
+			t.Logf("tip %d, %d blocks before the depth below the lock height: the claim and its child pay %d shors for %d virtual bytes, %d shors a vB",
+				tip, lock-tip-depth, e.DescendantFees, e.DescendantSize, pays)
 			break
 		}
 		above = pays + 10

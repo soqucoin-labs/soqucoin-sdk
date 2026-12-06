@@ -8,7 +8,7 @@
 //	soq-htlc script   CONTRACT
 //	soq-htlc fund     CONTRACT PARTY -amount SOQ -inputs txid:vout,... -record FILE
 //	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout -blocks-to-lock N
-//	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A -inclusion N -record FILE
+//	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A [-inclusion N | -secret-public] -record FILE
 //	soq-htlc refund   CONTRACT PARTY -outpoint txid:vout -to A -record FILE
 //	soq-htlc raise    CONTRACT PARTY -amount SOQ -waiting FILE -record FILE
 //	soq-htlc secret   CONTRACT -outpoint txid:vout -from-height H
@@ -18,7 +18,7 @@
 // -address, the caller's own key. Run a command with -h for the rest.
 //
 // Each step is one function of package htlc, which makes every check of the
-// contract before anything is signed; Claim reads the tip once more after the
+// contract before anything is signed; Claim audits once more after the
 // record. The command checks what it
 // handles itself: the inputs of a funding (an outpoint named twice, spent,
 // unconfirmed, paying another script, or a coinbase output below maturity),
@@ -32,6 +32,15 @@
 // them pay up to the bulk rate, 1,000,000 shors a virtual byte: at most 16.76
 // SOQ for a claim.
 //
+// claim allows the claim -inclusion blocks, 30 when it is not given, to get
+// into a block before the margin of the depth below the lock height. raise
+// runs once a block while the claim waits: at no -fee-rate it pays the
+// node's estimate, then the bulk rate in the last 10 blocks before the
+// margin and past it, which a block producer of the default settings takes
+// outside the standard lane. A child at the bulk rate pays for itself and
+// the claim, more than a small claim's output holds: name more outputs of
+// the payee's own with -inputs.
+//
 // The keystore passphrase is read from SOQ_KEYSTORE_PASSPHRASE and the node
 // from SOQ_RPC_URL (default: the network's port on 127.0.0.1), SOQ_RPC_USER
 // and SOQ_RPC_PASSWORD. The secret is read from a file that its owner alone
@@ -44,11 +53,13 @@
 // the node's sendrawtransaction; running the step again under another record
 // builds a second transaction, and a second funding locks a second amount
 // until the lock height. The record of a claim holds the secret. A claim that
-// ends with "nothing was sent" was held back because the second read found
-// the tip too near the lock height or could not read it. The bytes of a claim
-// that would show the secret for the first time are never sent. A payee whose
-// secret the other chain already shows has nothing to keep private and sends
-// the recorded bytes at once.
+// ends with "nothing was sent" was held back because the second audit found
+// the tip too near the lock height, the output spent or below the depth, or
+// could not read the node. The bytes of a claim that would show the secret
+// for the first time are never sent. A payee whose secret the other chain
+// already shows has nothing to keep private: it sends the recorded bytes at
+// once, or runs claim with -secret-public, which sends inside the margin, at
+// the lock height and past it, while the output is unspent.
 package main
 
 import (
@@ -123,7 +134,7 @@ type options struct {
 	network, hash, payee, payer, keystore, address string
 	amount, outpoint, inputs, change, to, record   string
 	secretFile, waiting                            string
-	bulk                                           bool
+	bulk, secretPublic                             bool
 	lockHeight                                     uint64
 	depth, feeRate, lockMargin, blocksToLock       int64
 	inclusion, fromHeight, line30, line120         int64
@@ -185,7 +196,9 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 			case "secret-file":
 				fs.StringVar(&o.secretFile, name, "", "file, readable by its owner alone, with the secret as 64 hexadecimal digits")
 			case "inclusion":
-				fs.Int64Var(&o.inclusion, name, 0, "blocks allowed for the claim to get into a block, 1 or more")
+				fs.Int64Var(&o.inclusion, name, htlc.DefaultInclusion, "blocks allowed for the claim to get into a block, 1 or more")
+			case "secret-public":
+				fs.BoolVar(&o.secretPublic, name, false, "the secret is already public (the other chain or a mempool shows it): send inside the margin, at the lock height and past it, while the output is unspent; -inclusion is not used")
 			case "waiting":
 				fs.StringVar(&o.waiting, name, "", "record of the waiting spend: the claim's own, or the refund the node holds now")
 			case "from-height":
@@ -220,7 +233,7 @@ func (e env) run(ctx context.Context, args []string) error {
 		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"outpoint", "blocks-to-lock"})
 		step = e.audit
 	case "claim":
-		o.register(fs, contractFlags, partyFlags, termsFlags, spendFlags, []string{"secret-file", "inclusion"})
+		o.register(fs, contractFlags, partyFlags, termsFlags, spendFlags, []string{"secret-file", "inclusion", "secret-public"})
 		step = e.claim
 	case "refund":
 		o.register(fs, contractFlags, partyFlags, spendFlags)
@@ -632,8 +645,13 @@ func (e env) claim(ctx context.Context, o *options) error {
 	if err != nil {
 		return err
 	}
-	t, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,
-		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, o.inclusion, record)
+	spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}
+	var t *tx.Transaction
+	if o.secretPublic {
+		t, err = htlc.ClaimPublicSecret(ctx, e.node(network), party, terms, txid, vout, secret, spend, record)
+	} else {
+		t, err = htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret, spend, o.inclusion, record)
+	}
 	if err != nil {
 		return recorded(err, t, path)
 	}
