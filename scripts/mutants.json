@@ -5538,6 +5538,24 @@
       "why": "A floor priced over a transaction that does not spend the output says nothing of what the node asks of the claim."
     },
     {
+      "id": "htlc-destination-takes-any-key-the-signer-gives",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesADestinationItsSignerCannotSpend",
+      "find": "if !bytes.Equal(hash[:], program) {",
+      "replace": "if !bytes.Equal(hash[:], program) && len(program) == 0 {",
+      "why": "A signer that gives its key for any address passes the lookup; only the hash of the key against the address's program shows the claim pays a key no child can sign for."
+    },
+    {
+      "id": "htlc-raise-child-below-the-relay-floor",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "least = max(least, types.MinRelayFeeRate*own)",
+      "replace": "least = max(least, 0*own)",
+      "why": "A cap that leaves the child less than the relay floor for its size signs and records a child no node relays."
+    },
+    {
       "id": "htlc-raise-signs-a-child-of-a-negative-fee",
       "file": "htlc/raise.go",
       "package": "./htlc",
