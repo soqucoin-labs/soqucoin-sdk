@@ -60,7 +60,7 @@ func TestASpendAskedAtNoRatePaysTheNodesEstimate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: funding at no rate: %v", c.name, err)
 		}
-		var paid int64 = f.Inputs[0].Value
+		paid := f.Inputs[0].Value
 		for _, o := range funding.Outputs {
 			paid -= o.Value
 		}
