@@ -5455,6 +5455,60 @@
       "find": "ownInputs(ctx, node, network, o.address, o.inputs, true)",
       "replace": "ownInputs(ctx, node, network, o.address, o.inputs, false)",
       "why": "fund refuses an input a mempool transaction spends."
+    },
+    {
+      "id": "raise-takes-a-claim-with-a-grandchild",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if claim && entry.DescendantCount > 2 {",
+      "replace": "if claim && entry.DescendantCount > 3 {",
+      "why": "a child priced against the descendants together can sit below a grandchild's rate and be refused by the node."
+    },
+    {
+      "id": "raise-child-passes-the-node-max-fee",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "|| fee > nodeMaxTxFee {",
+      "replace": "|| fee > 2*nodeMaxTxFee {",
+      "why": "the node's sendrawtransaction refuses a fee above 100 SOQ after the signer was asked."
+    },
+    {
+      "id": "raise-child-input-value-unchecked",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if u.Value <= 0 || u.Value > tx.MaxMoney-total {",
+      "replace": "if u.Value < 0 && u.Value > tx.MaxMoney-total {",
+      "why": "an input total past tx.MaxMoney overflows the child's value."
+    },
+    {
+      "id": "raise-child-input-zero-taken",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if u.Value <= 0 || u.Value > tx.MaxMoney-total {",
+      "replace": "if u.Value < 0 || u.Value > tx.MaxMoney-total {",
+      "why": "an input worth nothing is a misstated output."
+    },
+    {
+      "id": "mempool-entry-modified-fee-unsigned",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetMempoolEntryReadsTheNodesFields",
+      "find": "\tif negative {\n\t\tmodified = -modified\n\t}",
+      "replace": "\t_ = negative",
+      "why": "a prioritisetransaction delta below the fee gives a negative modified fee."
+    },
+    {
+      "id": "deserialize-count-past-the-bytes",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if r.err == nil && v > uint64(len(r.b)) {",
+      "replace": "if r.err == nil && v > uint64(len(r.b)) && v>>33 != 0 {",
+      "why": "a count past the bytes left reaches the conversion to int, which a 32-bit platform truncates."
     }
   ]
 }
