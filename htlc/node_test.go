@@ -27,13 +27,16 @@ import (
 // replies is a node that answers from recorded values and keeps what it was
 // asked and sent.
 type replies struct {
-	info         rpc.BlockchainInfo
-	infoErr      error
-	out          *rpc.TxOut
-	outErr       error
-	broadcastErr error
-	blocks       map[int64]string
-	blockErr     error
+	// mempoolSpends is a spend of the output that the mempool holds and no
+	// block: gettxout with the mempool answers null, without it the output.
+	mempoolSpends bool
+	info          rpc.BlockchainInfo
+	infoErr       error
+	out           *rpc.TxOut
+	outErr        error
+	broadcastErr  error
+	blocks        map[int64]string
+	blockErr      error
 	// prev names, by height, a block whose previousblockhash is not the
 	// hash of the block below it; moved names a height whose hash differs
 	// from the second time it is asked for.
@@ -92,7 +95,7 @@ func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error
 func (r *replies) GetTxOut(_ context.Context, _ string, _ uint32, includeMempool bool) (*rpc.TxOut, error) {
 	r.calls++
 	r.withMempool = append(r.withMempool, includeMempool)
-	if r.outErr != nil || r.out == nil {
+	if r.outErr != nil || r.out == nil || (includeMempool && r.mempoolSpends) {
 		return nil, r.outErr
 	}
 	out := *r.out

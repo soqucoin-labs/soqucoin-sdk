@@ -47,9 +47,39 @@ func TestAPayeeWithAPublicSecretSendsInsideTheMargin(t *testing.T) {
 	}
 }
 
+// Past the lock height the payer's refund may already wait in the mempool.
+// It signals replacement, so the payee's claim replaces it: ClaimPublicSecret
+// reads the output from the blocks alone, and a spend the mempool holds does
+// not stop it. Claim reads the mempool too and refuses.
+func TestAPayeeWithAPublicSecretSendsOverAWaitingRefund(t *testing.T) {
+	ctx := context.Background()
+	b := newBench(t)
+	b.node.info.Blocks, b.node.info.Headers = testLockHeight+1, testLockHeight+1
+	b.node.mempoolSpends = true
+	s := Spend{PayToAddress: b.payee.addr, FeeRate: testFeeRate}
+	claim, err := ClaimPublicSecret(ctx, b.node, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, b.preimage, s, b.keep)
+	if err != nil {
+		t.Fatalf("a public-secret claim over a refund in the mempool: %v", err)
+	}
+	if len(b.node.sent) != 1 || b.node.sent[0] != claim.SerializeHex() {
+		t.Errorf("%d broadcasts, want the claim", len(b.node.sent))
+	}
+	if len(b.node.withMempool) != 1 || b.node.withMempool[0] {
+		t.Errorf("the output was read with the mempool %v, want once from the blocks alone", b.node.withMempool)
+	}
+
+	b = newBench(t)
+	b.node.info.Blocks, b.node.info.Headers = testLockHeight-testDepth-DefaultInclusion, testLockHeight-testDepth-DefaultInclusion
+	b.node.mempoolSpends = true
+	if _, err := Claim(ctx, b.node, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, b.preimage, s, DefaultInclusion, b.keep); !errors.Is(err, ErrNotFunded) {
+		t.Errorf("Claim with a spend in the mempool: got %v, want ErrNotFunded", err)
+	}
+	b.quiet(t, "Claim with a spend in the mempool")
+}
+
 // ClaimPublicSecret keeps every check of Claim but the margin, each before the
-// signer: the output unspent and unspent in the mempool, its script, value
-// and depth, the party, the secret and the destination.
+// signer: the output unspent in a block, its script, value and depth, the
+// party, the secret and the destination.
 func TestClaimPublicSecretRefusesBeforeTheSignerIsAsked(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -57,7 +87,7 @@ func TestClaimPublicSecretRefusesBeforeTheSignerIsAsked(t *testing.T) {
 		setup func(b *bench) (Party, [32]byte)
 		want  error
 	}{
-		{"an output a block or the mempool spends", func(b *bench) (Party, [32]byte) {
+		{"an output a block spends", func(b *bench) (Party, [32]byte) {
 			b.node.out = nil
 			return b.party(b.payee), b.preimage
 		}, ErrNotFunded},
