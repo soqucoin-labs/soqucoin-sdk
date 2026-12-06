@@ -311,6 +311,14 @@ func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			b.waiting(r, 1)
 			return b.party(b.payer), r, Raising{FeeRate: math.MaxInt64 / 1_000}
 		}, tx.ErrFeeTooHigh},
+		{"a replacement whose floor passes the ceiling without Bulk", func(b *bench) (Party, *tx.Transaction, Raising) {
+			b.node.info.Blocks, b.node.info.Headers = testLockHeight, testLockHeight
+			r := b.refund(t)
+			// One shor below the highest rate for the refund's size: the floor of
+			// the replacement is 10 shors a vB above the ceiling.
+			b.waiting(r, tx.MaxFeeRateShorsPerVB*(largestForm(r).VSize()+tx.FeeMarginVBytes)-1)
+			return b.party(b.payer), r, Raising{FeeRate: tx.MaxFeeRateShorsPerVB}
+		}, tx.ErrFeeTooHigh},
 		{"terms with lines out of order", func(b *bench) (Party, *tx.Transaction, Raising) {
 			c := b.claim(t)
 			b.waiting(c, 1)
