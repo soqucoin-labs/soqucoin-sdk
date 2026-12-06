@@ -53,12 +53,29 @@ const (
 	// bytes. Consensus requires the leading byte of the last witness item of
 	// every input; relay takes this length.
 	trailerPrefix = 0x00
+
+	// The largest lengths a node relays for the two witness items that can
+	// change length while the transaction id and the signature stay the
+	// same: the key item as 0x00 and the key,
+	// which the node hashes without the byte (src/script/interpreter.cpp,
+	// OP_CHECKDILITHIUMKEYHASH), and the trailer at the length of a
+	// signature item (src/policy/policy.cpp, IsWitnessStandard). Anyone who
+	// relays a spend can put these lengths in place, and a block producer
+	// prices the copy it holds.
+	relayedKeyItemSize = types.PublicKeySize + 1
+	relayedTrailerSize = signatureItemSize
 )
 
 // BuildClaim returns the signed transaction that takes the contract's output
 // with the secret: one input, the funded output; one output, the funded value
 // less the fee, to payToAddress. Version 2, lock time 0, sequence
 // ClaimSequence, SIGHASH_ALL.
+//
+// The fee is feeRate for the virtual size of the largest form of the claim a
+// node relays, the key item as 0x00 and the key and the trailer at 2,421
+// bytes, and tx.FeeMarginVBytes. Whoever relays the claim can put that form in
+// place under the same transaction id, and a block producer prices the copy it
+// holds; the claim then still pays feeRate.
 //
 // A claim shows the secret to every node it reaches, so nothing is signed and
 // nothing is returned unless the claim is one the script accepts. Refused
@@ -153,10 +170,14 @@ func buildSpend(p Params, script []byte, funded types.UTXO, preimage *[32]byte, 
 	}
 	t.AddOutput(0, payScript)
 
-	// The fee is measured with a witness of the final item sizes in place.
-	// An input without one is counted as a two-item payment witness, which is
-	// smaller than either spend of the contract.
-	t.Inputs[0].WitnessData = witness(make([]byte, signatureItemSize), publicKey, preimage, script)
+	// The fee is measured on the largest form a node relays: the final item
+	// sizes, with the key item and the trailer at relayedKeyItemSize and
+	// relayedTrailerSize. An input without a witness is counted as a two-item
+	// payment witness, which is smaller than either spend of the contract.
+	sizing := witness(make([]byte, signatureItemSize), publicKey, preimage, script)
+	sizing[1] = make([]byte, relayedKeyItemSize)
+	sizing[len(sizing)-1] = make([]byte, relayedTrailerSize)
+	t.Inputs[0].WitnessData = sizing
 	fee := t.EstimateFee(feeRate)
 	if feeRate <= 0 {
 		return nil, fmt.Errorf("%w: fee rate %d shors/vB", tx.ErrInvalidAmount, feeRate)

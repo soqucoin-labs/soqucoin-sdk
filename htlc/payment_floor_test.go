@@ -17,8 +17,9 @@ import (
 // that limit before it takes a transaction from a peer. They refuse before
 // the signer is asked: a claim that is signed and sent has shown the secret.
 // Each case stands at the floor and one shor below it, at
-// types.RecommendedFeeRate, where a claim pays 1,398,000 shors and a refund
-// 1,390,000 at the lock height of the cases.
+// types.RecommendedFeeRate, where a claim pays 1,676,000 shors and a refund
+// 1,667,000 at the lock height of the cases: the size of the largest form a
+// node relays and the margin.
 func TestASpendHoldsItsOutputToThePaymentFloor(t *testing.T) {
 	w := newWorld(t)
 	const rate = types.RecommendedFeeRate
@@ -30,10 +31,10 @@ func TestASpendHoldsItsOutputToThePaymentFloor(t *testing.T) {
 		floor int64
 		build func(funded types.UTXO, s tx.Signer) (*tx.Transaction, error)
 	}{
-		{"claim", 1_398_000, tx.MinPaymentValue(tx.ScriptP2WPKH(w.payee.kh[:])), func(funded types.UTXO, s tx.Signer) (*tx.Transaction, error) {
+		{"claim", 1_676_000, tx.MinPaymentValue(tx.ScriptP2WPKH(w.payee.kh[:])), func(funded types.UTXO, s tx.Signer) (*tx.Transaction, error) {
 			return BuildClaim(w.p, funded, w.preimage, w.payee.addr, rate, s, w.payee.addr)
 		}},
-		{"refund", 1_390_000, tx.MinPaymentValue(tx.ScriptP2WPKH(w.payer.kh[:])), func(funded types.UTXO, s tx.Signer) (*tx.Transaction, error) {
+		{"refund", 1_667_000, tx.MinPaymentValue(tx.ScriptP2WPKH(w.payer.kh[:])), func(funded types.UTXO, s tx.Signer) (*tx.Transaction, error) {
 			return BuildRefund(w.p, funded, w.payer.addr, rate, s, w.payer.addr)
 		}},
 	} {
@@ -59,11 +60,12 @@ func TestASpendHoldsItsOutputToThePaymentFloor(t *testing.T) {
 }
 
 // The script holds the lock height as a number of one to four bytes, so the
-// size of a spend, and its fee, follow the lock height. MinAmount is the fee
-// of the largest claim at types.RecommendedFeeRate, at a lock height the
-// script holds in four bytes, and tx.SoftDustLimit: a claim of MinAmount
-// builds at every lock height the terms allow, and from lock height
-// 8,388,608 it leaves exactly the floor.
+// size of a spend, and its fee, follow the lock height. The fee pays for the
+// largest form a node relays: from lock height 32,768 the claim's is one
+// virtual byte larger, and the refund's is the same at every lock height.
+// MinAmount is the fee of the largest claim at types.RecommendedFeeRate and
+// tx.SoftDustLimit: a claim of MinAmount builds at every lock height the
+// terms allow, and from lock height 32,768 it leaves exactly the floor.
 func TestTheFeeOfASpendFollowsTheLockHeight(t *testing.T) {
 	w := newWorld(t)
 	const rate = types.RecommendedFeeRate
@@ -71,14 +73,14 @@ func TestTheFeeOfASpendFollowsTheLockHeight(t *testing.T) {
 		lock             Height
 		claimFee, refund int64
 	}{
-		{1, 1_398_000, 1_389_000},
-		{127, 1_398_000, 1_389_000},
-		{128, 1_398_000, 1_390_000},
-		{32_767, 1_398_000, 1_390_000},
-		{32_768, 1_398_000, 1_390_000},
-		{8_388_607, 1_398_000, 1_390_000},
-		{8_388_608, 1_399_000, 1_390_000},
-		{MaxLockHeight, 1_399_000, 1_390_000},
+		{1, 1_675_000, 1_667_000},
+		{127, 1_675_000, 1_667_000},
+		{128, 1_675_000, 1_667_000},
+		{32_767, 1_675_000, 1_667_000},
+		{32_768, 1_676_000, 1_667_000},
+		{8_388_607, 1_676_000, 1_667_000},
+		{8_388_608, 1_676_000, 1_667_000},
+		{MaxLockHeight, 1_676_000, 1_667_000},
 	} {
 		p := w.p
 		p.LockHeight = c.lock
@@ -102,8 +104,8 @@ func TestTheFeeOfASpendFollowsTheLockHeight(t *testing.T) {
 		tr, err := BuildClaim(p, least, w.preimage, w.payee.addr, rate, w.m, w.payee.addr)
 		if err != nil {
 			t.Errorf("lock height %d: a claim of MinAmount, whose fee is %d: %v; want it built", c.lock, c.claimFee, err)
-		} else if left := tr.Outputs[0].Value; left != MinAmount-c.claimFee || (c.lock >= 8_388_608 && left != tx.SoftDustLimit) {
-			t.Errorf("lock height %d: a claim of MinAmount leaves %d; want %d, and exactly tx.SoftDustLimit, %d, from lock height 8,388,608", c.lock, left, MinAmount-c.claimFee, tx.SoftDustLimit)
+		} else if left := tr.Outputs[0].Value; left != MinAmount-c.claimFee || (c.lock >= 32_768 && left != tx.SoftDustLimit) {
+			t.Errorf("lock height %d: a claim of MinAmount leaves %d; want %d, and exactly tx.SoftDustLimit, %d, from lock height 32,768", c.lock, left, MinAmount-c.claimFee, tx.SoftDustLimit)
 		}
 		if tr, err := BuildRefund(p, least, w.payer.addr, rate, w.m, w.payer.addr); err != nil || tr.Outputs[0].Value != MinAmount-c.refund {
 			t.Errorf("lock height %d: a refund of MinAmount: %v; want an output of %d", c.lock, err, MinAmount-c.refund)

@@ -666,8 +666,8 @@ func TestClaimBuildsOnTheNodesValue(t *testing.T) {
 	if !bytes.Equal(tr.Outputs[0].ScriptPubKey, pay) {
 		t.Errorf("the claim pays %x, want the destination %x", tr.Outputs[0].ScriptPubKey, pay)
 	}
-	if fee := testFundedValue + 7 - tr.Outputs[0].Value; fee != tr.EstimateFee(testFeeRate) {
-		t.Errorf("the claim pays a fee of %d, want %d at the rate asked", fee, tr.EstimateFee(testFeeRate))
+	if fee, want := testFundedValue+7-tr.Outputs[0].Value, largestForm(tr).EstimateFee(testFeeRate); fee != want {
+		t.Errorf("the claim pays a fee of %d, want %d at the rate asked", fee, want)
 	}
 	if len(b.record) != 1 || b.record[0] != tr.TxID()+" "+tr.SerializeHex() || len(b.node.sent) != 1 || b.node.sent[0] != tr.SerializeHex() {
 		t.Errorf("%d records and %d broadcasts, want the claim recorded once and sent once", len(b.record), len(b.node.sent))
@@ -873,8 +873,8 @@ func TestRefundFromTheLockHeightOn(t *testing.T) {
 	if err := VerifySpend(tr, b.p, testFundedValue+7); err != nil {
 		t.Errorf("the refund does not verify against the node's value: %v", err)
 	}
-	if fee := testFundedValue + 7 - tr.Outputs[0].Value; fee != tr.EstimateFee(testFeeRate) {
-		t.Errorf("the refund pays a fee of %d, want %d at the rate asked", fee, tr.EstimateFee(testFeeRate))
+	if fee, want := testFundedValue+7-tr.Outputs[0].Value, largestForm(tr).EstimateFee(testFeeRate); fee != want {
+		t.Errorf("the refund pays a fee of %d, want %d at the rate asked", fee, want)
 	}
 	if len(tr.Inputs[0].WitnessData) != refundItems {
 		t.Errorf("%d witness items, want a refund's %d", len(tr.Inputs[0].WitnessData), refundItems)

@@ -200,10 +200,11 @@ func TestClaimHasTheRuledShape(t *testing.T) {
 	if !bytes.Equal(tr.Outputs[0].ScriptPubKey, payee) {
 		t.Errorf("output script %x, want the payee's payment script", tr.Outputs[0].ScriptPubKey)
 	}
-	// The fee is the SDK's rule on the signed size, and the witness is the
-	// size the template's item lengths give with a three-byte lock height.
-	if fee := testFundedValue - tr.Outputs[0].Value; fee != (tr.VSize()+tx.FeeMarginVBytes)*testFeeRate {
-		t.Errorf("fee %d, want (%d + %d) x %d", fee, tr.VSize(), tx.FeeMarginVBytes, testFeeRate)
+	// The fee is the SDK's rule on the size of the largest form a node
+	// relays, and the witness is the size the template's item lengths give
+	// with a three-byte lock height.
+	if fee, size := testFundedValue-tr.Outputs[0].Value, largestForm(tr).VSize(); fee != (size+tx.FeeMarginVBytes)*testFeeRate {
+		t.Errorf("fee %d, want (%d + %d) x %d", fee, size, tx.FeeMarginVBytes, testFeeRate)
 	}
 	if got := witnessBytes(in.WitnessData); got != 5210 {
 		t.Errorf("serialized claim witness is %d bytes, want 5,210", got)
@@ -236,8 +237,8 @@ func TestRefundHasTheRuledShape(t *testing.T) {
 	if !bytes.Equal(tr.Outputs[0].ScriptPubKey, tx.ScriptP2WPKH(w.payer.kh[:])) {
 		t.Error("the refund does not pay the payer's address")
 	}
-	if fee := testFundedValue - tr.Outputs[0].Value; fee != (tr.VSize()+tx.FeeMarginVBytes)*testFeeRate {
-		t.Errorf("fee %d, want (%d + %d) x %d", fee, tr.VSize(), tx.FeeMarginVBytes, testFeeRate)
+	if fee, size := testFundedValue-tr.Outputs[0].Value, largestForm(tr).VSize(); fee != (size+tx.FeeMarginVBytes)*testFeeRate {
+		t.Errorf("fee %d, want (%d + %d) x %d", fee, size, tx.FeeMarginVBytes, testFeeRate)
 	}
 	if got := witnessBytes(item); got != 5176 {
 		t.Errorf("serialized refund witness is %d bytes, want 5,176", got)
@@ -752,7 +753,7 @@ func TestSpendsPayTheDestinationAtTheRateAsked(t *testing.T) {
 		if len(c.tr.Outputs) != 1 || !bytes.Equal(c.tr.Outputs[0].ScriptPubKey, stranger) {
 			t.Errorf("%s: the output does not pay the destination named", c.name)
 		}
-		want := (c.tr.VSize() + tx.FeeMarginVBytes) * c.rate
+		want := (largestForm(c.tr).VSize() + tx.FeeMarginVBytes) * c.rate
 		if fee := testFundedValue - c.tr.Outputs[0].Value; fee != want {
 			t.Errorf("%s at %d shors/vB: fee %d, want %d", c.name, c.rate, fee, want)
 		}
