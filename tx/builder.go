@@ -95,7 +95,7 @@ const (
 // Fee sanity limits. A fee above either is refused with ErrFeeTooHigh before
 // anything is signed. They are variables so an operator can tighten them; the
 // defaults are loose enough for any standard transaction at the recommended
-// rate (a maximal 80-input payout at 1000 shors/vB is about 0.75 SOQ) and tight
+// rate (a payout at MaxTxLaneWeight at 1000 shors/vB is about 0.25 SOQ) and tight
 // enough to stop a fee-rate typo from burning a hot wallet up to the node's
 // own 100 SOQ limit.
 //
@@ -110,6 +110,22 @@ var (
 	MaxFeeShors          int64 = 2 * types.ShorsPerSOQ // 2 SOQ
 	MaxFeeRateShorsPerVB int64 = 100_000               // 100x the recommended rate
 )
+
+// MaxTxLaneWeight is the heaviest transaction the builders return, counted as
+// block assembly counts the standard lane: four times the virtual size
+// (VSize). From node 2.7.0 a block producer with default settings fills a lane
+// of 200,000 (src/policy/policy.h, DEFAULT_BLOCK_LANE_WEIGHT) with
+// transactions that pay less than the bulk rate, 10 SOQ a kilobyte of virtual
+// size (1,000,000 shors a vByte, ten times the default of
+// MaxFeeRateShorsPerVB), and takes a transaction heavier than the room left in
+// the lane at the bulk rate only.
+// At half the lane, a transaction at the bound leaves room for 23 one-input
+// payments beside it; the node's wallet stops at the same weight
+// (src/wallet/wallet.h, MAX_WALLET_TX_LANE_WEIGHT). A payment with change
+// carries 25 inputs under it (utxo.MaxInputsPerTX), a batch of
+// MaxBatchOutputs payees 3. A heavier transaction is refused with ErrTooHeavy
+// before anything is signed.
+const MaxTxLaneWeight = 100_000
 
 // Builder errors. All are permanent: the request itself is wrong.
 var (
@@ -193,6 +209,16 @@ func checkFee(fee, feeRate int64) error {
 	}
 	if fee > MaxFeeShors {
 		return fmt.Errorf("%w: fee %d sat exceeds MaxFeeShors %d", ErrFeeTooHigh, fee, MaxFeeShors)
+	}
+	return nil
+}
+
+// checkWeight refuses a transaction above MaxTxLaneWeight. The builders call
+// it on the form whose fee they measure, which is the heaviest they return.
+func checkWeight(t *Transaction) error {
+	if w := 4 * t.VSize(); w > MaxTxLaneWeight {
+		return fmt.Errorf("%w: %d in the lane with %d inputs and %d outputs, bound %d",
+			ErrTooHeavy, w, len(t.Inputs), len(t.Outputs), MaxTxLaneWeight)
 	}
 	return nil
 }
@@ -714,7 +740,8 @@ func (tx *Transaction) AddOutputWitnessV5(authorityPKHash []byte) {
 //
 // An amount outside 0 < v <= MaxMoney is refused with ErrInvalidAmount, and a
 // recipient script that is not a witness v7 program with ErrNotUSDSOQScript,
-// before anything is built.
+// before anything is built. A transaction above MaxTxLaneWeight is refused
+// with ErrTooHeavy.
 func BuildMintUSDSOQTransaction(
 	inputs []types.UTXO,
 	recipientScriptPubKey []byte,
@@ -768,6 +795,9 @@ func BuildMintUSDSOQTransaction(
 		{Value: amount, ScriptPubKey: recipientScriptPubKey},
 		{Value: 0, ScriptPubKey: ScriptWitnessV5(authorityPKHash)},
 		{Value: 0, ScriptPubKey: changeScriptPubKey},
+	}
+	if err := checkWeight(tx); err != nil {
+		return nil, err
 	}
 	fee := tx.EstimateFee(feeRate)
 	tx.Outputs = nil
@@ -823,7 +853,8 @@ func BuildMintUSDSOQTransaction(
 // An amount outside 0 < v <= MaxMoney is refused with ErrInvalidAmount, and a
 // recipient script that is not a witness v7 program with ErrNotUSDSOQScript,
 // before anything is built. An asset change script of another shape is refused
-// with ErrNotUSDSOQScript when the change is an output.
+// with ErrNotUSDSOQScript when the change is an output. A transaction above
+// MaxTxLaneWeight is refused with ErrTooHeavy.
 func BuildSendUSDSOQTransaction(
 	usdsoqInputs []types.UTXO,
 	soqInputs []types.UTXO,
@@ -881,6 +912,9 @@ func BuildSendUSDSOQTransaction(
 		{Value: 0, ScriptPubKey: usdsoqChangeScriptPubKey},
 		{Value: 0, ScriptPubKey: soqChangeScriptPubKey},
 	}
+	if err := checkWeight(tx); err != nil {
+		return nil, err
+	}
 	fee := tx.EstimateFee(feeRate)
 	tx.Outputs = nil
 
@@ -931,7 +965,9 @@ func BuildSendUSDSOQTransaction(
 // recipient's output and the change, at feeRate, and the fee limits are
 // checked on it. A remainder at or above MinPaymentValue of the change script
 // is the change output; a smaller one is left to the fee, and the transaction
-// then has the recipient's output alone.
+// then has the recipient's output alone. A two-output form above
+// MaxTxLaneWeight is refused with ErrTooHeavy: more than utxo.MaxInputsPerTX
+// inputs.
 func BuildSendTransaction(
 	inputs []types.UTXO,
 	recipientScriptPubKey []byte,
@@ -973,6 +1009,9 @@ func BuildSendTransaction(
 	// serialization; if change is later folded away the fee only grows.
 	tx.AddOutput(amount, recipientScriptPubKey)
 	tx.AddOutput(0, changeScriptPubKey) // placeholder for measurement
+	if err := checkWeight(tx); err != nil {
+		return nil, err
+	}
 	fee := tx.EstimateFee(feeRate)
 	tx.Outputs = tx.Outputs[:1]
 	if err := checkFee(fee, feeRate); err != nil {
@@ -1181,7 +1220,8 @@ func BuildAndSign(
 //
 // Refused: no inputs; inputs on different networks; a fee rate outside
 // (0, MaxFeeRateShorsPerVB] or a fee above MaxFeeShors (ErrFeeTooHigh, which
-// an 80-input sweep reaches at about 2,550 shors/vB); inputs worth no more
+// a 25-input sweep reaches at 8,177 shors/vB); a transaction above
+// MaxTxLaneWeight, more than 25 inputs (ErrTooHeavy); inputs worth no more
 // than the fee to spend them (ErrInsufficientFunds); an output below
 // MinPaymentValue of its script (ErrBelowDust).
 func BuildSweepTransaction(
@@ -1213,6 +1253,9 @@ func BuildSweepTransaction(
 	// The value does not change the size (eight bytes either way), so the
 	// one-output form is measured with a placeholder and then filled in.
 	tx.AddOutput(0, destinationScriptPubKey)
+	if err := checkWeight(tx); err != nil {
+		return nil, err
+	}
 	fee := tx.EstimateFee(feeRate)
 	if err := checkFee(fee, feeRate); err != nil {
 		return nil, err

@@ -67,7 +67,7 @@ func TestSelectForFeeLetsOneFundingOutputPayNearlyAllOfIt(t *testing.T) {
 func TestVsizeForNeverUndersizesTheTransactionItBudgets(t *testing.T) {
 	recipient := tx.ScriptP2WPKH(make([]byte, 32))
 	change := tx.ScriptP2WPKH(bytes.Repeat([]byte{1}, 32))
-	for _, n := range []int{1, 2, 3, 5, 10, 40, utxo.MaxInputsPerTX} {
+	for _, n := range []int{1, 2, 3, 5, 10, 20, utxo.MaxInputsPerTX} {
 		inputs := make([]types.UTXO, n)
 		for i := range inputs {
 			inputs[i] = types.UTXO{

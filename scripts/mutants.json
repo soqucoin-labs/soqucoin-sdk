@@ -4789,6 +4789,87 @@
       "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
       "replace": "if inclusion < 1 || inclusion >= math.MaxInt64-depth {",
       "why": "The largest inclusion whose sum with MinDepth int64 holds is refused before the node, unlike htlc.Claim's bound."
+    },
+    {
+      "id": "tx-lane-bound-counts-vsize-not-lane-weight",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildersRefuseATransactionOverTheLaneBound",
+      "find": "if w := 4 * t.VSize(); w > MaxTxLaneWeight {",
+      "replace": "if w := t.VSize(); w > MaxTxLaneWeight {",
+      "why": "The lane counts four times the virtual size. Counting the virtual size alone lets a transaction four times the bound through, which a default 2.7.0 block producer leaves out while its lane is taken."
+    },
+    {
+      "id": "tx-send-skips-the-lane-bound",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildersRefuseATransactionOverTheLaneBound",
+      "find": "\ttx.AddOutput(0, changeScriptPubKey) // placeholder for measurement\n\tif err := checkWeight(tx); err != nil {",
+      "replace": "\ttx.AddOutput(0, changeScriptPubKey) // placeholder for measurement\n\tif err := checkWeight(tx); false && err != nil {",
+      "why": "A payment above MaxTxLaneWeight is relayed and left out of every default 2.7.0 block while the lane is taken, with its inputs reserved."
+    },
+    {
+      "id": "tx-sweep-skips-the-lane-bound",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildersRefuseATransactionOverTheLaneBound",
+      "find": "\ttx.AddOutput(0, destinationScriptPubKey)\n\tif err := checkWeight(tx); err != nil {",
+      "replace": "\ttx.AddOutput(0, destinationScriptPubKey)\n\tif err := checkWeight(tx); false && err != nil {",
+      "why": "A consolidation above MaxTxLaneWeight is the shape most likely to pass the lane; it would wait in the mempool with every input it merges reserved."
+    },
+    {
+      "id": "tx-usdsoq-mint-skips-the-lane-bound",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildersRefuseATransactionOverTheLaneBound",
+      "find": "\t\t{Value: 0, ScriptPubKey: changeScriptPubKey},\n\t}\n\tif err := checkWeight(tx); err != nil {",
+      "replace": "\t\t{Value: 0, ScriptPubKey: changeScriptPubKey},\n\t}\n\tif err := checkWeight(tx); false && err != nil {",
+      "why": "Every builder holds to the bound; a mint above it would be left out of a default block like any other transaction."
+    },
+    {
+      "id": "tx-usdsoq-send-skips-the-lane-bound",
+      "file": "tx/builder.go",
+      "package": "./tx",
+      "test": "TestBuildersRefuseATransactionOverTheLaneBound",
+      "find": "\t\t{Value: 0, ScriptPubKey: soqChangeScriptPubKey},\n\t}\n\tif err := checkWeight(tx); err != nil {",
+      "replace": "\t\t{Value: 0, ScriptPubKey: soqChangeScriptPubKey},\n\t}\n\tif err := checkWeight(tx); false && err != nil {",
+      "why": "Every builder holds to the bound; a USDSOQ transfer above it would be left out of a default block like any other transaction."
+    },
+    {
+      "id": "tx-batch-skips-the-lane-bound",
+      "file": "tx/batch.go",
+      "package": "./tx",
+      "test": "TestBuildersRefuseATransactionOverTheLaneBound",
+      "find": "\tif err := checkWeight(tx); err != nil {",
+      "replace": "\tif err := checkWeight(tx); false && err != nil {",
+      "why": "A batch of 500 payees carries 3 inputs under the bound; with more it is relayed and left out of a default block while the lane is taken, and every payee waits."
+    },
+    {
+      "id": "utxo-input-cap-above-the-lane-bound",
+      "file": "utxo/selector.go",
+      "package": "./tx",
+      "test": "TestTheSelectorsCapIsTheLaneBoundOfAPayment",
+      "find": "const MaxInputsPerTX = 25",
+      "replace": "const MaxInputsPerTX = 26",
+      "why": "The selector's cap is the most inputs a payment with change carries under tx.MaxTxLaneWeight; one more and every selection at the cap is refused by the builder."
+    },
+    {
+      "id": "pool-payout-selection-past-the-batch-bound",
+      "file": "examples/pool_payout/main.go",
+      "package": "./examples/pool_payout",
+      "test": "TestInputsUnderBoundIsWhatTheBatchBuilderTakes",
+      "find": "if most := inputsUnderBound(payees); inputs > most {",
+      "replace": "if most := inputsUnderBound(payees); inputs > most+1 {",
+      "why": "A selection the batch builder refuses fails the batch for good; stopped before it, the batch stays Created and the run continues after a consolidation."
+    },
+    {
+      "id": "pool-payout-bound-ignores-the-payees",
+      "file": "examples/pool_payout/main.go",
+      "package": "./examples/pool_payout",
+      "test": "TestInputsUnderBoundIsWhatTheBatchBuilderTakes",
+      "find": "n := (tx.MaxTxLaneWeight - 3 - tx.TxOverheadWeight - outputs) / tx.EstimatedInputWeight",
+      "replace": "n := (tx.MaxTxLaneWeight - 3 - tx.TxOverheadWeight) / tx.EstimatedInputWeight",
+      "why": "The payees take most of a large batch's weight: 500 of them leave room for 3 inputs, not 25."
     }
   ]
 }

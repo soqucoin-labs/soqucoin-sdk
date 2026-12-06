@@ -11,13 +11,14 @@ import (
 const (
 	// MaxStandardTxWeight is the node's relay limit on one transaction
 	// (src/policy/policy.h, MAX_STANDARD_TX_WEIGHT). A heavier transaction is
-	// refused by every node with default policy.
+	// refused by every node with default policy. The builders stop well under
+	// it, at MaxTxLaneWeight.
 	MaxStandardTxWeight = 800_000
 
 	// MaxBatchOutputs is the most recipient outputs one batch payment carries.
-	// With the selector's 80-input cap (utxo.MaxInputsPerTX) a full batch
-	// weighs 80 x 3,905 + 501 x 172 + 50 = 398,622 WU, half the relay limit,
-	// and costs about 1 SOQ at the recommended rate, half of MaxFeeShors.
+	// A batch of 500 and change takes at most 3 inputs under MaxTxLaneWeight:
+	// 3 x 3,905 + 501 x 172 + 50 = 97,937 WU, 97,940 in the lane, and costs
+	// 0.24486 SOQ at the recommended rate.
 	MaxBatchOutputs = 500
 )
 
@@ -26,8 +27,9 @@ var (
 	// ErrNoOutputs is returned for a batch with no recipient, or with more
 	// than MaxBatchOutputs.
 	ErrNoOutputs = errors.New("tx: a batch pays between 1 and MaxBatchOutputs recipients")
-	// ErrTooHeavy is returned for a transaction above MaxStandardTxWeight.
-	ErrTooHeavy = errors.New("tx: transaction exceeds the node's standard weight limit")
+	// ErrTooHeavy is returned by every builder for a transaction above
+	// MaxTxLaneWeight.
+	ErrTooHeavy = errors.New("tx: transaction exceeds MaxTxLaneWeight, the heaviest the builders return")
 	// ErrEmptyScript is returned for a batch output, or a change script, with
 	// no script: the node accepts the output and nobody holds its key.
 	ErrEmptyScript = errors.New("tx: an output has no script")
@@ -66,8 +68,7 @@ func BatchFeeAllowance(recipients int, feeRate int64) int64 {
 // an amount below MinPaymentValue of its script (ErrBelowDust, naming the
 // output); inputs on different networks; a fee outside the sanity limits
 // (ErrFeeTooHigh); inputs worth less than the total plus the fee
-// (ErrInsufficientFunds); a transaction above MaxStandardTxWeight
-// (ErrTooHeavy).
+// (ErrInsufficientFunds); a transaction above MaxTxLaneWeight (ErrTooHeavy).
 func BuildBatchTransaction(
 	inputs []types.UTXO,
 	outputs []TxOutput,
@@ -121,9 +122,8 @@ func BuildBatchTransaction(
 	// Measured with the change output present; if the change is later folded
 	// away the transaction only gets lighter and the fee paid only grows.
 	tx.AddOutput(0, changeScriptPubKey)
-	if w := tx.EstimateWeight(); w > MaxStandardTxWeight {
-		return nil, fmt.Errorf("%w: %d WU with %d inputs and %d outputs, limit %d",
-			ErrTooHeavy, w, len(inputs), len(outputs), MaxStandardTxWeight)
+	if err := checkWeight(tx); err != nil {
+		return nil, err
 	}
 	fee := tx.EstimateFee(feeRate)
 	tx.Outputs = tx.Outputs[:len(outputs)]

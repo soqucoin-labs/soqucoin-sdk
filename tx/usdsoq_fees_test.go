@@ -114,8 +114,9 @@ func TestUSDSOQBuildersCapFees(t *testing.T) {
 
 	// Under the rate cap and over the absolute cap: many inputs at a high
 	// rate, which is the shape a consolidation takes.
-	many := make([]types.UTXO, 0, 80)
-	for i := 0; i < 80; i++ {
+	// 24 inputs: with the send's asset input, 25, under MaxTxLaneWeight.
+	many := make([]types.UTXO, 0, 24)
+	for i := 0; i < 24; i++ {
 		many = append(many, realUTXO(t, 0x10, uint32(i), 1_000_000_000))
 	}
 	if _, err := BuildMintUSDSOQTransaction(many, recipient, 1_000_000_000, native, authority,

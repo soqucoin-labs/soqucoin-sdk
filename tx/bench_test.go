@@ -10,11 +10,13 @@ import (
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
 	"github.com/soqucoin-labs/soqucoin-sdk/keys"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
+	"github.com/soqucoin-labs/soqucoin-sdk/utxo"
 )
 
-// Signing a maximal 80-input payout: sighash and ML-DSA-44 signature per
-// input. The exchange guide quotes one run ("Signing, measured").
-func BenchmarkSignAll80Inputs(b *testing.B) {
+// Signing a payout of utxo.MaxInputsPerTX inputs, the most a payment carries:
+// sighash and ML-DSA-44 signature per input. The exchange guide quotes one
+// run ("Signing, measured").
+func BenchmarkSignAllMaxInputs(b *testing.B) {
 	m := keys.NewManager(filepath.Join(b.TempDir(), "k.enc"), "pw")
 	kp, err := keys.GenerateKeyForNetwork(types.Stagenet.HRP)
 	if err != nil {
@@ -24,11 +26,11 @@ func BenchmarkSignAll80Inputs(b *testing.B) {
 		b.Fatal(err)
 	}
 	var inputs []types.UTXO
-	for i := 0; i < 80; i++ {
+	for i := 0; i < utxo.MaxInputsPerTX; i++ {
 		inputs = append(inputs, types.UTXO{TxID: displayTxID, Vout: uint32(i), Value: 1_000_000_000, Address: kp.Address})
 	}
 	change, _ := address.ScriptFor(kp.Address)
-	tr, err := BuildSendTransaction(inputs, ScriptP2WPKH(hash32(0x02)), 70_000_000_000, change, types.RecommendedFeeRate)
+	tr, err := BuildSendTransaction(inputs, ScriptP2WPKH(hash32(0x02)), 20_000_000_000, change, types.RecommendedFeeRate)
 	if err != nil {
 		b.Fatal(err)
 	}

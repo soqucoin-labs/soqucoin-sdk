@@ -78,17 +78,18 @@ func TestSweepRefusals(t *testing.T) {
 		// The fee product wraps at this rate; the rate bound is checked first.
 		{"rate at MaxInt64", one, math.MaxInt64, ErrFeeTooHigh},
 	}
-	// 80 inputs at 3,000 shors/vB is about 2.35 SOQ of fee, over MaxFeeShors.
-	var eighty []types.UTXO
-	for i := 0; i < 80; i++ {
-		eighty = append(eighty, realUTXO(t, 0x10, uint32(i), 1_000_000_000))
+	// 25 inputs at 9,000 shors/vB is about 2.2 SOQ of fee, over MaxFeeShors,
+	// and under MaxTxLaneWeight.
+	var many []types.UTXO
+	for i := 0; i < 25; i++ {
+		many = append(many, realUTXO(t, 0x10, uint32(i), 1_000_000_000))
 	}
 	cases = append(cases, struct {
 		name   string
 		inputs []types.UTXO
 		rate   int64
 		want   error
-	}{"fee above MaxFeeShors", eighty, 3000, ErrFeeTooHigh})
+	}{"fee above MaxFeeShors", many, 9000, ErrFeeTooHigh})
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

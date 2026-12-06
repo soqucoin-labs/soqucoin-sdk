@@ -14,6 +14,7 @@ import (
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
 	"github.com/soqucoin-labs/soqucoin-sdk/keys"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
+	"github.com/soqucoin-labs/soqucoin-sdk/utxo"
 )
 
 // realKeys returns a manager holding n freshly generated stagenet keys, in
@@ -291,7 +292,7 @@ func TestVerifyInputRefusesFixedMaterial(t *testing.T) {
 	}
 }
 
-func BenchmarkVerifyAll80Inputs(b *testing.B) {
+func BenchmarkVerifyAllMaxInputs(b *testing.B) {
 	m := keys.NewManager(filepath.Join(b.TempDir(), "k.json"), "pw")
 	kp, err := keys.GenerateKeyForNetwork(types.Stagenet.HRP)
 	if err != nil {
@@ -301,11 +302,11 @@ func BenchmarkVerifyAll80Inputs(b *testing.B) {
 		b.Fatal(err)
 	}
 	var inputs []types.UTXO
-	for i := 0; i < 80; i++ {
+	for i := 0; i < utxo.MaxInputsPerTX; i++ {
 		inputs = append(inputs, types.UTXO{TxID: displayTxID, Vout: uint32(i), Value: 1_000_000_000, Address: kp.Address})
 	}
 	change, _ := address.ScriptFor(kp.Address)
-	tr, err := BuildSendTransaction(inputs, ScriptP2WPKH(hash32(0x02)), 70_000_000_000, change, types.RecommendedFeeRate)
+	tr, err := BuildSendTransaction(inputs, ScriptP2WPKH(hash32(0x02)), 20_000_000_000, change, types.RecommendedFeeRate)
 	if err != nil {
 		b.Fatal(err)
 	}

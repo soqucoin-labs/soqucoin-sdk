@@ -217,15 +217,16 @@ initial sync on a reference host.
 ### Signing, measured
 
 One run of the benchmarks in the repository, 2026-09-14, Apple M4, Go 1.26
-(`go test ./keys ./tx -run '^$' -bench . -benchmem`). Run them on the host that will sign; these
-give the shape of the cost, not a figure for your hardware.
+(`go test ./keys ./tx -run '^$' -bench . -benchmem`). They give the shape of the cost; run them on
+the host that will sign for its own figures. The two payout rows were measured again on
+2026-12-05 at 25 inputs, `utxo.MaxInputsPerTX`, on an Apple M5 Pro with Go 1.27.
 
 | Operation | Benchmark | Time | Memory per operation |
 |---|---|---|---|
 | One ML-DSA-44 signature, `keys.Manager.Sign` | `BenchmarkManagerSign` (`keys/bench_test.go`) | 178 µs | 3.1 KB, 4 allocations |
 | One verification, `keys.Verify` | `BenchmarkVerify` (`keys/bench_test.go`) | 51 µs | 16.8 KB, 4 allocations |
-| Signing an 80-input payout, `SignAll` | `BenchmarkSignAll80Inputs` (`tx/bench_test.go`) | 14.4 ms | 1.6 MB |
-| Verifying an 80-input payout, `VerifyAll` | `BenchmarkVerifyAll80Inputs` (`tx/verify_test.go`) | 4.4 ms | 2.2 MB |
+| Signing a 25-input payout, `SignAll` | `BenchmarkSignAllMaxInputs` (`tx/bench_test.go`) | 4.1 ms | 0.3 MB |
+| Verifying a 25-input payout, `VerifyAll` | `BenchmarkVerifyAllMaxInputs` (`tx/verify_test.go`) | 1.2 ms | 0.5 MB |
 | Writing the keystore, `keys.Manager.Save` (Argon2id, AES-256-GCM, durable write) | `BenchmarkManagerSave` (`keys/bench_test.go`) | 39 ms | 67 MB, the Argon2id working memory |
 | Generating a key, `keys.GenerateKeyForNetwork` | `BenchmarkGenerateKeyForNetwork` (`keys/bench_test.go`) | 62 µs | 63 KB |
 
@@ -944,9 +945,9 @@ func main() {
 			// against the cap. A one-input, two-output payment is about
 			// 1,073 vB and each further ML-DSA-44 input adds about 976 vB, so
 			// asking for utxo.MaxInputsPerTX inputs' worth demands about
-			// 0.78 SOQ of headroom at the recommended rate: a wallet holding
+			// 0.25 SOQ of headroom at the recommended rate: a wallet holding
 			// 25 SOQ in one output could not then pay 24.99, and the last
-			// 0.78 SOQ of any hot wallet would be unspendable. Ask for n
+			// 0.25 SOQ of any hot wallet would be unspendable. Ask for n
 			// inputs' worth and ask again when the answer needs more; n only
 			// grows, and MaxInputsPerTX bounds the loop.
 			var selected []types.UTXO
@@ -1317,18 +1318,20 @@ remainder is left over.
 | 1-in, 2-out | 3,880 bytes, 4,291 WU, 1,073 vB |
 | 2-in, 2-out | 7,662 bytes, 8,196 WU, 2,049 vB |
 | 10-in, 2-out | 37,918 bytes, 39,436 WU, 9,859 vB |
-| 80-in, 2-out | 302,658 bytes, 312,786 WU, 78,197 vB |
-| Max inputs per TX | 80, enforced by `utxo.MaxInputsPerTX` |
+| 25-in, 2-out | 94,648 bytes, 98,011 WU, 24,503 vB |
+| Max inputs per TX | 25, enforced by `utxo.MaxInputsPerTX` |
 
 Roughly 3,782 bytes per additional input, so estimate
 `3,880 + 3,782 x (inputs - 1)` bytes.
 
-**The 80-input cap is not the node's weight limit.** `MAX_STANDARD_TX_WEIGHT` is
-800,000 WU in every node release from v1.1.0 on (`src/policy/policy.h`), and 80 inputs use
-312,786 of it, about 39%. The cap dates
-from the period when the limit was 400,000 WU and 200-input transactions were
-rejected for size. It is an operational limit in this SDK, not a protocol
-constant.
+**The 25-input cap comes from the standard lane.** From node 2.7.0 a block producer with default
+settings fills a lane of 200,000 weight units with transactions that pay less than the bulk rate,
+10 SOQ a kilobyte, and takes a transaction heavier than the room left in the lane only at the bulk
+rate. A heavier payment at the recommended rate is relayed and waits in the mempool with its inputs
+reserved. The builders refuse any transaction above `tx.MaxTxLaneWeight`, 100,000 weight units
+counted as four times the vBytes, with `tx.ErrTooHeavy`; 25 inputs and two outputs is the most a
+payment carries under it. The node's own relay limit, `MAX_STANDARD_TX_WEIGHT` of 800,000 weight
+units, is far above it.
 
 `SelectUTXOs` returns `ErrInputLimitReached` with a partial selection when it hits
 the cap before reaching the target. Handle that case: it means the payment needs
@@ -1365,6 +1368,14 @@ seeing the mempool. `Clamped` is set when the node's rate lay outside the range,
 `NodeRate` carries that rate. The floor is the miner's default inclusion rate, so nothing the
 node reports lowers a withdrawal below what a default miner mines.
 
+The bulk rate is 10 SOQ a kilobyte, 1,000,000 shors a vByte. A node estimate at or above it comes
+back as `tx.MaxFeeRateShorsPerVB`, 100,000, with `Clamped` set and the node's rate in `NodeRate`
+(`FeeRateShorsPerVB` in `rpc/client.go`). That is a tenth of the bulk rate, so a default producer
+takes the transaction only while the lane has room for it. Every builder keeps a transaction under
+`tx.MaxTxLaneWeight`: send at that rate and wait for room in the lane, or hold the withdrawal until
+the estimate falls. At 100,000 shors a vByte, `tx.MaxFeeShors` refuses a transaction of more than
+1,999 vBytes, which includes a payment of two inputs.
+
 Always confirm before you rely on a broadcast:
 
 ```bash
@@ -1373,7 +1384,7 @@ soqucoin-cli testmempoolaccept '["<rawHex>"]'
 
 ### UTXO Consolidation
 
-Deposits leave many small outputs, and a withdrawal carries at most 80 inputs
+Deposits leave many small outputs, and a withdrawal carries at most 25 inputs
 (`utxo.MaxInputsPerTX`), so consolidate on a schedule: the smallest final outputs into one at the
 hot wallet. `SelectSmallestUTXOs` picks them, and `tx.BuildSignedSweep` builds the one-output
 transaction with the fee measured on that form, signs it and verifies every input. Consolidate only
@@ -1392,8 +1403,8 @@ sweep, err := tx.BuildSignedSweep(verified, hotWalletSPK, feeRate, keystore)
 
 [`examples/consolidate`](../examples/consolidate) is the whole flow against your own node: the fee
 from `FeeRateShorsPerVB`, outputs worth less than the fee they add left alone, the input count
-capped so the fee stays under `tx.MaxFeeShors` (an 80-input sweep reaches it at about 2,550
-shors/vB), the inputs recorded in the spent set after the broadcast, and `-dry-run`.
+capped so the fee stays under `tx.MaxFeeShors` (a 25-input sweep reaches it at 8,177 shors/vB),
+the inputs recorded in the spent set after the broadcast, and `-dry-run`.
 
 ---
 
