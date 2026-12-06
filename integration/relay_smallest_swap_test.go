@@ -127,7 +127,10 @@ func TestSmallestSwapContractIsClaimedThroughAPeer(t *testing.T) {
 	s.peer.mine(s.hot, int(htlc.MinDepth(terms.Amount, terms.Line30, terms.Line120))-1)
 	s.level(t)
 
-	_, dest := newKey(t)
+	// The claim pays a key the payee's signer holds: Claim requires it, so
+	// that a child can raise the claim's fee.
+	destKeys, dest := newKey(t)
+	s.all[dest] = destKeys
 	claim, err := htlc.Claim(ctx, s.sender.rpc, s.party(s.payee), terms, funded.TxID, funded.Vout, secret,
 		htlc.Spend{PayToAddress: dest, FeeRate: types.RecommendedFeeRate}, inclusion, nil)
 	if err != nil {

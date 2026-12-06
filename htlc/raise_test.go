@@ -1,0 +1,319 @@
+// Copyright (c) 2026 Soqucoin Labs Inc.
+// Distributed under the MIT software license, see LICENSE.
+
+package htlc
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/keys"
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
+	"github.com/soqucoin-labs/soqucoin-sdk/tx"
+	"github.com/soqucoin-labs/soqucoin-sdk/types"
+)
+
+// waiting puts a spend in the bench node's mempool alone, paying paid.
+func (b *bench) waiting(spend *tx.Transaction, paid int64) {
+	if b.node.entries == nil {
+		b.node.entries = map[string]*rpc.MempoolEntry{}
+	}
+	size := spend.VSize()
+	b.node.entries[spend.TxID()] = &rpc.MempoolEntry{Size: size, Fee: paid, ModifiedFee: paid,
+		DescendantCount: 1, DescendantSize: size, DescendantFees: paid}
+}
+
+// spends reports whether t spends output vout of the transaction id.
+func spends(t *tx.Transaction, i int, id string, vout uint32) bool {
+	return displayID(t.Inputs[i].TxID) == id && t.Inputs[i].Vout == vout
+}
+
+// A claim at a rate a full lane holds out is raised by a child that spends
+// its output to the same destination. The two together pay the rate for the
+// child's size and the claim's largest relayed size, so a producer that
+// selects by package takes them at the rate. The claim is not signed again.
+func TestAWaitingClaimIsRaisedByAChildThatPaysForBoth(t *testing.T) {
+	ctx := context.Background()
+	const rate = 20_000
+	b := newBench(t)
+	claim := b.claim(t)
+	paid := testFundedValue - claim.Outputs[0].Value
+	b.waiting(claim, paid)
+	b.node.estimate = rpc.FeeEstimate{NodeRate: rate, Rate: rate, Blocks: 2}
+
+	child, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{}, b.keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(child.Inputs) != 1 || !spends(child, 0, claim.TxID(), 0) || child.Inputs[0].Sequence != 0xfffffffd {
+		t.Fatalf("the child does not spend the claim's output alone with a sequence that signals replacement: %+v", child.Inputs)
+	}
+	if len(child.Outputs) != 1 || !bytes.Equal(child.Outputs[0].ScriptPubKey, claim.Outputs[0].ScriptPubKey) {
+		t.Fatalf("the child does not pay the claim's destination alone")
+	}
+	if err := child.VerifyAll(); err != nil {
+		t.Fatalf("the child does not verify: %v", err)
+	}
+	fee := claim.Outputs[0].Value - child.Outputs[0].Value
+	want := int64(rate)*(largestForm(claim).VSize()+tx.FeeMarginVBytes+child.VSize()+tx.FeeMarginVBytes) - paid
+	if fee != want {
+		t.Errorf("the child pays %d, want %d: the rate for both less what the claim pays", fee, want)
+	}
+	if len(b.record) != 1 || len(b.node.ids) != 1 || b.node.ids[0] != child.TxID() || !strings.HasPrefix(b.record[0], child.TxID()) {
+		t.Errorf("records %d, sent %v: want the child recorded, then sent", len(b.record), b.node.ids)
+	}
+	if b.signer.signs != 1 {
+		t.Errorf("%d signatures, want the child's one: the claim is not signed again", b.signer.signs)
+	}
+}
+
+// A claim of the smallest amount leaves 0.01 SOQ, too little to pay a child
+// above the floor. The child then takes another output of the payee's own,
+// and only as many as it needs.
+func TestAChildOfTheSmallestClaimTakesAnotherInputOfThePayee(t *testing.T) {
+	ctx := context.Background()
+	b := newBench(t)
+	b.terms.Amount = MinAmount
+	b.node.out.Value = MinAmount
+	b.funded.Value = MinAmount
+	claim := b.claim(t)
+	b.waiting(claim, MinAmount-claim.Outputs[0].Value)
+	b.node.estimate = rpc.FeeEstimate{NodeRate: 20_000, Rate: 20_000, Blocks: 2}
+
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{}, b.keep); !errors.Is(err, tx.ErrInsufficientFunds) {
+		t.Fatalf("a child of the smallest claim with no other input: got %v, want tx.ErrInsufficientFunds", err)
+	}
+	b.quiet(t, "a child that cannot pay")
+
+	other := func(n byte) types.UTXO {
+		return types.UTXO{TxID: strings.Repeat(string("0123456789abcdef"[n]), 64), Vout: 2, Value: types.ShorsPerSOQ, Address: b.payee.addr}
+	}
+	child, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{Inputs: []types.UTXO{other(1), other(2)}}, b.keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(child.Inputs) != 2 || !spends(child, 0, claim.TxID(), 0) || !spends(child, 1, other(1).TxID, 2) {
+		t.Fatalf("the child has %d inputs, want the claim's output and the first other output alone", len(child.Inputs))
+	}
+	if err := child.VerifyAll(); err != nil {
+		t.Fatalf("the child does not verify: %v", err)
+	}
+
+	stranger := other(3)
+	stranger.Address = b.elsewhere.addr
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{Inputs: []types.UTXO{stranger}}, b.keep); !errors.Is(err, ErrNetwork) {
+		t.Errorf("an input of another network: got %v, want ErrNetwork", err)
+	}
+}
+
+// A child the mempool holds is replaced by the next raise: the new child pays
+// the fees it replaces and the relay increment for its own size, at a higher
+// rate. Asked at the rate the two already pay, Raise sends nothing.
+func TestASecondRaiseReplacesTheChild(t *testing.T) {
+	ctx := context.Background()
+	b := newBench(t)
+	claim := b.claim(t)
+	paid := testFundedValue - claim.Outputs[0].Value
+	b.node.estimate = rpc.FeeEstimate{NodeRate: 5_000, Rate: 5_000, Blocks: 2}
+	b.waiting(claim, paid)
+	first, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{}, b.keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstFee := claim.Outputs[0].Value - first.Outputs[0].Value
+	e := b.node.entries[claim.TxID()]
+	e.DescendantCount, e.DescendantSize, e.DescendantFees = 2, e.Size+first.VSize(), paid+firstFee
+
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{}, b.keep); !errors.Is(err, ErrRaised) {
+		t.Errorf("a second raise at the same rate: got %v, want ErrRaised", err)
+	}
+	// The first child's two margin bytes already pay 5,001. At 5,003 the rate
+	// alone would add less than the relay increment, so the floor of the
+	// replacement sets the fee.
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: 5_003}, b.keep); err != nil {
+		t.Fatalf("a second raise three shors a vB higher: %v", err)
+	}
+	second := b.node.sent[len(b.node.sent)-1]
+	var got *tx.Transaction
+	for _, r := range b.record {
+		if strings.HasSuffix(r, second) {
+			got = parseRecorded(t, r)
+		}
+	}
+	secondFee := claim.Outputs[0].Value - got.Outputs[0].Value
+	if secondFee < firstFee+incrementalRelayRate*(got.VSize()+tx.FeeMarginVBytes) {
+		t.Errorf("the second child pays %d, want at least the first's %d and %d for its size", secondFee, firstFee, incrementalRelayRate*(got.VSize()+1))
+	}
+	if secondFee*first.VSize() <= firstFee*got.VSize() {
+		t.Errorf("the second child's rate is not above the first's: %d for %d against %d for %d", secondFee, got.VSize(), firstFee, first.VSize())
+	}
+}
+
+// A waiting refund of the party's own is replaced by a new refund to the same
+// destination at the rate, and at least at the rate that pays the fee it
+// replaces and the relay increment.
+func TestAWaitingRefundIsReplacedAtAHigherRate(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name       string
+		asked      int64
+		wantRate   int64
+		wantRaised bool
+	}{
+		{"the estimate of a full lane", 5_000, 5_000, false},
+		{"a rate below the relay increment above the refund's", 1_005, 1_010, false},
+		{"the rate the refund pays", testFeeRate, 0, true},
+	} {
+		b := newBench(t)
+		b.node.info.Blocks, b.node.info.Headers = testLockHeight, testLockHeight
+		refund := b.refund(t)
+		paid := testFundedValue - refund.Outputs[0].Value
+		b.waiting(refund, paid)
+		b.node.estimate = rpc.FeeEstimate{NodeRate: c.asked, Rate: c.asked, Blocks: 2}
+		replaced, err := Raise(ctx, b.node, b.party(b.payer), b.terms, refund, Raising{}, b.keep)
+		if c.wantRaised {
+			if !errors.Is(err, ErrRaised) {
+				t.Errorf("%s: got %v, want ErrRaised", c.name, err)
+			}
+			b.quiet(t, c.name)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if err := VerifySpend(replaced, b.p, testFundedValue); err != nil {
+			t.Fatalf("%s: the replacement is not a refund of the contract: %v", c.name, err)
+		}
+		if !spends(replaced, 0, b.funded.TxID, b.funded.Vout) || !bytes.Equal(replaced.Outputs[0].ScriptPubKey, refund.Outputs[0].ScriptPubKey) {
+			t.Errorf("%s: the replacement does not spend the same output to the same destination", c.name)
+		}
+		if fee, want := testFundedValue-replaced.Outputs[0].Value, largestForm(replaced).EstimateFee(c.wantRate); fee != want {
+			t.Errorf("%s: the replacement pays %d, want %d at %d shors a vB", c.name, fee, want, c.wantRate)
+		}
+	}
+}
+
+// Raise refuses before the signer is asked, and sends nothing, when the spend
+// is not one it may raise.
+func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name  string
+		setup func(b *bench) (Party, *tx.Transaction, Raising)
+		want  error
+	}{
+		{"a claim the mempool does not hold", func(b *bench) (Party, *tx.Transaction, Raising) {
+			return b.party(b.payee), b.claim(t), Raising{FeeRate: 5_000}
+		}, ErrNotWaiting},
+		{"a contract output a block spends", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			b.node.out = nil
+			return b.party(b.payee), c, Raising{FeeRate: 5_000}
+		}, ErrSpent},
+		{"the payer raising the claim", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			return b.party(b.payer), c, Raising{FeeRate: 5_000}
+		}, ErrWrongKey},
+		{"the payee raising the refund", func(b *bench) (Party, *tx.Transaction, Raising) {
+			r := b.refund(t)
+			b.waiting(r, 1)
+			return b.party(b.payee), r, Raising{FeeRate: 5_000}
+		}, ErrWrongKey},
+		{"a claim with another secret", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := clone(b.claim(t))
+			c.Inputs[0].WitnessData[2][0] ^= 1
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: 5_000}
+		}, ErrPreimage},
+		{"a claim of another output", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			b.node.out.ScriptPubKey.Hex = "5120" + strings.Repeat("00", 32)
+			return b.party(b.payee), c, Raising{FeeRate: 5_000}
+		}, ErrFundedOutput},
+		{"a spend with two outputs", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := clone(b.claim(t))
+			c.AddOutput(1, c.Outputs[0].ScriptPubKey)
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: 5_000}
+		}, ErrSpendForm},
+		{"a claim already at the rate", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, testFundedValue-c.Outputs[0].Value)
+			return b.party(b.payee), c, Raising{FeeRate: testFeeRate}
+		}, ErrRaised},
+		{"a rate above the limits of package tx", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: tx.MaxFeeRateShorsPerVB + 1}
+		}, tx.ErrFeeTooHigh},
+		{"a rate above BulkFeeRate with Bulk", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: BulkFeeRate + 1, Bulk: true}
+		}, tx.ErrFeeTooHigh},
+		{"a refund above the limits of package tx", func(b *bench) (Party, *tx.Transaction, Raising) {
+			b.node.info.Blocks, b.node.info.Headers = testLockHeight, testLockHeight
+			r := b.refund(t)
+			b.waiting(r, 1)
+			return b.party(b.payer), r, Raising{FeeRate: tx.MaxFeeRateShorsPerVB + 1}
+		}, tx.ErrFeeTooHigh},
+		{"terms with lines out of order", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			b.terms.Line30 = b.terms.Line120 + 1
+			return b.party(b.payee), c, Raising{FeeRate: 5_000}
+		}, ErrDepth},
+	} {
+		b := newBench(t)
+		party, spend, r := c.setup(b)
+		b.signer.signs = 0
+		got, err := Raise(ctx, b.node, party, b.terms, spend, r, b.keep)
+		if !errors.Is(err, c.want) || got != nil {
+			t.Errorf("%s: got %v (transaction returned: %v), want %v", c.name, err, got != nil, c.want)
+		}
+		b.quiet(t, c.name)
+	}
+
+	// A claim raised to the bulk rate on a contract worth enough pays it.
+	b := newBench(t)
+	b.node.out.Value, b.funded.Value, b.terms.Amount = 50*types.ShorsPerSOQ, 50*types.ShorsPerSOQ, 50*types.ShorsPerSOQ
+	c := b.claim(t)
+	b.waiting(c, 50*types.ShorsPerSOQ-c.Outputs[0].Value)
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, c, Raising{FeeRate: BulkFeeRate, Bulk: true}, b.keep); err != nil {
+		t.Errorf("a claim of 50 SOQ raised at BulkFeeRate with Bulk: %v", err)
+	}
+}
+
+// A claim pays a key the payee's signer holds: only that key can sign the
+// child that raises it.
+func TestClaimRefusesADestinationItsSignerCannotSpend(t *testing.T) {
+	b := newBench(t)
+	kp, err := keys.GenerateKeyForNetwork("sq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Claim(context.Background(), b.node, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, b.preimage,
+		Spend{PayToAddress: kp.Address, FeeRate: testFeeRate}, 1, b.keep)
+	if !errors.Is(err, ErrDestination) {
+		t.Errorf("a claim to an address the signer holds no key for: got %v, want ErrDestination", err)
+	}
+	b.quiet(t, "a claim no child could raise")
+}
+
+// parseRecorded reads a record line of the bench, "txid rawhex", back into a
+// transaction.
+func parseRecorded(t *testing.T, line string) *tx.Transaction {
+	t.Helper()
+	_, rawHex, _ := strings.Cut(line, " ")
+	got, err := tx.DeserializeHex(rawHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}

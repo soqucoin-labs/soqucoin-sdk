@@ -54,6 +54,24 @@ type replies struct {
 	estimate    rpc.FeeEstimate
 	estimateErr error
 	targets     []int
+
+	// entries answers GetMempoolEntry by transaction id; an id it does not
+	// hold is not in the mempool.
+	entries  map[string]*rpc.MempoolEntry
+	entryErr error
+}
+
+func (r *replies) GetMempoolEntry(_ context.Context, txid string) (*rpc.MempoolEntry, error) {
+	r.calls++
+	if r.entryErr != nil {
+		return nil, r.entryErr
+	}
+	e, ok := r.entries[txid]
+	if !ok {
+		return nil, nil
+	}
+	held := *e
+	return &held, nil
 }
 
 func (r *replies) FeeRateShorsPerVB(_ context.Context, confTarget int) (rpc.FeeEstimate, error) {

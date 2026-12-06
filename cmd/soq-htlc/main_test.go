@@ -41,13 +41,24 @@ type replies struct {
 	read         []int64
 	// later, when set, is the tip from the second read of the chain on.
 	later, reads int64
-	// estimate answers FeeRateShorsPerVB.
+	// estimate answers FeeRateShorsPerVB, and entries GetMempoolEntry.
 	estimate rpc.FeeEstimate
+	entries  map[string]*rpc.MempoolEntry
 }
 
 func (r *replies) FeeRateShorsPerVB(context.Context, int) (rpc.FeeEstimate, error) {
 	r.calls++
 	return r.estimate, nil
+}
+
+func (r *replies) GetMempoolEntry(_ context.Context, txid string) (*rpc.MempoolEntry, error) {
+	r.calls++
+	e, ok := r.entries[txid]
+	if !ok {
+		return nil, nil
+	}
+	held := *e
+	return &held, nil
 }
 
 func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error) {
@@ -1230,3 +1241,97 @@ func TestBulkLetsASwapSpendPayTheBulkRate(t *testing.T) {
 		}
 	}
 }
+
+// raise reads the waiting spend from its record and calls htlc.Raise: a child
+// for a claim, a new refund for a refund, each recorded before the node gets
+// it.
+func TestRaiseRaisesTheSpendOfARecord(t *testing.T) {
+	estimate := rpc.FeeEstimate{NodeRate: 20_000, Rate: 20_000, Blocks: 2}
+	raise := func(b *bench, waiting, rec string, more ...string) error {
+		return b.run(args([]string{"raise"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30,
+			"-waiting", waiting, "-record", rec}, more)...)
+	}
+	held := func(b *bench, rec string) *tx.Transaction {
+		_, _, rawHex := b.record(rec)
+		w, err := tx.DeserializeHex(rawHex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.node.entries = map[string]*rpc.MempoolEntry{w.TxID(): {Size: w.VSize(), Fee: 1, ModifiedFee: 1, DescendantCount: 1, DescendantSize: w.VSize(), DescendantFees: 1}}
+		return w
+	}
+
+	b := newBench(t)
+	claimRec := filepath.Join(b.dir, "claim.json")
+	if err := steps["claim"](b, claimRec, "-fee-rate", "1000"); err != nil {
+		t.Fatal(err)
+	}
+	claim := held(b, claimRec)
+	b.node.estimate = estimate
+	rec := filepath.Join(b.dir, "raise.json")
+	if err := raise(b, claimRec, rec); err != nil {
+		t.Fatal(err)
+	}
+	step, txid, rawHex := b.record(rec)
+	child, err := tx.DeserializeHex(rawHex)
+	if err != nil || step != "raise" || child.TxID() != txid {
+		t.Fatalf("the record of the raise: step %q, %v", step, err)
+	}
+	if len(child.Inputs) != 1 || child.Inputs[0].Vout != 0 || len(b.node.sent) != 2 || b.node.sent[1] != rawHex {
+		t.Errorf("the raise did not send a child of the claim: %d inputs, %d sent", len(child.Inputs), len(b.node.sent))
+	}
+	if want := fmt.Sprintf("raised %s with %s\n", claim.TxID(), child.TxID()); b.stdout.String() != want {
+		t.Errorf("raise printed %q, want %q", b.stdout.String(), want)
+	}
+
+	b = newBench(t)
+	refundRec := filepath.Join(b.dir, "refund.json")
+	if err := steps["refund"](b, refundRec, "-fee-rate", "1000"); err != nil {
+		t.Fatal(err)
+	}
+	refund := held(b, refundRec)
+	b.node.estimate = estimate
+	rec = filepath.Join(b.dir, "raise.json")
+	err = b.run(args([]string{"raise"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30,
+		"-waiting", refundRec, "-record", rec})...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, rawHex = b.record(rec)
+	replaced, err := tx.DeserializeHex(rawHex)
+	if err != nil || replaced.Inputs[0].TxID != refund.Inputs[0].TxID || replaced.Outputs[0].Value >= refund.Outputs[0].Value {
+		t.Errorf("the raise did not replace the refund with one that pays more: %v", err)
+	}
+
+	// The record named by -waiting: absent, of another step, or holding bytes
+	// that are not the transaction it names. And a spend the node's mempool
+	// does not hold.
+	b = newBench(t)
+	if err := steps["claim"](b, claimRec2(b), "-fee-rate", "1000"); err != nil {
+		t.Fatal(err)
+	}
+	fundRec := filepath.Join(b.dir, "fund.json")
+	if err := steps["fund"](b, fundRec); err != nil {
+		t.Fatal(err)
+	}
+	_, _, claimHex := b.record(claimRec2(b))
+	forged := b.file("forged.json", fmt.Sprintf(`{"step":"claim","txid":%q,"raw_hex":%q}`, strings.Repeat("00", 32), claimHex), 0o600)
+	for name, c := range map[string]struct {
+		waiting string
+		want    string
+	}{
+		"no -waiting":           {"", "-waiting: name the record"},
+		"a file that is absent": {filepath.Join(b.dir, "absent.json"), "-waiting:"},
+		"a record of a funding": {fundRec, `a record of "fund"`},
+		"bytes of another id":   {forged, "the bytes are transaction"},
+	} {
+		if err := raise(b, c.waiting, filepath.Join(b.dir, "r-"+strings.ReplaceAll(name, " ", "-")+".json")); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want an error with %q", name, err, c.want)
+		}
+	}
+	if err := raise(b, claimRec2(b), filepath.Join(b.dir, "r.json")); !errors.Is(err, htlc.ErrNotWaiting) {
+		t.Errorf("a claim the mempool does not hold: got %v, want htlc.ErrNotWaiting", err)
+	}
+}
+
+func claimRec2(b *bench) string { return filepath.Join(b.dir, "claim-2.json") }
