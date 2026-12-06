@@ -328,11 +328,21 @@ func (o *options) contract() (types.Network, htlc.Params, error) {
 // terms returns the contract with the amount, the depth and the value lines
 // of the flags.
 func (o *options) terms(p htlc.Params) (htlc.Terms, error) {
-	amount, err := types.ParseSOQ(o.amount)
+	amount, err := o.parseAmount()
 	if err != nil {
-		return htlc.Terms{}, fmt.Errorf("-amount: want a decimal number of SOQ: %w", types.ErrAmountFormat)
+		return htlc.Terms{}, err
 	}
 	return htlc.Terms{Params: p, Amount: amount, Depth: o.depth, Line30: o.line30, Line120: o.line120}, nil
+}
+
+// parseAmount reads -amount. Its error holds no part of the text: a secret
+// passed as -amount by mistake is not printed back.
+func (o *options) parseAmount() (int64, error) {
+	amount, err := types.ParseSOQ(o.amount)
+	if err != nil {
+		return 0, fmt.Errorf("-amount: want a decimal number of SOQ: %w", types.ErrAmountFormat)
+	}
+	return amount, nil
 }
 
 // keptTerms are the terms a claim was built under, as its record keeps them:
@@ -360,9 +370,9 @@ func (o *options) raiseTerms(p htlc.Params, kept *keptTerms, claim bool) (htlc.T
 	t := htlc.Terms{Params: p, Amount: kept.Amount, Depth: kept.Depth, Line30: kept.Line30, Line120: kept.Line120}
 	given := map[string][2]int64{"depth": {o.depth, t.Depth}, "line-30-shors": {o.line30, t.Line30}, "line-120-shors": {o.line120, t.Line120}}
 	if o.set["amount"] {
-		amount, err := types.ParseSOQ(o.amount)
+		amount, err := o.parseAmount()
 		if err != nil {
-			return htlc.Terms{}, fmt.Errorf("-amount: want a decimal number of SOQ: %w", types.ErrAmountFormat)
+			return htlc.Terms{}, err
 		}
 		given["amount"] = [2]int64{amount, t.Amount}
 	}

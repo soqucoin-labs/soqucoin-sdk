@@ -2382,8 +2382,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
-      "find": "\t\treturn htlc.Terms{}, fmt.Errorf(\"-amount: want a decimal number of SOQ: %w\", types.ErrAmountFormat)",
-      "replace": "\t\treturn htlc.Terms{}, fmt.Errorf(\"-amount: %w\", err)",
+      "find": "\t\treturn 0, fmt.Errorf(\"-amount: want a decimal number of SOQ: %w\", types.ErrAmountFormat)",
+      "replace": "\t\treturn 0, fmt.Errorf(\"-amount: %w\", err)",
       "why": "The amount parser's error holds the text it refused. A secret passed as -amount by mistake is not printed back."
     },
     {
@@ -5146,8 +5146,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestAChildOfTheSmallestClaimTakesAnotherInputOfThePayee",
-      "find": "\t\t\tif n < len(r.Inputs) {\n\t\t\t\tcontinue",
-      "replace": "\t\t\tif false {\n\t\t\t\tcontinue",
+      "find": "\t\t\tif n < len(r.Inputs) {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: the claim's output and",
+      "replace": "\t\t\tif false {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: the claim's output and",
       "why": "A child that cannot pay from the claim's output takes the next input of the party."
     },
     {
@@ -5155,8 +5155,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestASecondRaiseReplacesTheChild",
-      "find": "fee = max(fee, children+incrementalRelayRate*own, children*own/childrenSize+1)",
-      "replace": "fee = max(fee, children, children*own/childrenSize+1)",
+      "find": "least = max(children+incrementalRelayRate*own, children*own/childrenSize+1)",
+      "replace": "least = max(children, children*own/childrenSize+1)",
       "why": "A replacing child pays the fees it replaces and the relay increment for its size."
     },
     {
@@ -5164,8 +5164,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestASecondRaiseReplacesTheChild",
-      "find": "fee = max(fee, children+incrementalRelayRate*own, children*own/childrenSize+1)",
-      "replace": "fee = max(fee, children+incrementalRelayRate*own)",
+      "find": "least = max(children+incrementalRelayRate*own, children*own/childrenSize+1)",
+      "replace": "least = max(children+incrementalRelayRate*own, 0)",
       "why": "A replacing child pays a higher rate than the child it replaces."
     },
     {
@@ -5200,8 +5200,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
-      "find": "max(rate, floor), bulk, party.Signer",
-      "replace": "max(rate, floor), true, party.Signer",
+      "find": "buildSpend(p, funded, nil, destination, rate, bulk, party.Signer",
+      "replace": "buildSpend(p, funded, nil, destination, rate, true, party.Signer",
       "why": "A replacing refund without Bulk keeps the package caps."
     },
     {
