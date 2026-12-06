@@ -73,6 +73,7 @@ func (s *swapPair) terms(secret [32]byte, lock int64) htlc.Terms {
 			LockHeight:   htlc.Height(lock),
 		},
 		Amount: htlc.MinAmount,
+		Line30: htlc.MinAmount,
 	}
 }
 
@@ -123,10 +124,13 @@ func TestSmallestSwapContractIsClaimedThroughAPeer(t *testing.T) {
 	funded := s.fund(terms, s.coins[0], wait)
 
 	// The claim waits for the depth of the terms, 30 blocks for this amount.
-	s.peer.mine(s.hot, int(htlc.MinDepth(terms.Amount))-1)
+	s.peer.mine(s.hot, int(htlc.MinDepth(terms.Amount, terms.Line30, terms.Line120))-1)
 	s.level(t)
 
-	_, dest := newKey(t)
+	// The claim pays a key the payee's signer holds: Claim requires it, so
+	// that a child can raise the claim's fee.
+	destKeys, dest := newKey(t)
+	s.all[dest] = destKeys
 	claim, err := htlc.Claim(ctx, s.sender.rpc, s.party(s.payee), terms, funded.TxID, funded.Vout, secret,
 		htlc.Spend{PayToAddress: dest, FeeRate: types.RecommendedFeeRate}, inclusion, nil)
 	if err != nil {

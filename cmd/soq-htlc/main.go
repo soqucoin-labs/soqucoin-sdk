@@ -8,8 +8,9 @@
 //	soq-htlc script   CONTRACT
 //	soq-htlc fund     CONTRACT PARTY -amount SOQ -inputs txid:vout,... -record FILE
 //	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout -blocks-to-lock N
-//	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A -inclusion N -record FILE
+//	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A [-inclusion N | -secret-public] -record FILE
 //	soq-htlc refund   CONTRACT PARTY -outpoint txid:vout -to A -record FILE
+//	soq-htlc raise    CONTRACT PARTY -waiting FILE [-amount SOQ] -record FILE
 //	soq-htlc secret   CONTRACT -outpoint txid:vout -from-height H
 //
 // CONTRACT is -network, -hash, -payee-key-hash, -payer-key-hash and
@@ -17,13 +18,32 @@
 // -address, the caller's own key. Run a command with -h for the rest.
 //
 // Each step is one function of package htlc, which makes every check of the
-// contract before anything is signed; Claim reads the tip once more after the
+// contract before anything is signed; Claim audits once more after the
 // record. The command checks what it
 // handles itself: the inputs of a funding (an outpoint named twice, spent,
 // unconfirmed, paying another script, or a coinbase output below maturity),
 // the mode of the secret file, and a record file that exists. It reads the
 // flags, opens the keystore and the node, and writes the record. No flag
 // skips a check.
+//
+// fund, claim and refund pay the node's estimate (estimatesmartfee for two
+// blocks, never below 1,000 shors a virtual byte) unless -fee-rate names a
+// rate. A claim and a refund keep the limits of package tx unless -bulk lets
+// them pay up to the bulk rate, 1,000,000 shors a virtual byte: at most 16.76
+// SOQ for a claim.
+//
+// claim allows the claim -inclusion blocks, 30 when it is not given, to get
+// into a block before the margin of the depth below the lock height. raise
+// runs once a block while the claim waits: at no -fee-rate it pays the
+// node's estimate, then the bulk rate in the last 10 blocks before the
+// margin and past it, which a block producer of the default settings takes
+// outside the standard lane. At no -fee-rate the claim and its child pay at
+// most the contract amount together. A child pays for itself and the claim,
+// at times more than the claim's output holds: name more outputs of the
+// payee's own with -inputs. raise takes the amount, the depth and the value
+// lines of a claim from the claim's record, and refuses a terms flag that
+// differs from it; a raise of a claim whose record holds no terms needs
+// -depth or the lines the claim was made under.
 //
 // The keystore passphrase is read from SOQ_KEYSTORE_PASSPHRASE and the node
 // from SOQ_RPC_URL (default: the network's port on 127.0.0.1), SOQ_RPC_USER
@@ -37,11 +57,14 @@
 // the node's sendrawtransaction; running the step again under another record
 // builds a second transaction, and a second funding locks a second amount
 // until the lock height. The record of a claim holds the secret. A claim that
-// ends with "nothing was sent" was held back because the second read found
-// the tip too near the lock height or could not read it. The bytes of a claim
-// that would show the secret for the first time are never sent. A payee whose
-// secret the other chain already shows has nothing to keep private and sends
-// the recorded bytes at once.
+// ends with "nothing was sent" was held back because the second audit found
+// the tip too near the lock height, the output spent or below the depth, or
+// could not read the node. The bytes of a claim that would show the secret
+// for the first time are never sent. A payee whose secret the other chain
+// already shows has nothing to keep private: it runs claim with
+// -secret-public, which sends inside the margin, at the lock height and past
+// it, while the output is unspent, and pays what replaces a refund that waits
+// in the mempool.
 package main
 
 import (
@@ -79,6 +102,7 @@ const usage = `usage: soq-htlc <command> [flags]
   audit     check the funded output against the terms (either party)
   claim     take the output with the secret (the payee)
   refund    take the output back from the lock height on (the payer)
+  raise     raise the fee of a claim or a refund that waits in the mempool
   secret    read the secret from the mined spend of the output
 
 Run a command with -h for its flags`
@@ -114,18 +138,21 @@ func dial(url, user, password string, network types.Network) htlc.Node {
 type options struct {
 	network, hash, payee, payer, keystore, address string
 	amount, outpoint, inputs, change, to, record   string
-	secretFile                                     string
+	secretFile, waiting                            string
+	bulk, secretPublic                             bool
 	lockHeight                                     uint64
 	depth, feeRate, lockMargin, blocksToLock       int64
-	inclusion, fromHeight                          int64
+	inclusion, fromHeight, line30, line120         int64
+	// set names the flags the command line gave.
+	set map[string]bool
 }
 
 // The flags by group, as the commands share them.
 var (
 	contractFlags = []string{"network", "hash", "payee-key-hash", "payer-key-hash", "lock-height"}
 	partyFlags    = []string{"keystore", "address"}
-	termsFlags    = []string{"amount", "depth"}
-	spendFlags    = []string{"outpoint", "to", "fee-rate", "record"}
+	termsFlags    = []string{"amount", "depth", "line-30-shors", "line-120-shors"}
+	spendFlags    = []string{"outpoint", "to", "fee-rate", "bulk", "record"}
 )
 
 // register declares the named flags on fs.
@@ -151,12 +178,18 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 				fs.StringVar(&o.amount, name, "", "value of the contract's output in SOQ, a decimal")
 			case "depth":
 				fs.Int64Var(&o.depth, name, 0, "confirmations to wait for; 0 is the floor for the amount, and less is refused")
+			case "line-30-shors":
+				fs.Int64Var(&o.line30, name, 0, "largest amount in shors that waits 30 confirmations; 0 sets no line")
+			case "line-120-shors":
+				fs.Int64Var(&o.line120, name, 0, "largest amount in shors that waits 120 confirmations; 0 sets no line; with neither line every amount waits 288")
 			case "outpoint":
 				fs.StringVar(&o.outpoint, name, "", "the contract's output, txid:vout")
 			case "to":
 				fs.StringVar(&o.to, name, "", "payment address the spend pays")
 			case "fee-rate":
-				fs.Int64Var(&o.feeRate, name, types.RecommendedFeeRate, "fee rate in shors per virtual byte")
+				fs.Int64Var(&o.feeRate, name, 0, "fee rate in shors per virtual byte; 0 takes the node's estimate, never below 1,000; a raise at 0 pays at most the contract amount with its child")
+			case "bulk":
+				fs.BoolVar(&o.bulk, name, false, "let the spend pay up to the bulk rate, 1,000,000 shors a virtual byte: at most 16.76 SOQ for a claim")
 			case "record":
 				fs.StringVar(&o.record, name, "", "new file that receives the signed transaction before the node does")
 			case "inputs":
@@ -170,7 +203,11 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 			case "secret-file":
 				fs.StringVar(&o.secretFile, name, "", "file, readable by its owner alone, with the secret as 64 hexadecimal digits")
 			case "inclusion":
-				fs.Int64Var(&o.inclusion, name, 0, "blocks allowed for the claim to get into a block, 1 or more")
+				fs.Int64Var(&o.inclusion, name, htlc.DefaultInclusion, "blocks allowed for the claim to get into a block, 1 or more")
+			case "secret-public":
+				fs.BoolVar(&o.secretPublic, name, false, "the secret is already public (the other chain or a mempool shows it): send inside the margin, at the lock height and past it, while the output is unspent; -inclusion is not used")
+			case "waiting":
+				fs.StringVar(&o.waiting, name, "", "record of the waiting spend: the claim's own, or the refund the node holds now")
 			case "from-height":
 				fs.Int64Var(&o.fromHeight, name, 0, "first block to read, the funding's or below")
 			}
@@ -203,11 +240,14 @@ func (e env) run(ctx context.Context, args []string) error {
 		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"outpoint", "blocks-to-lock"})
 		step = e.audit
 	case "claim":
-		o.register(fs, contractFlags, partyFlags, termsFlags, spendFlags, []string{"secret-file", "inclusion"})
+		o.register(fs, contractFlags, partyFlags, termsFlags, spendFlags, []string{"secret-file", "inclusion", "secret-public"})
 		step = e.claim
 	case "refund":
 		o.register(fs, contractFlags, partyFlags, spendFlags)
 		step = e.refund
+	case "raise":
+		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"waiting", "inputs", "fee-rate", "bulk", "record"})
+		step = e.raise
 	case "secret":
 		o.register(fs, contractFlags, []string{"outpoint", "from-height"})
 		step = e.secret
@@ -223,6 +263,8 @@ func (e env) run(ctx context.Context, args []string) error {
 		}
 		return flagError(fs, err)
 	}
+	o.set = map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
 	if fs.NArg() != 0 {
 		return errors.New("unexpected argument after the flags")
 	}
@@ -283,13 +325,63 @@ func (o *options) contract() (types.Network, htlc.Params, error) {
 	return network, p, p.Validate()
 }
 
-// terms returns the contract with the amount and the depth of the flags.
+// terms returns the contract with the amount, the depth and the value lines
+// of the flags.
 func (o *options) terms(p htlc.Params) (htlc.Terms, error) {
+	amount, err := o.parseAmount()
+	if err != nil {
+		return htlc.Terms{}, err
+	}
+	return htlc.Terms{Params: p, Amount: amount, Depth: o.depth, Line30: o.line30, Line120: o.line120}, nil
+}
+
+// parseAmount reads -amount. Its error holds no part of the text: a secret
+// passed as -amount by mistake is not printed back.
+func (o *options) parseAmount() (int64, error) {
 	amount, err := types.ParseSOQ(o.amount)
 	if err != nil {
-		return htlc.Terms{}, fmt.Errorf("-amount: want a decimal number of SOQ: %w", types.ErrAmountFormat)
+		return 0, fmt.Errorf("-amount: want a decimal number of SOQ: %w", types.ErrAmountFormat)
 	}
-	return htlc.Terms{Params: p, Amount: amount, Depth: o.depth}, nil
+	return amount, nil
+}
+
+// keptTerms are the terms a claim was built under, as its record keeps them:
+// raise takes its depth, and so the blocks in which a raise at no rate pays
+// the bulk rate, from them.
+type keptTerms struct {
+	Amount  int64 `json:"amount_shors"`
+	Depth   int64 `json:"depth"`
+	Line30  int64 `json:"line_30_shors"`
+	Line120 int64 `json:"line_120_shors"`
+}
+
+// raiseTerms returns the terms of a raise: those of the waiting claim's
+// record, where every terms flag given must name the record's value; else the
+// flags, and for a claim whose record holds none, at least -depth or a value
+// line, since with neither the depth is 288 and the bulk rate starts that
+// many blocks early.
+func (o *options) raiseTerms(p htlc.Params, kept *keptTerms, claim bool) (htlc.Terms, error) {
+	if kept == nil {
+		if claim && !o.set["depth"] && !o.set["line-30-shors"] && !o.set["line-120-shors"] {
+			return htlc.Terms{}, errors.New("-waiting: the claim's record holds no terms; give the -depth or the value lines the claim was made under")
+		}
+		return o.terms(p)
+	}
+	t := htlc.Terms{Params: p, Amount: kept.Amount, Depth: kept.Depth, Line30: kept.Line30, Line120: kept.Line120}
+	given := map[string][2]int64{"depth": {o.depth, t.Depth}, "line-30-shors": {o.line30, t.Line30}, "line-120-shors": {o.line120, t.Line120}}
+	if o.set["amount"] {
+		amount, err := o.parseAmount()
+		if err != nil {
+			return htlc.Terms{}, err
+		}
+		given["amount"] = [2]int64{amount, t.Amount}
+	}
+	for _, name := range []string{"amount", "depth", "line-30-shors", "line-120-shors"} {
+		if v, ok := given[name]; ok && o.set[name] && v[0] != v[1] {
+			return htlc.Terms{}, fmt.Errorf("-%s %d differs from the claim's record, %d; give the claim's terms or none", name, v[0], v[1])
+		}
+	}
+	return t, nil
 }
 
 // party opens the keystore and returns the caller as a party on network.
@@ -347,7 +439,7 @@ func (o *options) recordPath() string {
 // of a transaction the node already has. The look, the create and the write
 // use one spelling, the cleaned one, which is the path as recordPath returned
 // it.
-func recorder(path, step string) (htlc.Record, error) {
+func recorder(path, step string, terms *keptTerms) (htlc.Record, error) {
 	if path == "" {
 		return nil, errors.New("-record: name a new file for the signed transaction")
 	}
@@ -364,10 +456,11 @@ func recorder(path, step string) (htlc.Record, error) {
 			return err
 		}
 		data, err := json.Marshal(struct {
-			Step   string `json:"step"`
-			TxID   string `json:"txid"`
-			RawHex string `json:"raw_hex"`
-		}{step, txid, rawHex})
+			Step   string     `json:"step"`
+			TxID   string     `json:"txid"`
+			RawHex string     `json:"raw_hex"`
+			Terms  *keptTerms `json:"terms,omitempty"`
+		}{step, txid, rawHex, terms})
 		if err != nil {
 			return err
 		}
@@ -377,16 +470,18 @@ func recorder(path, step string) (htlc.Record, error) {
 
 // recorded adds, to an error that came after a transaction was recorded,
 // where its bytes are and what to do with them. htlc.ErrLockTooNear beside a
-// transaction is the second read of htlc.Claim: the claim was not sent. Its
+// transaction is the second audit of htlc.Claim: the claim was not sent. Its
 // bytes show the secret at a tip from which the refund can win, so a claim
 // that shows the secret for the first time stays unsent; a payee whose secret
-// the other chain already shows sends them at once.
+// the other chain already shows runs claim -secret-public, which pays what
+// replaces a refund waiting in the mempool. The recorded bytes pay the rate
+// they were built at, and a node keeps a waiting refund over them.
 func recorded(err error, t *tx.Transaction, path string) error {
 	if t == nil || errors.Is(err, htlc.ErrRecord) {
 		return err
 	}
 	if errors.Is(err, htlc.ErrLockTooNear) {
-		return fmt.Errorf("%w\nnothing was sent. transaction %s is in %s, which holds the secret. If this claim would show the secret for the first time, do not send those bytes, now or later: run the step again under a new record; it refuses before it signs once the margin is gone. If the other chain already shows the secret, there is nothing to keep private: send those bytes at once with the node's sendrawtransaction", err, t.TxID(), path)
+		return fmt.Errorf("%w\nnothing was sent. transaction %s is in %s, which holds the secret. If this claim would show the secret for the first time, do not send those bytes, now or later: run the step again under a new record; it refuses before it signs once the margin is gone. If the other chain already shows the secret, there is nothing to keep private: run claim again at once with -secret-public under a new record; it pays what replaces a refund that waits in the mempool, which those bytes do not", err, t.TxID(), path)
 	}
 	return fmt.Errorf("%w\ntransaction %s is in %s: if the node may hold it, send those bytes again and build no second one", err, t.TxID(), path)
 }
@@ -445,7 +540,9 @@ func (e env) script(_ context.Context, o *options) error {
 // the network's maturity is refused. The node would refuse a transaction
 // that spends any of them but the unconfirmed one, after it was signed and
 // recorded; a funding that spends an unconfirmed output is undone with it.
-func ownInputs(ctx context.Context, node htlc.Node, network types.Network, addr, list string) ([]types.UTXO, error) {
+// With mempool set a spend the mempool holds refuses an outpoint too; raise
+// reads the blocks alone, since the child it replaces may spend them.
+func ownInputs(ctx context.Context, node htlc.Node, network types.Network, addr, list string, mempool bool) ([]types.UTXO, error) {
 	script, err := address.ScriptFor(addr)
 	if err != nil {
 		return nil, err
@@ -466,7 +563,7 @@ func ownInputs(ctx context.Context, node htlc.Node, network types.Network, addr,
 			return nil, fmt.Errorf("-inputs: %s is named twice", key)
 		}
 		named[key] = true
-		out, err := node.GetTxOut(ctx, txid, vout, true)
+		out, err := node.GetTxOut(ctx, txid, vout, mempool)
 		if err != nil {
 			return nil, err
 		}
@@ -495,12 +592,12 @@ func (e env) fund(ctx context.Context, o *options) error {
 		return err
 	}
 	path := o.recordPath()
-	record, err := recorder(path, "fund")
+	record, err := recorder(path, "fund", nil)
 	if err != nil {
 		return err
 	}
 	node := e.node(network)
-	inputs, err := ownInputs(ctx, node, network, o.address, o.inputs)
+	inputs, err := ownInputs(ctx, node, network, o.address, o.inputs, true)
 	if err != nil {
 		return err
 	}
@@ -607,12 +704,17 @@ func (e env) claim(ctx context.Context, o *options) error {
 		return err
 	}
 	path := o.recordPath()
-	record, err := recorder(path, "claim")
+	record, err := recorder(path, "claim", &keptTerms{Amount: terms.Amount, Depth: terms.Depth, Line30: terms.Line30, Line120: terms.Line120})
 	if err != nil {
 		return err
 	}
-	t, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,
-		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)
+	spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}
+	var t *tx.Transaction
+	if o.secretPublic {
+		t, err = htlc.ClaimPublicSecret(ctx, e.node(network), party, terms, txid, vout, secret, spend, record)
+	} else {
+		t, err = htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret, spend, o.inclusion, record)
+	}
 	if err != nil {
 		return recorded(err, t, path)
 	}
@@ -633,16 +735,88 @@ func (e env) refund(ctx context.Context, o *options) error {
 		return err
 	}
 	path := o.recordPath()
-	record, err := recorder(path, "refund")
+	record, err := recorder(path, "refund", nil)
 	if err != nil {
 		return err
 	}
 	t, err := htlc.Refund(ctx, e.node(network), party, p, txid, vout,
-		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)
+		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)
 	if err != nil {
 		return recorded(err, t, path)
 	}
 	return e.result(t, path, "refund %s sent\n", t.TxID())
+}
+
+// readWaiting reads the transaction of a record that claim, refund or raise
+// wrote, with the terms a claim's record keeps and whether it is a claim's,
+// and refuses a file that is not such a record or whose bytes are not the
+// transaction it names.
+func readWaiting(path string) (*tx.Transaction, *keptTerms, bool, error) {
+	if path == "" {
+		return nil, nil, false, errors.New("-waiting: name the record of the waiting claim or refund")
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		// The path is not printed: a secret named by mistake stays unseen.
+		return nil, nil, false, fmt.Errorf("-waiting: %w", withoutPath(err))
+	}
+	var rec struct {
+		Step   string     `json:"step"`
+		TxID   string     `json:"txid"`
+		RawHex string     `json:"raw_hex"`
+		Terms  *keptTerms `json:"terms"`
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return nil, nil, false, fmt.Errorf("-waiting: not a record of soq-htlc: %w", err)
+	}
+	if rec.Step != "claim" && rec.Step != "refund" && rec.Step != "raise" {
+		return nil, nil, false, fmt.Errorf("-waiting: a record of %q; want one of claim, refund or raise", rec.Step)
+	}
+	t, err := tx.DeserializeHex(rec.RawHex)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("-waiting: %w", err)
+	}
+	if t.TxID() != rec.TxID {
+		return nil, nil, false, fmt.Errorf("-waiting: the bytes are transaction %s, the record names %s", t.TxID(), rec.TxID)
+	}
+	return t, rec.Terms, rec.Step == "claim", nil
+}
+
+func (e env) raise(ctx context.Context, o *options) error {
+	network, p, err := o.contract()
+	if err != nil {
+		return err
+	}
+	waiting, kept, claim, err := readWaiting(o.waiting)
+	if err != nil {
+		return err
+	}
+	terms, err := o.raiseTerms(p, kept, claim)
+	if err != nil {
+		return err
+	}
+	party, err := e.party(o, network)
+	if err != nil {
+		return err
+	}
+	path := o.recordPath()
+	record, err := recorder(path, "raise", nil)
+	if err != nil {
+		return err
+	}
+	node := e.node(network)
+	var inputs []types.UTXO
+	if o.inputs != "" {
+		// From the blocks alone: the child this raise replaces may spend them.
+		if inputs, err = ownInputs(ctx, node, network, o.address, o.inputs, false); err != nil {
+			return err
+		}
+	}
+	t, err := htlc.Raise(ctx, node, party, terms, waiting, htlc.Raising{FeeRate: o.feeRate, Bulk: o.bulk, Inputs: inputs}, record)
+	if err != nil {
+		return recorded(err, t, path)
+	}
+	return e.result(t, path, "raised %s with %s\n", waiting.TxID(), t.TxID())
 }
 
 func (e env) secret(ctx context.Context, o *options) error {

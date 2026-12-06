@@ -27,13 +27,16 @@ import (
 // replies is a node that answers from recorded values and keeps what it was
 // asked and sent.
 type replies struct {
-	info         rpc.BlockchainInfo
-	infoErr      error
-	out          *rpc.TxOut
-	outErr       error
-	broadcastErr error
-	blocks       map[int64]string
-	blockErr     error
+	// mempoolSpends is a spend of the output that the mempool holds and no
+	// block: gettxout with the mempool answers null, without it the output.
+	mempoolSpends bool
+	info          rpc.BlockchainInfo
+	infoErr       error
+	out           *rpc.TxOut
+	outErr        error
+	broadcastErr  error
+	blocks        map[int64]string
+	blockErr      error
 	// prev names, by height, a block whose previousblockhash is not the
 	// hash of the block below it; moved names a height whose hash differs
 	// from the second time it is asked for.
@@ -48,6 +51,53 @@ type replies struct {
 	sent        []string
 	ids         []string
 	read        []int64
+
+	// estimate answers FeeRateShorsPerVB, and targets keeps the targets
+	// asked.
+	estimate    rpc.FeeEstimate
+	estimateErr error
+	targets     []int
+
+	// spender answers MempoolSpender, and spenderLeast keeps the least
+	// size asked.
+	spender      *rpc.MempoolSpend
+	spenderLeast int64
+
+	// entries answers GetMempoolEntry by transaction id; an id it does not
+	// hold is not in the mempool.
+	entries  map[string]*rpc.MempoolEntry
+	entryErr error
+}
+
+// MempoolSpender answers spender, the spend of the output the mempool holds,
+// and keeps the least size asked.
+func (r *replies) MempoolSpender(_ context.Context, _ string, _ uint32, minSize int64) (*rpc.MempoolSpend, error) {
+	r.calls++
+	r.spenderLeast = minSize
+	if r.spender == nil {
+		return nil, nil
+	}
+	held := *r.spender
+	return &held, nil
+}
+
+func (r *replies) GetMempoolEntry(_ context.Context, txid string) (*rpc.MempoolEntry, error) {
+	r.calls++
+	if r.entryErr != nil {
+		return nil, r.entryErr
+	}
+	e, ok := r.entries[txid]
+	if !ok {
+		return nil, nil
+	}
+	held := *e
+	return &held, nil
+}
+
+func (r *replies) FeeRateShorsPerVB(_ context.Context, confTarget int) (rpc.FeeEstimate, error) {
+	r.calls++
+	r.targets = append(r.targets, confTarget)
+	return r.estimate, r.estimateErr
 }
 
 func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error) {
@@ -62,7 +112,7 @@ func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error
 func (r *replies) GetTxOut(_ context.Context, _ string, _ uint32, includeMempool bool) (*rpc.TxOut, error) {
 	r.calls++
 	r.withMempool = append(r.withMempool, includeMempool)
-	if r.outErr != nil || r.out == nil {
+	if r.outErr != nil || r.out == nil || (includeMempool && r.mempoolSpends) {
 		return nil, r.outErr
 	}
 	out := *r.out
@@ -119,6 +169,9 @@ const (
 	testTip        = 1_000
 	testActivation = testTip - 30 // the depth of testFundedValue below the tip
 	testDepth      = 30
+	// The bench's value lines: testFundedValue waits 30 confirmations.
+	testLine30  = 100 * types.ShorsPerSOQ
+	testLine120 = 10_000 * types.ShorsPerSOQ
 )
 
 // bench is the fixture of spend_test.go on a node whose tip is exactly the
@@ -139,7 +192,7 @@ func newBench(t *testing.T) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &bench{world: w, signer: &counting{inner: w.m}, terms: Terms{Params: w.p, Amount: testFundedValue}}
+	b := &bench{world: w, signer: &counting{inner: w.m}, terms: Terms{Params: w.p, Amount: testFundedValue, Line30: testLine30, Line120: testLine120}}
 	b.node = &replies{
 		info: rpc.BlockchainInfo{
 			Chain: types.Mainnet.ChainID, Blocks: testTip, Headers: testTip, BestBlockHash: "tip",
@@ -190,16 +243,27 @@ func sameOutput(a, b types.UTXO) bool {
 }
 
 func TestMinDepthAtTheAmountLines(t *testing.T) {
-	for _, c := range []struct{ amount, want int64 }{
-		{1, 30},
-		{100 * types.ShorsPerSOQ, 30},
-		{100*types.ShorsPerSOQ + 1, 120},
-		{10_000 * types.ShorsPerSOQ, 120},
-		{10_000*types.ShorsPerSOQ + 1, 288},
-		{tx.MaxMoney, 288},
+	for _, c := range []struct{ amount, line30, line120, want int64 }{
+		{1, testLine30, testLine120, 30},
+		{testLine30, testLine30, testLine120, 30},
+		{testLine30 + 1, testLine30, testLine120, 120},
+		{testLine120, testLine30, testLine120, 120},
+		{testLine120 + 1, testLine30, testLine120, 288},
+		{tx.MaxMoney, testLine30, testLine120, 288},
+		{1, 0, 0, 288},
+		{tx.MaxMoney, tx.MaxMoney, tx.MaxMoney, 30},
+		{testLine30, testLine30, 0, 30},
+		{testLine30 + 1, testLine30, 0, 288},
+		{testLine30, 0, testLine30, 120},
+		{testLine30 + 1, 0, testLine30, 288},
+		{testLine30, testLine30, testLine30, 30},
+		// Lines Terms refuses give 288 for every amount.
+		{1, -1, testLine120, 288},
+		{1, testLine30, -1, 288},
+		{1, testLine120 + 1, testLine120, 288},
 	} {
-		if got := MinDepth(c.amount); got != c.want {
-			t.Errorf("MinDepth(%d) = %d, want %d", c.amount, got, c.want)
+		if got := MinDepth(c.amount, c.line30, c.line120); got != c.want {
+			t.Errorf("MinDepth(%d, %d, %d) = %d, want %d", c.amount, c.line30, c.line120, got, c.want)
 		}
 	}
 }
@@ -370,7 +434,7 @@ func TestFundRefusesBeforeTheSignerIsAsked(t *testing.T) {
 		{"no inputs", func(c *call) { c.f.Inputs = nil }, tx.ErrInsufficientFunds, false},
 		{"an input of another network than the change", func(c *call) { c.f.Inputs[0].Address = c.b.elsewhere.addr }, ErrNetwork, false},
 		{"an input whose address is no address", func(c *call) { c.f.Inputs[0].Address = "input" }, ErrNetwork, false},
-		{"a fee rate of zero", func(c *call) { c.f.FeeRate = 0 }, tx.ErrInvalidAmount, false},
+		{"a negative fee rate", func(c *call) { c.f.FeeRate = -1 }, tx.ErrInvalidAmount, false},
 		{"a depth of 31 with the tip 30 above the heights", func(c *call) { c.terms.Depth = testDepth + 1 }, ErrNotActive, false},
 	}
 	for _, name := range deployments {
@@ -675,8 +739,8 @@ func TestClaimBuildsOnTheNodesValue(t *testing.T) {
 	if len(b.node.ids) != 1 || b.node.ids[0] != tr.TxID() {
 		t.Errorf("the claim was sent under the ids %v, want its own, by which a lost reply is resolved", b.node.ids)
 	}
-	if len(b.node.withMempool) != 1 || !b.node.withMempool[0] {
-		t.Errorf("the output was read with the mempool %v, want once with it", b.node.withMempool)
+	if len(b.node.withMempool) != 2 || !b.node.withMempool[0] || !b.node.withMempool[1] {
+		t.Errorf("the output was read with the mempool %v, want twice with it: the audit and the second audit", b.node.withMempool)
 	}
 }
 
@@ -722,7 +786,7 @@ func TestClaimRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			c.b.node.info.Blocks, c.b.node.info.Headers = testLockHeight-testDepth-5, testLockHeight-testDepth-5
 		}, ErrLockTooNear, false},
 		{"the destination is of another network", func(c *call) { c.s.PayToAddress = c.b.elsewhere.addr }, ErrDestination, false},
-		{"a fee rate of zero", func(c *call) { c.s.FeeRate = 0 }, tx.ErrInvalidAmount, false},
+		{"a negative fee rate", func(c *call) { c.s.FeeRate = -1 }, tx.ErrInvalidAmount, false},
 	}
 	for _, tc := range cases {
 		b := newBench(t)
@@ -765,10 +829,11 @@ func (s slow) Sign(a string, d []byte) ([]byte, error) {
 func (s slow) PublicKeyFor(a string) ([]byte, error) { return s.inner.PublicKeyFor(a) }
 
 // Claim audits, then asks the signer and the record, and neither is bounded
-// in time. It reads the tip a second time after the record and sends only
-// while the margin still holds, so a slow signer or a slow record does not
-// put the secret on the network at a tip from which the refund can win. The
-// claim is returned beside the refusal: it is signed and the record holds it.
+// in time. It audits a second time after the record, the tip and the output,
+// and sends only while the margin and the output still hold, so a slow signer
+// or a slow record does not put the secret on the network at a tip from which
+// the refund can win, or for an output that is gone. The claim is returned
+// beside the refusal: it is signed and the record holds it.
 func TestClaimReadsTheTipAgainBeforeItSends(t *testing.T) {
 	const inclusion = 6
 	const edge = testLockHeight - testDepth - inclusion // the last tip that leaves the margin
@@ -789,6 +854,8 @@ func TestClaimReadsTheTipAgainBeforeItSends(t *testing.T) {
 		{"the node is on another chain", func(b *bench) { b.node.info.Chain = "stagenet" }, rpc.ErrWrongChain, false},
 		{"the node is behind its headers", func(b *bench) { b.node.info.Headers++ }, rpc.ErrNodeSyncing, false},
 		{"the node is in initial block download", func(b *bench) { b.node.info.InitialSync = true }, rpc.ErrNodeSyncing, false},
+		{"the output is spent", func(b *bench) { b.node.out = nil }, ErrNotFunded, false},
+		{"the funding loses its depth", func(b *bench) { b.node.out.Confirmations = testDepth - 1 }, ErrShallow, false},
 	}
 	for _, tc := range cases {
 		for _, during := range []string{"the record", "the signature"} {
@@ -806,8 +873,8 @@ func TestClaimReadsTheTipAgainBeforeItSends(t *testing.T) {
 				t.Fatalf("%s: transaction returned %v, %d signatures, %d records; want the claim signed and recorded once", name, tr != nil, b.signer.signs, len(b.record))
 			}
 			if tc.sent {
-				if err != nil || len(b.node.sent) != 1 || b.node.sent[0] != tr.SerializeHex() || b.node.calls != 4 {
-					t.Errorf("%s: got %v, %d broadcasts and %d calls of the node; want the claim sent after one more read", name, err, len(b.node.sent), b.node.calls)
+				if err != nil || len(b.node.sent) != 1 || b.node.sent[0] != tr.SerializeHex() || b.node.calls != 5 {
+					t.Errorf("%s: got %v, %d broadcasts and %d calls of the node; want the claim sent after a second audit of two reads", name, err, len(b.node.sent), b.node.calls)
 				}
 				continue
 			}
@@ -1140,18 +1207,24 @@ func TestTermsRefuseAnAmountNoClaimCanSpend(t *testing.T) {
 	at := func(amount int64) types.UTXO { u := b.funded; u.Value = amount; return u }
 	p := b.p
 	p.LockHeight = MaxLockHeight
-	claim, err := BuildClaim(p, at(MinAmount), b.preimage, b.payee.addr, types.RecommendedFeeRate, b.m, b.payee.addr)
+	if MinAmount != 4_352_000 || MinAmountFeeRate != 2*types.RecommendedFeeRate {
+		t.Fatalf("MinAmount %d at MinAmountFeeRate %d, want 4,352,000 at 2,000 (ruled 2026-12-06)", int64(MinAmount), MinAmountFeeRate)
+	}
+	if one, err := BuildClaim(p, at(MinAmount), b.preimage, b.payee.addr, 1, b.m, b.payee.addr); err != nil || MinAmount-one.Outputs[0].Value != LargestClaimVSize {
+		t.Fatalf("a claim at 1 shor a vB and MaxLockHeight: %v; want a fee of LargestClaimVSize, %d", err, LargestClaimVSize)
+	}
+	claim, err := BuildClaim(p, at(MinAmount), b.preimage, b.payee.addr, MinAmountFeeRate, b.m, b.payee.addr)
 	if err != nil {
-		t.Fatalf("a claim of MinAmount at the recommended fee rate and MaxLockHeight: %v", err)
+		t.Fatalf("a claim of MinAmount at MinAmountFeeRate and MaxLockHeight: %v", err)
 	}
 	if left := claim.Outputs[0].Value; left != tx.SoftDustLimit {
-		t.Errorf("a claim of MinAmount at the recommended fee rate and MaxLockHeight leaves %d, want tx.SoftDustLimit %d", left, tx.SoftDustLimit)
+		t.Errorf("a claim of MinAmount at MinAmountFeeRate and MaxLockHeight leaves %d, want tx.SoftDustLimit %d", left, tx.SoftDustLimit)
 	}
-	if _, err := BuildClaim(p, at(MinAmount-1), b.preimage, b.payee.addr, types.RecommendedFeeRate, b.m, b.payee.addr); !errors.Is(err, tx.ErrBelowDust) {
-		t.Errorf("a claim of one shor less at MaxLockHeight: got %v, want tx.ErrBelowDust; MinAmount is not the least amount a claim takes at that rate", err)
+	if _, err := BuildClaim(p, at(MinAmount-1), b.preimage, b.payee.addr, MinAmountFeeRate, b.m, b.payee.addr); !errors.Is(err, tx.ErrBelowDust) {
+		t.Errorf("a claim of one shor less at MaxLockHeight: got %v, want tx.ErrBelowDust; MinAmount is not the least amount a claim takes at MinAmountFeeRate", err)
 	}
-	if _, err := BuildRefund(p, at(MinAmount), b.payer.addr, types.RecommendedFeeRate, b.m, b.payer.addr); err != nil {
-		t.Errorf("a refund of MinAmount at the recommended fee rate: %v", err)
+	if _, err := BuildRefund(p, at(MinAmount), b.payer.addr, MinAmountFeeRate, b.m, b.payer.addr); err != nil {
+		t.Errorf("a refund of MinAmount at MinAmountFeeRate: %v", err)
 	}
 
 	small := b.terms

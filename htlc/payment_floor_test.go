@@ -63,9 +63,10 @@ func TestASpendHoldsItsOutputToThePaymentFloor(t *testing.T) {
 // size of a spend, and its fee, follow the lock height. The fee pays for the
 // largest form a node relays: from lock height 32,768 the claim's is one
 // virtual byte larger, and the refund's is the same at every lock height.
-// MinAmount is the fee of the largest claim at types.RecommendedFeeRate and
+// MinAmount is the fee of the largest claim at MinAmountFeeRate and
 // tx.SoftDustLimit: a claim of MinAmount builds at every lock height the
-// terms allow, and from lock height 32,768 it leaves exactly the floor.
+// terms allow at that rate, and from lock height 32,768 it leaves exactly the
+// floor.
 func TestTheFeeOfASpendFollowsTheLockHeight(t *testing.T) {
 	w := newWorld(t)
 	const rate = types.RecommendedFeeRate
@@ -101,11 +102,12 @@ func TestTheFeeOfASpendFollowsTheLockHeight(t *testing.T) {
 
 		least := w.funded
 		least.Value = MinAmount
-		tr, err := BuildClaim(p, least, w.preimage, w.payee.addr, rate, w.m, w.payee.addr)
+		top := c.claimFee * MinAmountFeeRate / rate
+		tr, err := BuildClaim(p, least, w.preimage, w.payee.addr, MinAmountFeeRate, w.m, w.payee.addr)
 		if err != nil {
-			t.Errorf("lock height %d: a claim of MinAmount, whose fee is %d: %v; want it built", c.lock, c.claimFee, err)
-		} else if left := tr.Outputs[0].Value; left != MinAmount-c.claimFee || (c.lock >= 32_768 && left != tx.SoftDustLimit) {
-			t.Errorf("lock height %d: a claim of MinAmount leaves %d; want %d, and exactly tx.SoftDustLimit, %d, from lock height 32,768", c.lock, left, MinAmount-c.claimFee, tx.SoftDustLimit)
+			t.Errorf("lock height %d: a claim of MinAmount at MinAmountFeeRate, whose fee is %d: %v; want it built", c.lock, top, err)
+		} else if left := tr.Outputs[0].Value; left != MinAmount-top || (c.lock >= 32_768 && left != tx.SoftDustLimit) {
+			t.Errorf("lock height %d: a claim of MinAmount at MinAmountFeeRate leaves %d; want %d, and exactly tx.SoftDustLimit, %d, from lock height 32,768", c.lock, left, MinAmount-top, tx.SoftDustLimit)
 		}
 		if tr, err := BuildRefund(p, least, w.payer.addr, rate, w.m, w.payer.addr); err != nil || tr.Outputs[0].Value != MinAmount-c.refund {
 			t.Errorf("lock height %d: a refund of MinAmount: %v; want an output of %d", c.lock, err, MinAmount-c.refund)

@@ -18,18 +18,34 @@ import (
 var ErrNoSecret = errors.New("htlc: the witness shows no secret of this contract")
 
 // MinDepth returns the least number of confirmations a swap of the given
-// amount waits for on Soqucoin: 30 up to 100 SOQ, 120 up to 10,000 SOQ and
-// 288, the chain's reorganisation depth limit, above. A party may wait longer
-// and never less.
-func MinDepth(amount int64) int64 {
+// amount waits for on Soqucoin, by the party's own two value lines in shors:
+// 30 for an amount at or below line30, 120 at or below line120, and 288, the
+// chain's reorganisation depth limit, for every other amount. A line of zero
+// is not set, so with no lines every amount waits 288, the one depth the node
+// itself enforces. A negative line, or line30 above a set line120, gives 288
+// for every amount; Terms refuses such lines (ErrDepth). A party may wait
+// longer and never less.
+//
+// The lines are the party's price of a reorganisation: below 288 a producer
+// with enough of the hashrate can replace the funding's blocks, and a line
+// says up to what value that bet is taken.
+func MinDepth(amount, line30, line120 int64) int64 {
+	if linesInvalid(line30, line120) {
+		return types.MaxReorgDepth
+	}
 	switch {
-	case amount <= 100*types.ShorsPerSOQ:
+	case line30 > 0 && amount <= line30:
 		return 30
-	case amount <= 10_000*types.ShorsPerSOQ:
+	case line120 > 0 && amount <= line120:
 		return 120
 	default:
 		return types.MaxReorgDepth
 	}
+}
+
+// linesInvalid reports a negative line, or line30 above a set line120.
+func linesInvalid(line30, line120 int64) bool {
+	return line30 < 0 || line120 < 0 || (line120 > 0 && line30 > line120)
 }
 
 // BuildFunding returns the unsigned transaction that pays amount to the

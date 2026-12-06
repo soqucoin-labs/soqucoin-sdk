@@ -29,6 +29,9 @@ type Node interface {
 	Broadcast(ctx context.Context, rawTxHex, txid string) (string, error)
 	GetBlockHash(ctx context.Context, height int64) (string, error)
 	GetBlock(ctx context.Context, hash string, verbosity int) (json.RawMessage, error)
+	FeeRateShorsPerVB(ctx context.Context, confTarget int) (rpc.FeeEstimate, error)
+	GetMempoolEntry(ctx context.Context, txid string) (*rpc.MempoolEntry, error)
+	MempoolSpender(ctx context.Context, txid string, vout uint32, minSize int64) (*rpc.MempoolSpend, error)
 }
 
 // Party is the caller of a function of this file: its network, its signer,
@@ -45,8 +48,15 @@ type Terms struct {
 	// Amount is the value of the contract's output in shors.
 	Amount int64
 	// Depth is the number of confirmations the party waits for. Zero selects
-	// MinDepth(Amount), and a depth below it is refused with ErrDepth.
+	// MinDepth(Amount, Line30, Line120), and a depth below it is refused with
+	// ErrDepth.
 	Depth int64
+	// Line30 and Line120 are the party's value lines in shors: an amount at
+	// or below Line30 waits 30 confirmations, one at or below Line120 waits
+	// 120, and every other amount 288 (MinDepth). Zero sets no line, so terms
+	// with neither wait 288. A negative line, or a Line30 above a set
+	// Line120, is refused with ErrDepth.
+	Line30, Line120 int64
 }
 
 // Funding is what Fund needs beyond the terms.
@@ -55,7 +65,8 @@ type Funding struct {
 	Inputs []types.UTXO
 	// ChangeAddress receives what the inputs hold above the amount and the fee.
 	ChangeAddress string
-	// FeeRate is in shors per virtual byte.
+	// FeeRate is in shors per virtual byte. Zero takes the node's estimate
+	// (FeeRate of Spend), held to the limits of package tx.
 	FeeRate int64
 	// LockMargin is the least number of blocks between the node's tip and
 	// the lock height. Below 1 it is read as 1.
@@ -65,7 +76,53 @@ type Funding struct {
 // Spend is the destination and the fee rate of a claim or a refund.
 type Spend struct {
 	PayToAddress string
-	FeeRate      int64
+	// FeeRate is in shors per virtual byte. Zero takes the node's estimate
+	// for confirmation within two blocks (estimatesmartfee), and never less
+	// than types.RecommendedFeeRate. The node answers with the rate its next
+	// block's standard lane asks of a spend this size, so a lane bid above
+	// the default rate is priced when the spend is sent. An estimate above
+	// the ceiling in force is held to it.
+	FeeRate int64
+	// Bulk raises the ceiling of the spend from the limits of package tx
+	// (tx.MaxFeeRateShorsPerVB and tx.MaxFeeShors) to BulkFeeRate, which
+	// holds the fee to that rate for the spend's size alone: 16.76 SOQ for
+	// the largest claim, 16.67 SOQ for a refund. A spend at that rate leaves
+	// the lane: a default producer takes it whenever its block has room.
+	Bulk bool
+}
+
+// BulkFeeRate is the highest rate a claim, a refund or a raise may pay, in
+// shors per virtual byte: the bulk rate of a default block producer, 10 SOQ
+// a kilobyte (node src/policy/policy.h, DEFAULT_BLOCK_BULK_TX_FEE). From node
+// 2.7.0 a producer fills a lane of 200,000 weight with transactions below
+// that rate and takes one at it whenever its block has room, so a claim at
+// this rate is held out of a block only by a block full at or above it.
+// Payments and every other builder keep the limits of package tx.
+const BulkFeeRate int64 = 1_000_000
+
+// estimateTarget is the confirmation target asked of the node's estimate: a
+// claim and a refund each have a deadline.
+const estimateTarget = 2
+
+// feeRate returns the rate a step pays: given when it is not zero, the
+// node's estimate when it is. A negative rate is left to the builder, which
+// refuses it. The estimate is never below
+// types.RecommendedFeeRate and is held to the ceiling in force: BulkFeeRate
+// when bulk is set, tx.MaxFeeRateShorsPerVB otherwise. A given rate is left
+// to the builder, which refuses one above the ceiling.
+func feeRate(ctx context.Context, node Node, given int64, bulk bool) (int64, error) {
+	if given != 0 {
+		return given, nil
+	}
+	est, err := node.FeeRateShorsPerVB(ctx, estimateTarget)
+	if err != nil {
+		return 0, fmt.Errorf("fee estimate: %w", err)
+	}
+	ceiling := tx.MaxFeeRateShorsPerVB
+	if bulk {
+		ceiling = BulkFeeRate
+	}
+	return min(max(est.NodeRate, types.RecommendedFeeRate), ceiling), nil
 }
 
 // Funded is the contract's output as the node holds it.
@@ -93,7 +150,8 @@ var (
 	// activation height of each deployment the contract needs.
 	ErrNotActive = errors.New("htlc: the contract's rules have not been active for the swap's depth")
 
-	// ErrDepth marks a depth below MinDepth of the amount.
+	// ErrDepth marks a depth below MinDepth of the amount, and value lines
+	// MinDepth does not take.
 	ErrDepth = errors.New("htlc: depth is below the floor for the amount")
 
 	// ErrNetwork marks an address that is not of the party's network.
@@ -112,11 +170,11 @@ var (
 
 	// ErrLockTooNear marks a lock height with too few blocks left above the
 	// tip for the step asked, and a blocksToLock below 1 asked of Audit.
-	// Beside a transaction it comes from the second read of Claim, which also
-	// gives it, with the cause, for a tip it could not read: the claim was
-	// not sent. The bytes of a claim that shows the
-	// secret for the first time are not sent later; a payee whose secret the
-	// other chain already shows sends them at once (Claim).
+	// Beside a transaction it comes from the second audit of Claim, which
+	// gives it, with the cause, for every refusal: the claim was not sent.
+	// The bytes of a claim that shows the secret for the first time are not
+	// sent later; a payee whose secret is already public sends them at once,
+	// or calls ClaimPublicSecret (Claim).
 	ErrLockTooNear = errors.New("htlc: the lock height is too near the tip")
 
 	// ErrBeforeLockHeight marks a refund asked while the tip is below the
@@ -142,20 +200,25 @@ var (
 	ErrNoWitness = errors.New("htlc: the node printed the spend without its witness")
 )
 
-// MinAmount is the least amount of a contract, in shors: the fee of a claim
-// built by BuildClaim at types.RecommendedFeeRate, 1,676,000 at most, and
-// tx.SoftDustLimit, which the claim's one output must hold. At that rate a
-// claim spends no smaller output, and a default miner leaves a claim at a
-// lower rate out of its blocks. A refund is the smaller transaction: at that
-// rate it pays 1,667,000 and spends an output from 2,667,000 shors up.
-//
-// The fee pays for the largest form of the spend a node relays (BuildClaim).
-// The script holds the lock height in one to four bytes. Below a lock height
-// of 32,768 the claim pays 1,675,000 at that rate; from that height up to
-// MaxLockHeight its largest form is one virtual byte larger, and it pays
-// 1,676,000. The figure is that of the larger claim, so it holds at every
-// lock height the terms allow.
-const MinAmount = 2_676_000
+// LargestClaimVSize is the virtual size BuildClaim prices a claim at from a
+// lock height of 32,768 up to MaxLockHeight: the largest form a node relays
+// and tx.FeeMarginVBytes. Below that lock height the script holds the height
+// in fewer bytes and the claim is one virtual byte smaller.
+const LargestClaimVSize int64 = 1_676
+
+// MinAmountFeeRate is the rate, in shors per virtual byte, at which a claim
+// of MinAmount still leaves its output tx.SoftDustLimit: twice
+// types.RecommendedFeeRate. A claim at the recommended rate then has room to
+// replace a refund waiting at that rate, which needs the refund's fee and 10
+// shors a virtual byte of the claim's size (ClaimPublicSecret), and a refund
+// has room to be replaced at a higher rate (Raise).
+const MinAmountFeeRate = 2 * types.RecommendedFeeRate
+
+// MinAmount is the least amount of a contract, in shors: a claim of
+// LargestClaimVSize at MinAmountFeeRate, 3,352,000, and tx.SoftDustLimit,
+// which the claim's one output must hold. At the recommended rate a claim
+// pays 1,676,000 at most and a refund 1,667,000.
+const MinAmount = LargestClaimVSize*MinAmountFeeRate + tx.SoftDustLimit
 
 // deployments are the node's names of the three height-gated deployments the
 // contract needs: the witness version 6 script path, the key hash opcode and
@@ -186,7 +249,8 @@ func (party Party) keyHash() ([32]byte, error) {
 
 // check returns the depth of the terms and the contract's output script
 // after refusing parameters Validate refuses, an amount outside the node's
-// range or below MinAmount, and a depth below the floor.
+// range or below MinAmount, value lines MinDepth does not take, and a depth
+// below the floor.
 func (t Terms) check() (depth int64, script []byte, err error) {
 	if script, err = t.Params.OutputScript(); err != nil {
 		return 0, nil, err
@@ -195,9 +259,12 @@ func (t Terms) check() (depth int64, script []byte, err error) {
 		return 0, nil, fmt.Errorf("%w: amount %d", tx.ErrInvalidAmount, t.Amount)
 	}
 	if t.Amount < MinAmount {
-		return 0, nil, fmt.Errorf("%w: amount %d, and a claim at types.RecommendedFeeRate spends no output below MinAmount, %d", tx.ErrBelowDust, t.Amount, int64(MinAmount))
+		return 0, nil, fmt.Errorf("%w: amount %d, and a claim at MinAmountFeeRate spends no output below MinAmount, %d", tx.ErrBelowDust, t.Amount, int64(MinAmount))
 	}
-	floor := MinDepth(t.Amount)
+	if linesInvalid(t.Line30, t.Line120) {
+		return 0, nil, fmt.Errorf("%w: value lines %d and %d, want neither negative and the first at or below a set second", ErrDepth, t.Line30, t.Line120)
+	}
+	floor := MinDepth(t.Amount, t.Line30, t.Line120)
 	switch {
 	case t.Depth == 0:
 		return floor, script, nil
@@ -254,16 +321,16 @@ func outpointID(txid string) error {
 	return nil
 }
 
-// output returns what the node holds at the outpoint, its mempool counted,
-// and refuses an id that is not 64 hexadecimal digits before the node is
+// output returns what the node holds at the outpoint, its mempool counted
+// when mempool is set and the blocks alone when it is not, and refuses an id that is not 64 hexadecimal digits before the node is
 // asked for the output (ErrOutpoint), an absent or spent output
 // (ErrNotFunded) and one whose script is not want, the contract's 34 bytes
 // (ErrFundedOutput).
-func output(ctx context.Context, node Node, want []byte, txid string, vout uint32) (*rpc.TxOut, error) {
+func output(ctx context.Context, node Node, want []byte, txid string, vout uint32, mempool bool) (*rpc.TxOut, error) {
 	if err := outpointID(txid); err != nil {
 		return nil, err
 	}
-	out, err := node.GetTxOut(ctx, txid, vout, true)
+	out, err := node.GetTxOut(ctx, txid, vout, mempool)
 	if err != nil {
 		return nil, err
 	}
@@ -311,8 +378,8 @@ func send(ctx context.Context, node Node, t *tx.Transaction, record Record) erro
 // (keys.ErrInvalidPublicKey) or does not hash to Params.PayerKeyHash
 // (ErrWrongKey), since the payer of such a contract can never refund; terms
 // with parameters Validate refuses, an amount outside the node's range or
-// below MinAmount (tx.ErrBelowDust), which no claim at
-// types.RecommendedFeeRate could spend, or a depth below MinDepth; a change
+// below MinAmount (tx.ErrBelowDust), which no claim at MinAmountFeeRate
+// could spend, or a depth below MinDepth; a change
 // address of another network. Refused on the
 // node's reply: another chain, a node that is not synchronised, the
 // activation rule above, and a lock height fewer than LockMargin blocks above
@@ -349,7 +416,11 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 	if left := int64(terms.Params.LockHeight) - info.Blocks; left < max(f.LockMargin, 1) {
 		return types.UTXO{}, nil, fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, info.Blocks, max(f.LockMargin, 1))
 	}
-	t, err := BuildFunding(terms.Params, f.Inputs, terms.Amount, f.ChangeAddress, f.FeeRate)
+	rate, err := feeRate(ctx, node, f.FeeRate, false)
+	if err != nil {
+		return types.UTXO{}, nil, err
+	}
+	t, err := BuildFunding(terms.Params, f.Inputs, terms.Amount, f.ChangeAddress, rate)
 	if err != nil {
 		return types.UTXO{}, nil, err
 	}
@@ -404,10 +475,10 @@ func Audit(ctx context.Context, node Node, party Party, terms Terms, txid string
 	if err != nil {
 		return Funded{}, err
 	}
-	return audit(ctx, node, party.Network, terms, depth, script, txid, vout, blocksToLock)
+	return audit(ctx, node, party.Network, terms, depth, script, txid, vout, blocksToLock, true)
 }
 
-func audit(ctx context.Context, node Node, network types.Network, terms Terms, depth int64, script []byte, txid string, vout uint32, blocksToLock int64) (Funded, error) {
+func audit(ctx context.Context, node Node, network types.Network, terms Terms, depth int64, script []byte, txid string, vout uint32, blocksToLock int64, mempool bool) (Funded, error) {
 	info, err := chain(ctx, node, network)
 	if err != nil {
 		return Funded{}, err
@@ -415,7 +486,7 @@ func audit(ctx context.Context, node Node, network types.Network, terms Terms, d
 	if err := active(info, depth); err != nil {
 		return Funded{}, err
 	}
-	out, err := output(ctx, node, script, txid, vout)
+	out, err := output(ctx, node, script, txid, vout, mempool)
 	if err != nil {
 		return Funded{}, err
 	}
@@ -446,15 +517,23 @@ func audit(ctx context.Context, node Node, network types.Network, terms Terms, d
 	}, nil
 }
 
+// DefaultInclusion is the inclusion soq-htlc's claim takes when -inclusion
+// is not given: 30 blocks for a claim to get into a block. Within them Raise
+// at no rate pays the node's estimate, then BulkFeeRate in the last
+// BulkBlocks.
+const DefaultInclusion int64 = 30
+
 // Claim audits the contract's output, then builds, signs and broadcasts the
 // claim that takes it with the secret. The party is the payee.
 //
 // A claim shows the secret to every node it reaches, so each check comes
 // before the signer is asked: the party's own key under the 0xff rule and
 // against Params.PayeeKeyHash (ErrWrongKey); the preimage against Params.Hash
-// (ErrPreimage); every check of Audit, with depth + inclusion as the blocks
-// the tip must leave before the lock height. inclusion is the number of
-// blocks allowed for the claim to get into a block, at least 1; the claim
+// (ErrPreimage); a destination the party's signer holds a key for
+// (ErrDestination), since only that key can sign a child that raises the
+// claim's fee (Raise); every check of Audit, with depth + inclusion as the
+// blocks the tip must leave before the lock height. inclusion is the number
+// of blocks allowed for the claim to get into a block, at least 1; the claim
 // then lies at least the depth below the lock height, from which the payer's
 // refund is valid. Past that point Claim refuses (ErrLockTooNear), and a
 // secret that no chain shows yet stays private. An inclusion whose sum with
@@ -464,64 +543,181 @@ func audit(ctx context.Context, node Node, network types.Network, terms Terms, d
 // The claim is built by BuildClaim on the value the node holds. record, when
 // set, receives it before it is sent; its bytes hold the secret. The
 // transaction is returned whenever one was signed and verified, also beside
-// an error of the record, of the second read below or of the broadcast. A claim does not
-// signal replacement: its fee is raised by a transaction that spends its
-// output.
+// an error of the record, of the second audit below or of the broadcast. A
+// claim does not signal replacement: Raise raises its fee with a child that
+// spends its output.
 //
-// Neither the signer nor the record is bounded in time, so the tip is read a
-// second time after the record returned and just before the broadcast. When
-// that read finds the lock height nearer than depth + inclusion, or cannot
-// read the tip (the node does not answer, is on another chain or is not
-// synchronised), Claim returns ErrLockTooNear, with the cause where the read
-// failed, beside the signed claim. Nothing was sent.
+// Neither the signer nor the record is bounded in time, so every check of
+// Audit runs a second time after the record returned and just before the
+// broadcast: the tip, the margin and the output, unspent, at the depth and
+// of the value. When that audit refuses, Claim returns ErrLockTooNear with
+// the cause beside the signed claim. Nothing was sent.
 //
 // What the caller does with those bytes depends on the secret. The rule is
 // for a claim that shows the secret for the first time: its bytes are not
 // sent later, by Claim or by the caller, since they show the secret and from
 // the lock height on the payer's refund is valid. A caller that still wants
 // the output calls Claim again, which audits again and refuses before the
-// signer once the margin is gone. A payee whose secret the other chain
-// already shows has nothing to keep private: its claim has to be mined before
-// the payer's refund, so it sends the recorded bytes at once. Claim does not
-// send for that payee either; inside the margin it refuses every caller.
+// signer once the margin is gone. A payee whose secret is already public,
+// because the other chain or a mempool shows it, has nothing to keep
+// private: its claim has to be mined before the payer's refund, and
+// ClaimPublicSecret sends it inside the margin.
 func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string, vout uint32, preimage [32]byte, s Spend, inclusion int64, record Record) (*tx.Transaction, error) {
-	own, err := party.keyHash()
-	if err != nil {
-		return nil, err
-	}
-	if own != terms.Params.PayeeKeyHash {
-		return nil, fmt.Errorf("%w: the payee of the contract is not the party", ErrWrongKey)
-	}
-	if sha256.Sum256(preimage[:]) != terms.Params.Hash {
-		return nil, ErrPreimage
-	}
-	depth, script, err := terms.check()
+	depth, script, err := claimChecks(party, terms, preimage, s)
 	if err != nil {
 		return nil, err
 	}
 	if inclusion < 1 || inclusion > math.MaxInt64-depth {
 		return nil, fmt.Errorf("%w: inclusion of %d blocks, want 1 or more and a sum with the depth that int64 holds", ErrLockTooNear, inclusion)
 	}
-	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion)
+	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true)
 	if err != nil {
 		return nil, err
 	}
-	t, err := BuildClaim(terms.Params, funded.Output, preimage, s.PayToAddress, s.FeeRate, party.Signer, party.Address)
+	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
+	if err != nil {
+		return nil, err
+	}
+	t, err := buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)
 	if err != nil {
 		return nil, err
 	}
 	if err := keep(t, record); err != nil {
 		return t, err
 	}
-	info, err := chain(ctx, node, party.Network)
-	if err != nil {
-		return t, fmt.Errorf("%w: the tip could not be read again after the record, and nothing was sent: %w", ErrLockTooNear, err)
-	}
-	if left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {
-		return t, fmt.Errorf("%w: %d blocks from the tip at %d after the record, want %d; nothing was sent", ErrLockTooNear, left, info.Blocks, depth+inclusion)
+	if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {
+		if errors.Is(err, ErrLockTooNear) {
+			return t, fmt.Errorf("%w, at the second audit after the record; nothing was sent", err)
+		}
+		return t, fmt.Errorf("%w: the second audit after the record refused, and nothing was sent: %w", ErrLockTooNear, err)
 	}
 	_, err = node.Broadcast(ctx, t.SerializeHex(), t.TxID())
 	return t, err
+}
+
+// ClaimPublicSecret is Claim for a payee whose secret is already public: the
+// other chain shows it, or a mempool holds a claim that shows it. Such a
+// payee loses the output to the payer's refund unless its claim is mined
+// first, and showing the secret again costs it nothing. ClaimPublicSecret
+// therefore sends inside the margin, at the lock height and past it, while
+// the output is unspent.
+//
+// Every check of Claim but the margin comes before the signer is asked: the
+// party, the preimage, the destination, the terms, the node's chain and
+// synchronisation, the activation rules, and the output unspent in a block
+// (ErrNotFunded), of the script, the value and the depth. A spend the mempool
+// holds does not stop it: the payer's refund signals replacement, and the
+// claim replaces it at a node when it pays what the node asks of a
+// replacement (replacementFloor). ClaimPublicSecret reads the waiting spend
+// from the node (rpc.Client.MempoolSpender) and pays at least that. It
+// refuses with ErrNoReplacement a waiting spend that does not signal
+// replacement, a claim, and a claim that cannot pay the floor within its
+// ceiling and keep tx.MinPaymentValue in its output. ErrNoReplacement is
+// returned before anything is sent.
+// There is no second audit: the secret is public, so a send after the tip
+// moves shows nothing new, and a node refuses a claim of a spent output.
+// The fee is the rate of s, the node's estimate at none, and at least the
+// replacement floor over a waiting spend; Raise raises it.
+//
+// The caller states the fact this function cannot check: a payee whose
+// secret no chain shows yet, and that calls it inside the margin, shows the
+// secret at a tip from which the payer's refund can win.
+func ClaimPublicSecret(ctx context.Context, node Node, party Party, terms Terms, txid string, vout uint32, preimage [32]byte, s Spend, record Record) (*tx.Transaction, error) {
+	depth, script, err := claimChecks(party, terms, preimage, s)
+	if err != nil {
+		return nil, err
+	}
+	// No margin: math.MinInt64 blocks before the lock height is no bound. The
+	// output is read from the blocks alone: a refund that waits in the mempool
+	// signals replacement, and the claim may replace it.
+	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)
+	if err != nil {
+		return nil, err
+	}
+	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
+	if err != nil {
+		return nil, err
+	}
+	waiting, err := waitingSpend(ctx, node, txid, vout)
+	if err != nil {
+		return nil, err
+	}
+	t, err := buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)
+	if err != nil {
+		return nil, err
+	}
+	if waiting != nil {
+		e := waiting.Entry
+		priced := largestRelayedVSize(t) + tx.FeeMarginVBytes
+		if floor := replacementFloor(e.DescendantFees, e.ModifiedFee, e.Size, priced, t.VSize()); floor > rate {
+			if t, err = buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, floor, s.Bulk, party.Signer, party.Address); err != nil {
+				return nil, fmt.Errorf("%w: the waiting spend %s pays %d with what the mempool holds below it, and the claim would pay %d shors a vB: %w",
+					ErrNoReplacement, waiting.TxID, e.DescendantFees, floor, err)
+			}
+		}
+	}
+	return t, send(ctx, node, t, record)
+}
+
+// waitingSpend returns the spend of txid:vout that the node's mempool holds,
+// or nil when the mempool spends the output in no transaction. A waiting spend
+// that does not signal replacement, as a claim does not, is refused with
+// ErrNoReplacement: a node replaces it with no other spend.
+func waitingSpend(ctx context.Context, node Node, txid string, vout uint32) (*rpc.MempoolSpend, error) {
+	out, err := node.GetTxOut(ctx, txid, vout, true)
+	if err != nil || out != nil {
+		return nil, err
+	}
+	w, err := node.MempoolSpender(ctx, txid, vout, leastSpendVSize)
+	if err != nil {
+		return nil, err
+	}
+	if w == nil {
+		return nil, fmt.Errorf("%w: the mempool spends %s:%d and no transaction read from it does", rpc.ErrTransient, txid, vout)
+	}
+	t, err := tx.DeserializeHex(w.Hex)
+	if err != nil {
+		return nil, fmt.Errorf("the waiting spend %s: %w", w.TxID, err)
+	}
+	spends, signals := false, false
+	for _, in := range t.Inputs {
+		spends = spends || (strings.EqualFold(displayID(in.TxID), txid) && in.Vout == vout)
+		signals = signals || in.Sequence < ClaimSequence
+	}
+	if !spends || w.Entry.Size <= 0 {
+		return nil, fmt.Errorf("%w: the node gave %s as the spend of %s:%d, and it is not one of %d virtual bytes that spends it", rpc.ErrTransient, w.TxID, txid, vout, w.Entry.Size)
+	}
+	if !signals {
+		return nil, fmt.Errorf("%w: the waiting spend %s does not signal replacement; a claim of the party's own is raised with Raise", ErrNoReplacement, w.TxID)
+	}
+	return w, nil
+}
+
+// claimChecks are the checks of Claim and ClaimPublicSecret that ask no node:
+// the party, the preimage, the destination and the terms.
+func claimChecks(party Party, terms Terms, preimage [32]byte, s Spend) (depth int64, script []byte, err error) {
+	own, err := party.keyHash()
+	if err != nil {
+		return 0, nil, err
+	}
+	if own != terms.Params.PayeeKeyHash {
+		return 0, nil, fmt.Errorf("%w: the payee of the contract is not the party", ErrWrongKey)
+	}
+	if sha256.Sum256(preimage[:]) != terms.Params.Hash {
+		return 0, nil, ErrPreimage
+	}
+	// Only the destination's key can sign the child that raises the claim.
+	destination, err := address.ScriptFor(s.PayToAddress)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrDestination, err)
+	}
+	if len(destination) != 34 || destination[0] != 0x51 || destination[1] != 0x20 {
+		return 0, nil, fmt.Errorf("%w: the destination is not a payment address", ErrDestination)
+	}
+	if err := signsFor(party.Signer, s.PayToAddress, destination[2:]); err != nil {
+		return 0, nil, fmt.Errorf("%w: no child could raise the claim's fee: %w", ErrDestination, err)
+	}
+	return terms.check()
 }
 
 // Refund builds, signs and broadcasts the refund that takes the contract's
@@ -554,11 +750,15 @@ func Refund(ctx context.Context, node Node, party Party, p Params, txid string, 
 	if info.Blocks < int64(p.LockHeight) {
 		return nil, fmt.Errorf("%w: tip %d, lock height %d", ErrBeforeLockHeight, info.Blocks, p.LockHeight)
 	}
-	out, err := output(ctx, node, script, txid, vout)
+	out, err := output(ctx, node, script, txid, vout, true)
 	if err != nil {
 		return nil, err
 	}
-	t, err := BuildRefund(p, types.UTXO{TxID: txid, Vout: vout, Value: out.Value}, s.PayToAddress, s.FeeRate, party.Signer, party.Address)
+	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
+	if err != nil {
+		return nil, err
+	}
+	t, err := buildSpend(p, types.UTXO{TxID: txid, Vout: vout, Value: out.Value}, nil, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)
 	if err != nil {
 		return nil, err
 	}

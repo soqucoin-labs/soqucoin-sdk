@@ -92,14 +92,7 @@ const (
 // cannot see whether that output exists, is confirmed or is already spent.
 // signerAddress selects the key in signer.
 func BuildClaim(p Params, funded types.UTXO, preimage [32]byte, payToAddress string, feeRate int64, signer tx.Signer, signerAddress string) (*tx.Transaction, error) {
-	script, err := p.Script()
-	if err != nil {
-		return nil, err
-	}
-	if sha256.Sum256(preimage[:]) != p.Hash {
-		return nil, ErrPreimage
-	}
-	return buildSpend(p, script, funded, &preimage, payToAddress, feeRate, signer, signerAddress)
+	return buildSpend(p, funded, &preimage, payToAddress, feeRate, false, signer, signerAddress)
 }
 
 // BuildRefund returns the signed transaction that takes the contract's output
@@ -111,16 +104,20 @@ func BuildClaim(p Params, funded types.UTXO, preimage [32]byte, payToAddress str
 // until its tip is at the lock height; the first block that can hold it is
 // the one after.
 func BuildRefund(p Params, funded types.UTXO, payToAddress string, feeRate int64, signer tx.Signer, signerAddress string) (*tx.Transaction, error) {
+	return buildSpend(p, funded, nil, payToAddress, feeRate, false, signer, signerAddress)
+}
+
+// buildSpend builds a claim when preimage is set and a refund when it is nil.
+// With bulk the fee rate may reach BulkFeeRate and the fee is held by that
+// rate alone; without it the limits of package tx hold both.
+func buildSpend(p Params, funded types.UTXO, preimage *[32]byte, payToAddress string, feeRate int64, bulk bool, signer tx.Signer, signerAddress string) (*tx.Transaction, error) {
 	script, err := p.Script()
 	if err != nil {
 		return nil, err
 	}
-	return buildSpend(p, script, funded, nil, payToAddress, feeRate, signer, signerAddress)
-}
-
-// buildSpend builds a claim when preimage is set and a refund when it is nil.
-// script is p.Script(), and for a claim the caller has checked the preimage.
-func buildSpend(p Params, script []byte, funded types.UTXO, preimage *[32]byte, payToAddress string, feeRate int64, signer tx.Signer, signerAddress string) (*tx.Transaction, error) {
+	if preimage != nil && sha256.Sum256(preimage[:]) != p.Hash {
+		return nil, ErrPreimage
+	}
 	outputScript, err := p.OutputScript()
 	if err != nil {
 		return nil, err
@@ -182,11 +179,8 @@ func buildSpend(p Params, script []byte, funded types.UTXO, preimage *[32]byte, 
 	if feeRate <= 0 {
 		return nil, fmt.Errorf("%w: fee rate %d shors/vB", tx.ErrInvalidAmount, feeRate)
 	}
-	if feeRate > tx.MaxFeeRateShorsPerVB {
-		return nil, fmt.Errorf("%w: fee rate %d shors/vB exceeds MaxFeeRateShorsPerVB %d", tx.ErrFeeTooHigh, feeRate, tx.MaxFeeRateShorsPerVB)
-	}
-	if fee > tx.MaxFeeShors {
-		return nil, fmt.Errorf("%w: fee %d shors exceeds MaxFeeShors %d", tx.ErrFeeTooHigh, fee, tx.MaxFeeShors)
+	if err := checkSpendFee(fee, feeRate, bulk); err != nil {
+		return nil, err
 	}
 	value := funded.Value - fee
 	if value <= 0 {
@@ -216,6 +210,25 @@ func buildSpend(p Params, script []byte, funded types.UTXO, preimage *[32]byte, 
 		return nil, err
 	}
 	return t, nil
+}
+
+// checkSpendFee applies the ceiling of a claim, a refund or a raise: with
+// bulk, a rate up to BulkFeeRate, the fee then held by that rate for the size
+// measured; without it, the limits of package tx.
+func checkSpendFee(fee, feeRate int64, bulk bool) error {
+	if bulk {
+		if feeRate > BulkFeeRate {
+			return fmt.Errorf("%w: fee rate %d shors/vB exceeds BulkFeeRate %d", tx.ErrFeeTooHigh, feeRate, BulkFeeRate)
+		}
+		return nil
+	}
+	if feeRate > tx.MaxFeeRateShorsPerVB {
+		return fmt.Errorf("%w: fee rate %d shors/vB exceeds MaxFeeRateShorsPerVB %d", tx.ErrFeeTooHigh, feeRate, tx.MaxFeeRateShorsPerVB)
+	}
+	if fee > tx.MaxFeeShors {
+		return fmt.Errorf("%w: fee %d shors exceeds MaxFeeShors %d", tx.ErrFeeTooHigh, fee, tx.MaxFeeShors)
+	}
+	return nil
 }
 
 // witness assembles the items of a claim (preimage set) or a refund (nil).

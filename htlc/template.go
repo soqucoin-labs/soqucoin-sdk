@@ -24,8 +24,8 @@
 // The template, BuildFunding, the two builders of a spend and VerifySpend
 // read no node, no clock and no file, so none of them knows whether the chain
 // enforces witness version 6 yet, whether an output exists, or how far the
-// tip is from the lock height. Fund, Audit, Claim, Refund and FindSecret ask
-// a node for those and refuse on its answers; a caller that uses the others
+// tip is from the lock height. Fund, Audit, Claim, ClaimPublicSecret,
+// Refund, Raise and FindSecret ask a node for those and refuse on its answers; a caller that uses the others
 // alone makes the same checks before it funds, claims or refunds. The
 // builders read the fee limits of package tx (MaxFeeRateShorsPerVB,
 // MaxFeeShors), and the two builders of a spend ask the signer, whose
