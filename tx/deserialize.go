@@ -111,8 +111,8 @@ func (r *reader) take(n int) []byte {
 
 func (r *reader) u32() uint32 { return binary.LittleEndian.Uint32(r.take(4)) }
 
-// count reads a compact size in its shortest form. A count larger than the
-// bytes left fails at the first take past the end.
+// count reads a compact size in its shortest form and refuses one larger than
+// the bytes left.
 func (r *reader) count() uint64 {
 	first := r.take(1)[0]
 	var v uint64
@@ -134,6 +134,12 @@ func (r *reader) count() uint64 {
 		}
 	default:
 		v = uint64(first)
+	}
+	// A count of items or bytes larger than the bytes left can never be met;
+	// refusing it here keeps it from the conversion to int, which a 32-bit
+	// platform would truncate.
+	if r.err == nil && v > uint64(len(r.b)) {
+		r.fail("a count of %d with %d bytes left", v, len(r.b))
 	}
 	if r.err != nil {
 		return 0

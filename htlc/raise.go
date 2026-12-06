@@ -30,7 +30,19 @@ var (
 	// ErrSpent marks a contract output that a block already spends. The spend
 	// is the waiting one when the block holds it: nothing is left to raise.
 	ErrSpent = errors.New("htlc: a block spends the contract's output")
+
+	// ErrDescendants marks a claim with more than one transaction below it in
+	// the mempool. A node takes a replacement only at a higher rate than each
+	// transaction it replaces, read alone (src/validation.cpp, the replacement
+	// checks), and getmempoolentry gives the claim's descendants together, so
+	// Raise replaces one child with no descendant of its own.
+	ErrDescendants = errors.New("htlc: the mempool holds more than one transaction below the claim")
 )
+
+// nodeMaxTxFee is the fee above which a node's sendrawtransaction refuses a
+// transaction sent without allowhighfees (src/validation.h,
+// DEFAULT_TRANSACTION_MAXFEE, RECOMMENDED_MIN_TX_FEE * 10000): 100 SOQ.
+const nodeMaxTxFee = 100 * types.ShorsPerSOQ
 
 // BulkBlocks is the count of last blocks of a claim's inclusion in which
 // Raise at no rate pays BulkFeeRate: from the tip at which the lock height is
@@ -185,6 +197,9 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 	size := max(largestRelayedVSize(&spend)+tx.FeeMarginVBytes, entry.Size)
 	paid := out.Value - spend.Outputs[0].Value
 	var t *tx.Transaction
+	if claim && entry.DescendantCount > 2 {
+		return nil, fmt.Errorf("%w: %d transactions below the claim", ErrDescendants, entry.DescendantCount-1)
+	}
 	if claim {
 		t, err = child(party, spend, destination, entry.DescendantFees-entry.ModifiedFee, entry.DescendantSize-entry.Size, size, paid, rate, ceiling, r)
 	} else {
@@ -216,6 +231,9 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 		t.Version = tx.TxVersion
 		var total int64
 		for _, u := range append(inputs, r.Inputs[:n]...) {
+			if u.Value <= 0 || u.Value > tx.MaxMoney-total {
+				return nil, fmt.Errorf("%w: input %s:%d of %d shors, %d before it", tx.ErrInvalidAmount, u.TxID, u.Vout, u.Value, total)
+			}
 			spk, err := address.ScriptFor(u.Address)
 			if err != nil {
 				return nil, fmt.Errorf("%w: input %s:%d: %w", ErrDestination, u.TxID, u.Vout, err)
@@ -239,7 +257,7 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 			// for its own size, at a higher rate than the child it replaces.
 			fee = max(fee, children+incrementalRelayRate*own, children*own/childrenSize+1)
 		}
-		if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) {
+		if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {
 			return nil, fmt.Errorf("%w: a child fee of %d for %d virtual bytes with the claim", tx.ErrFeeTooHigh, fee, size+own)
 		}
 		value := total - fee

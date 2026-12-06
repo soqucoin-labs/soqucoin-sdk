@@ -464,7 +464,13 @@ func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntr
 	if err != nil {
 		return nil, fmt.Errorf("parse getmempoolentry fee: %w", err)
 	}
-	modified, err := types.ParseSOQ(raw.ModifiedFee.String())
+	// prioritisetransaction can take a delta below zero, and the node prints
+	// fee + delta without a floor.
+	modifiedText, negative := strings.CutPrefix(raw.ModifiedFee.String(), "-")
+	modified, err := types.ParseSOQ(modifiedText)
+	if negative {
+		modified = -modified
+	}
 	if err != nil {
 		return nil, fmt.Errorf("parse getmempoolentry modifiedfee: %w", err)
 	}
