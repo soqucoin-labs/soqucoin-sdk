@@ -6,6 +6,7 @@ package tx
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
@@ -119,5 +120,13 @@ func TestDeserializeRefusesWhatSerializeDoesNotWrite(t *testing.T) {
 		if !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: got %v, want ErrMalformed", name, err)
 		}
+	}
+
+	// A count or length larger than the bytes left is refused where it is
+	// read, before it is converted to int: on a 32-bit platform 2^32 would
+	// convert to zero.
+	_, err = Deserialize(edit(plain, 4+1+41+1+8, 1, 0xff, 0, 0, 0, 0, 1, 0, 0, 0))
+	if err == nil || !strings.Contains(err.Error(), "a count of 4294967296") {
+		t.Errorf("a script length of 2^32: got %v, want the count refused where it is read", err)
 	}
 }

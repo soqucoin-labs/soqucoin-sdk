@@ -36,6 +36,14 @@ func TestGetMempoolEntryReadsTheNodesFields(t *testing.T) {
 	if len(asked) != 1 || asked[0] != "ab" {
 		t.Errorf("params %v, want the id alone", asked)
 	}
+
+	// prioritisetransaction can take a fee below zero, and the node prints
+	// modifiedfee as fee + delta without a floor.
+	reply = ok(`{"size":1397,"fee":0.01398000,"modifiedfee":-0.00100000,"descendantcount":1,"descendantsize":1397,"descendantfees":-100000}`)
+	got, err = c.GetMempoolEntry(context.Background(), "ab")
+	if err != nil || got == nil || got.ModifiedFee != -100_000 || got.DescendantFees != -100_000 {
+		t.Errorf("a modified fee below zero: got %+v, %v; want -100,000 shors", got, err)
+	}
 }
 
 // A transaction the mempool does not hold is a nil entry; every other error

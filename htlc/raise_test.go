@@ -319,6 +319,36 @@ func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			b.waiting(r, tx.MaxFeeRateShorsPerVB*(largestForm(r).VSize()+tx.FeeMarginVBytes)-1)
 			return b.party(b.payer), r, Raising{FeeRate: tx.MaxFeeRateShorsPerVB}
 		}, tx.ErrFeeTooHigh},
+		{"a child below the claim's child", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			e := b.node.entries[c.TxID()]
+			e.DescendantCount, e.DescendantSize, e.DescendantFees = 3, e.Size+2_000, 1+2_000*5_000
+			return b.party(b.payee), c, Raising{FeeRate: 20_000}
+		}, ErrDescendants},
+		{"a replacing child whose fee passes the node's 100 SOQ", func(b *bench) (Party, *tx.Transaction, Raising) {
+			b.node.out.Value, b.funded.Value, b.terms.Amount = 50*types.ShorsPerSOQ, 50*types.ShorsPerSOQ, 50*types.ShorsPerSOQ
+			c := b.claim(t)
+			paid := 50*types.ShorsPerSOQ - c.Outputs[0].Value
+			b.waiting(c, paid)
+			e := b.node.entries[c.TxID()]
+			e.DescendantCount, e.DescendantSize, e.DescendantFees = 2, e.Size+20_000, paid+100*types.ShorsPerSOQ
+			return b.party(b.payee), c, Raising{FeeRate: BulkFeeRate, Bulk: true}
+		}, tx.ErrFeeTooHigh},
+		{"an input of the payee's worth more than tx.MaxMoney with the claim", func(b *bench) (Party, *tx.Transaction, Raising) {
+			b.terms.Amount, b.node.out.Value, b.funded.Value = MinAmount, MinAmount, MinAmount
+			c := b.claim(t)
+			b.waiting(c, MinAmount-c.Outputs[0].Value)
+			big := types.UTXO{TxID: strings.Repeat("5", 64), Vout: 0, Value: tx.MaxMoney, Address: b.payee.addr}
+			return b.party(b.payee), c, Raising{FeeRate: 20_000, Inputs: []types.UTXO{big}}
+		}, tx.ErrInvalidAmount},
+		{"an input of the payee's worth nothing", func(b *bench) (Party, *tx.Transaction, Raising) {
+			b.terms.Amount, b.node.out.Value, b.funded.Value = MinAmount, MinAmount, MinAmount
+			c := b.claim(t)
+			b.waiting(c, MinAmount-c.Outputs[0].Value)
+			none := types.UTXO{TxID: strings.Repeat("6", 64), Vout: 0, Value: 0, Address: b.payee.addr}
+			return b.party(b.payee), c, Raising{FeeRate: 20_000, Inputs: []types.UTXO{none}}
+		}, tx.ErrInvalidAmount},
 		{"terms with lines out of order", func(b *bench) (Party, *tx.Transaction, Raising) {
 			c := b.claim(t)
 			b.waiting(c, 1)
