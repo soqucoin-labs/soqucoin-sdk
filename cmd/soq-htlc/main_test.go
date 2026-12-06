@@ -41,6 +41,13 @@ type replies struct {
 	read         []int64
 	// later, when set, is the tip from the second read of the chain on.
 	later, reads int64
+	// estimate answers FeeRateShorsPerVB.
+	estimate rpc.FeeEstimate
+}
+
+func (r *replies) FeeRateShorsPerVB(context.Context, int) (rpc.FeeEstimate, error) {
+	r.calls++
+	return r.estimate, nil
 }
 
 func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error) {
@@ -1128,5 +1135,56 @@ func TestTheValueLineFlagsSetTheDepth(t *testing.T) {
 	}
 	if err := audit("-line-30-shors", "100000001", "-line-120-shors", "100000000"); !errors.Is(err, htlc.ErrDepth) {
 		t.Errorf("a first line above the second: got %v, want htlc.ErrDepth", err)
+	}
+}
+
+// With no -fee-rate, claim, refund and fund pay the node's estimate.
+func TestWithNoFeeRateTheStepsPayTheNodesEstimate(t *testing.T) {
+	const rate = 3_000
+	estimate := rpc.FeeEstimate{Rate: rate, NodeRate: rate, Blocks: 2}
+	id, _, _ := strings.Cut(coin, ":")
+	funded, _, _ := strings.Cut(contract, ":")
+	output := types.UTXO{TxID: funded, Vout: 1, Value: benchAmount}
+
+	b := newBench(t)
+	b.node.estimate = estimate
+	rec := filepath.Join(b.dir, "claim.json")
+	if err := steps["claim"](b, rec); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := htlc.BuildClaim(b.p, output, b.secret, b.payer, rate, b.manager, b.payee)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, rawHex := b.record(rec); !strings.Contains(rawHex, paid(t, claim.Outputs[0].Value, b.payer)) {
+		t.Errorf("claim with no -fee-rate does not pay %d shors, the output less the fee at the estimate", claim.Outputs[0].Value)
+	}
+
+	b = newBench(t)
+	b.node.estimate = estimate
+	rec = filepath.Join(b.dir, "refund.json")
+	if err := steps["refund"](b, rec); err != nil {
+		t.Fatal(err)
+	}
+	refund, err := htlc.BuildRefund(b.p, output, b.payee, rate, b.manager, b.payer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, rawHex := b.record(rec); !strings.Contains(rawHex, paid(t, refund.Outputs[0].Value, b.payee)) {
+		t.Errorf("refund with no -fee-rate does not pay %d shors, the output less the fee at the estimate", refund.Outputs[0].Value)
+	}
+
+	b = newBench(t)
+	b.node.estimate = estimate
+	rec = filepath.Join(b.dir, "fund.json")
+	if err := steps["fund"](b, rec); err != nil {
+		t.Fatal(err)
+	}
+	want, err := htlc.BuildFunding(b.p, []types.UTXO{{TxID: id, Value: 5 * benchAmount, Address: b.payer}}, benchAmount, b.payer, rate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, rawHex := b.record(rec); !strings.Contains(rawHex, paid(t, want.Outputs[1].Value, b.payer)) {
+		t.Errorf("fund with no -fee-rate: the change is not %d shors, the input less the amount and the fee at the estimate", want.Outputs[1].Value)
 	}
 }

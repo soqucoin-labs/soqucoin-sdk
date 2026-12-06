@@ -48,6 +48,18 @@ type replies struct {
 	sent        []string
 	ids         []string
 	read        []int64
+
+	// estimate answers FeeRateShorsPerVB, and targets keeps the targets
+	// asked.
+	estimate    rpc.FeeEstimate
+	estimateErr error
+	targets     []int
+}
+
+func (r *replies) FeeRateShorsPerVB(_ context.Context, confTarget int) (rpc.FeeEstimate, error) {
+	r.calls++
+	r.targets = append(r.targets, confTarget)
+	return r.estimate, r.estimateErr
 }
 
 func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error) {
