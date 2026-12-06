@@ -606,6 +606,12 @@ The node refuses a public key whose first byte is `0xff`. One ML-DSA-44 key in 2
 
 `Audit` also takes the number of blocks the tip must leave before the lock height. Pass the blocks you need to finish your next step. From the lock height on, the payer's refund is valid in the next block. `Audit` refuses when fewer blocks are left. It refuses a number below 1 before it asks the node. `soq-htlc audit` requires the number as `-blocks-to-lock`.
 
+### The fee rate
+
+`Fund`, `Claim` and `Refund` take the node's estimate when you pass a rate of zero. They ask `estimatesmartfee` for two blocks. They never pay less than 1,000 shors a virtual byte. From node 2.7.0 the estimate covers the rate the next block's standard lane asks of a claim. A lane bid one step above a fixed rate keeps a claim out of a default producer's blocks. The estimate is therefore the default of `soq-htlc` as well.
+
+A claim and a refund keep the limits of package `tx` unless you set `Spend.Bulk`, or `-bulk` on the command. With it they may pay up to `htlc.BulkFeeRate`, 1,000,000 shors a virtual byte. That is a default producer's bulk rate. A spend at that rate leaves the lane and goes into any block with room. At it the largest claim pays 16.76 SOQ and a refund 16.67 SOQ. An estimate above the ceiling in force is held to the ceiling. Payments and the funding keep the limits of package `tx`.
+
 ### Claim with a margin
 
 A claim shows the secret to every node it reaches. `htlc.Claim` makes every check of the audit before it asks the signer. It adds the depth to the blocks you allow for inclusion. It refuses when the lock height is nearer than that sum. Past that point a refund could take the output after the secret is public.

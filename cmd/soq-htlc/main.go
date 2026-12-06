@@ -25,6 +25,12 @@
 // flags, opens the keystore and the node, and writes the record. No flag
 // skips a check.
 //
+// fund, claim and refund pay the node's estimate (estimatesmartfee for two
+// blocks, never below 1,000 shors a virtual byte) unless -fee-rate names a
+// rate. A claim and a refund keep the limits of package tx unless -bulk lets
+// them pay up to the bulk rate, 1,000,000 shors a virtual byte: at most 16.76
+// SOQ for a claim.
+//
 // The keystore passphrase is read from SOQ_KEYSTORE_PASSPHRASE and the node
 // from SOQ_RPC_URL (default: the network's port on 127.0.0.1), SOQ_RPC_USER
 // and SOQ_RPC_PASSWORD. The secret is read from a file that its owner alone
@@ -115,6 +121,7 @@ type options struct {
 	network, hash, payee, payer, keystore, address string
 	amount, outpoint, inputs, change, to, record   string
 	secretFile                                     string
+	bulk                                           bool
 	lockHeight                                     uint64
 	depth, feeRate, lockMargin, blocksToLock       int64
 	inclusion, fromHeight, line30, line120         int64
@@ -125,7 +132,7 @@ var (
 	contractFlags = []string{"network", "hash", "payee-key-hash", "payer-key-hash", "lock-height"}
 	partyFlags    = []string{"keystore", "address"}
 	termsFlags    = []string{"amount", "depth", "line-30-shors", "line-120-shors"}
-	spendFlags    = []string{"outpoint", "to", "fee-rate", "record"}
+	spendFlags    = []string{"outpoint", "to", "fee-rate", "bulk", "record"}
 )
 
 // register declares the named flags on fs.
@@ -160,7 +167,9 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 			case "to":
 				fs.StringVar(&o.to, name, "", "payment address the spend pays")
 			case "fee-rate":
-				fs.Int64Var(&o.feeRate, name, types.RecommendedFeeRate, "fee rate in shors per virtual byte")
+				fs.Int64Var(&o.feeRate, name, 0, "fee rate in shors per virtual byte; 0 takes the node's estimate, never below 1,000")
+			case "bulk":
+				fs.BoolVar(&o.bulk, name, false, "let the spend pay up to the bulk rate, 1,000,000 shors a virtual byte: at most 16.76 SOQ for a claim")
 			case "record":
 				fs.StringVar(&o.record, name, "", "new file that receives the signed transaction before the node does")
 			case "inputs":
@@ -617,7 +626,7 @@ func (e env) claim(ctx context.Context, o *options) error {
 		return err
 	}
 	t, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,
-		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)
+		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, o.inclusion, record)
 	if err != nil {
 		return recorded(err, t, path)
 	}
@@ -643,7 +652,7 @@ func (e env) refund(ctx context.Context, o *options) error {
 		return err
 	}
 	t, err := htlc.Refund(ctx, e.node(network), party, p, txid, vout,
-		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)
+		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)
 	if err != nil {
 		return recorded(err, t, path)
 	}

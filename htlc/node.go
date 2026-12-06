@@ -29,6 +29,7 @@ type Node interface {
 	Broadcast(ctx context.Context, rawTxHex, txid string) (string, error)
 	GetBlockHash(ctx context.Context, height int64) (string, error)
 	GetBlock(ctx context.Context, hash string, verbosity int) (json.RawMessage, error)
+	FeeRateShorsPerVB(ctx context.Context, confTarget int) (rpc.FeeEstimate, error)
 }
 
 // Party is the caller of a function of this file: its network, its signer,
@@ -62,7 +63,8 @@ type Funding struct {
 	Inputs []types.UTXO
 	// ChangeAddress receives what the inputs hold above the amount and the fee.
 	ChangeAddress string
-	// FeeRate is in shors per virtual byte.
+	// FeeRate is in shors per virtual byte. Zero takes the node's estimate
+	// (FeeRate of Spend), held to the limits of package tx.
 	FeeRate int64
 	// LockMargin is the least number of blocks between the node's tip and
 	// the lock height. Below 1 it is read as 1.
@@ -72,7 +74,53 @@ type Funding struct {
 // Spend is the destination and the fee rate of a claim or a refund.
 type Spend struct {
 	PayToAddress string
-	FeeRate      int64
+	// FeeRate is in shors per virtual byte. Zero takes the node's estimate
+	// for confirmation within two blocks (estimatesmartfee), and never less
+	// than types.RecommendedFeeRate. The node answers with the rate its next
+	// block's standard lane asks of a spend this size, so a lane bid above
+	// the default rate is priced when the spend is sent. An estimate above
+	// the ceiling in force is held to it.
+	FeeRate int64
+	// Bulk raises the ceiling of the spend from the limits of package tx
+	// (tx.MaxFeeRateShorsPerVB and tx.MaxFeeShors) to BulkFeeRate, which
+	// holds the fee to that rate for the spend's size alone: 16.76 SOQ for
+	// the largest claim, 16.67 SOQ for a refund. A spend at that rate leaves
+	// the lane: a default producer takes it whenever its block has room.
+	Bulk bool
+}
+
+// BulkFeeRate is the highest rate a claim, a refund or a raise may pay, in
+// shors per virtual byte: the bulk rate of a default block producer, 10 SOQ
+// a kilobyte (node src/policy/policy.h, DEFAULT_BLOCK_BULK_TX_FEE). From node
+// 2.7.0 a producer fills a lane of 200,000 weight with transactions below
+// that rate and takes one at it whenever its block has room, so a claim at
+// this rate is held out of a block only by a block full at or above it.
+// Payments and every other builder keep the limits of package tx.
+const BulkFeeRate int64 = 1_000_000
+
+// estimateTarget is the confirmation target asked of the node's estimate: a
+// claim and a refund each have a deadline.
+const estimateTarget = 2
+
+// feeRate returns the rate a step pays: given when it is not zero, the
+// node's estimate when it is. A negative rate is left to the builder, which
+// refuses it. The estimate is never below
+// types.RecommendedFeeRate and is held to the ceiling in force: BulkFeeRate
+// when bulk is set, tx.MaxFeeRateShorsPerVB otherwise. A given rate is left
+// to the builder, which refuses one above the ceiling.
+func feeRate(ctx context.Context, node Node, given int64, bulk bool) (int64, error) {
+	if given != 0 {
+		return given, nil
+	}
+	est, err := node.FeeRateShorsPerVB(ctx, estimateTarget)
+	if err != nil {
+		return 0, fmt.Errorf("fee estimate: %w", err)
+	}
+	ceiling := tx.MaxFeeRateShorsPerVB
+	if bulk {
+		ceiling = BulkFeeRate
+	}
+	return min(max(est.NodeRate, types.RecommendedFeeRate), ceiling), nil
 }
 
 // Funded is the contract's output as the node holds it.
@@ -361,7 +409,11 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 	if left := int64(terms.Params.LockHeight) - info.Blocks; left < max(f.LockMargin, 1) {
 		return types.UTXO{}, nil, fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, info.Blocks, max(f.LockMargin, 1))
 	}
-	t, err := BuildFunding(terms.Params, f.Inputs, terms.Amount, f.ChangeAddress, f.FeeRate)
+	rate, err := feeRate(ctx, node, f.FeeRate, false)
+	if err != nil {
+		return types.UTXO{}, nil, err
+	}
+	t, err := BuildFunding(terms.Params, f.Inputs, terms.Amount, f.ChangeAddress, rate)
 	if err != nil {
 		return types.UTXO{}, nil, err
 	}
@@ -518,7 +570,11 @@ func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string
 	if err != nil {
 		return nil, err
 	}
-	t, err := BuildClaim(terms.Params, funded.Output, preimage, s.PayToAddress, s.FeeRate, party.Signer, party.Address)
+	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
+	if err != nil {
+		return nil, err
+	}
+	t, err := buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +626,11 @@ func Refund(ctx context.Context, node Node, party Party, p Params, txid string, 
 	if err != nil {
 		return nil, err
 	}
-	t, err := BuildRefund(p, types.UTXO{TxID: txid, Vout: vout, Value: out.Value}, s.PayToAddress, s.FeeRate, party.Signer, party.Address)
+	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
+	if err != nil {
+		return nil, err
+	}
+	t, err := buildSpend(p, types.UTXO{TxID: txid, Vout: vout, Value: out.Value}, nil, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)
 	if err != nil {
 		return nil, err
 	}

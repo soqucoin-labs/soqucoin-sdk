@@ -341,7 +341,7 @@ func TestFundPassesItsFlagsOn(t *testing.T) {
 		flag, value string
 		want        error
 	}{
-		"a fee rate of zero":                     {"-fee-rate", "0", tx.ErrInvalidAmount},
+		"a negative fee rate":                    {"-fee-rate", "-1", tx.ErrInvalidAmount},
 		"a lock margin one above what is left":   {"-lock-margin", "37", htlc.ErrLockTooNear},
 		"a depth below the floor":                {"-depth", "29", htlc.ErrDepth},
 		"a depth the rules have not been active": {"-depth", "1001", htlc.ErrNotActive},
@@ -1186,5 +1186,47 @@ func TestWithNoFeeRateTheStepsPayTheNodesEstimate(t *testing.T) {
 	}
 	if _, _, rawHex := b.record(rec); !strings.Contains(rawHex, paid(t, want.Outputs[1].Value, b.payer)) {
 		t.Errorf("fund with no -fee-rate: the change is not %d shors, the input less the amount and the fee at the estimate", want.Outputs[1].Value)
+	}
+}
+
+// -bulk lets a claim or a refund pay up to the bulk rate; without it the
+// limits of package tx hold.
+func TestBulkLetsASwapSpendPayTheBulkRate(t *testing.T) {
+	funded, _, _ := strings.Cut(contract, ":")
+	const value = 20 * benchAmount
+	output := types.UTXO{TxID: funded, Vout: 1, Value: value}
+	rate := []string{"-fee-rate", fmt.Sprint(htlc.BulkFeeRate)}
+	for _, step := range []string{"claim", "refund"} {
+		b := newBench(t)
+		b.node.outs[contract].Value = value
+		if err := steps[step](b, filepath.Join(b.dir, step+".json"), rate...); !errors.Is(err, tx.ErrFeeTooHigh) {
+			t.Errorf("%s at the bulk rate without -bulk: got %v, want tx.ErrFeeTooHigh", step, err)
+		}
+
+		b = newBench(t)
+		b.node.outs[contract].Value = value
+		rec := filepath.Join(b.dir, step+".json")
+		if err := steps[step](b, rec, append(rate, "-bulk")...); err != nil {
+			t.Fatalf("%s at the bulk rate with -bulk: %v", step, err)
+		}
+		var want *tx.Transaction
+		var err error
+		if step == "claim" {
+			want, err = htlc.BuildClaim(b.p, output, b.secret, b.payer, types.RecommendedFeeRate, b.manager, b.payee)
+		} else {
+			want, err = htlc.BuildRefund(b.p, output, b.payee, types.RecommendedFeeRate, b.manager, b.payer)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The same form at the bulk rate pays a thousand times the fee.
+		bulkValue := value - (value-want.Outputs[0].Value)*1_000
+		to := b.payer
+		if step == "refund" {
+			to = b.payee
+		}
+		if _, _, rawHex := b.record(rec); !strings.Contains(rawHex, paid(t, bulkValue, to)) {
+			t.Errorf("%s with -bulk does not pay %d shors, the output less the fee at the bulk rate", step, bulkValue)
+		}
 	}
 }

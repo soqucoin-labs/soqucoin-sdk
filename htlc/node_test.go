@@ -396,7 +396,7 @@ func TestFundRefusesBeforeTheSignerIsAsked(t *testing.T) {
 		{"no inputs", func(c *call) { c.f.Inputs = nil }, tx.ErrInsufficientFunds, false},
 		{"an input of another network than the change", func(c *call) { c.f.Inputs[0].Address = c.b.elsewhere.addr }, ErrNetwork, false},
 		{"an input whose address is no address", func(c *call) { c.f.Inputs[0].Address = "input" }, ErrNetwork, false},
-		{"a fee rate of zero", func(c *call) { c.f.FeeRate = 0 }, tx.ErrInvalidAmount, false},
+		{"a negative fee rate", func(c *call) { c.f.FeeRate = -1 }, tx.ErrInvalidAmount, false},
 		{"a depth of 31 with the tip 30 above the heights", func(c *call) { c.terms.Depth = testDepth + 1 }, ErrNotActive, false},
 	}
 	for _, name := range deployments {
@@ -748,7 +748,7 @@ func TestClaimRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			c.b.node.info.Blocks, c.b.node.info.Headers = testLockHeight-testDepth-5, testLockHeight-testDepth-5
 		}, ErrLockTooNear, false},
 		{"the destination is of another network", func(c *call) { c.s.PayToAddress = c.b.elsewhere.addr }, ErrDestination, false},
-		{"a fee rate of zero", func(c *call) { c.s.FeeRate = 0 }, tx.ErrInvalidAmount, false},
+		{"a negative fee rate", func(c *call) { c.s.FeeRate = -1 }, tx.ErrInvalidAmount, false},
 	}
 	for _, tc := range cases {
 		b := newBench(t)

@@ -4906,6 +4906,132 @@
       "find": "Depth: o.depth, Line30: o.line30, Line120: o.line120}",
       "replace": "Depth: o.depth, Line30: o.line30}",
       "why": "The flag -line-120-shors must reach the terms."
+    },
+    {
+      "id": "htlc-fee-rate-zero-is-not-the-estimate",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestASpendAskedAtNoRatePaysTheNodesEstimate",
+      "find": "\tif given != 0 {\n\t\treturn given, nil",
+      "replace": "\tif given >= 0 {\n\t\treturn given, nil",
+      "why": "A step asked at no rate pays the node's estimate; a fixed rate is held out by a lane bid one step above it."
+    },
+    {
+      "id": "htlc-estimate-below-the-floor",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestASpendAskedAtNoRatePaysTheNodesEstimate",
+      "find": "return min(max(est.NodeRate, types.RecommendedFeeRate), ceiling), nil",
+      "replace": "return min(est.NodeRate, ceiling), nil",
+      "why": "An estimate below the default block floor, or none, would build a spend a default producer leaves out."
+    },
+    {
+      "id": "htlc-estimate-past-the-ceiling",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "return min(max(est.NodeRate, types.RecommendedFeeRate), ceiling), nil",
+      "replace": "return min(max(est.NodeRate, types.RecommendedFeeRate), 10*ceiling), nil",
+      "why": "An estimate above the ceiling in force is held to it, so the builder does not refuse the spend for the node's answer."
+    },
+    {
+      "id": "htlc-estimate-ceiling-ignores-bulk",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "\tif bulk {\n\t\tceiling = BulkFeeRate",
+      "replace": "\tif !bulk {\n\t\tceiling = BulkFeeRate",
+      "why": "With Bulk an estimate up to the bulk rate is paid; without it the limits of package tx hold."
+    },
+    {
+      "id": "htlc-estimate-target",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "const estimateTarget = 2",
+      "replace": "const estimateTarget = 6",
+      "why": "A claim and a refund have a deadline; the estimate is asked for the next two blocks."
+    },
+    {
+      "id": "htlc-bulk-ceiling-unbounded",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "\t\tif feeRate > BulkFeeRate {",
+      "replace": "\t\tif feeRate > 10*BulkFeeRate {",
+      "why": "The bulk ceiling holds a claim to 16.76 SOQ; past it a typo burns the output."
+    },
+    {
+      "id": "htlc-exported-builders-take-the-bulk-ceiling",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestEveryOtherBuilderKeepsThePackageCaps",
+      "find": "\treturn buildSpend(p, funded, &preimage, payToAddress, feeRate, false, signer, signerAddress)",
+      "replace": "\treturn buildSpend(p, funded, &preimage, payToAddress, feeRate, true, signer, signerAddress)",
+      "why": "BuildClaim keeps the limits of package tx; the bulk ceiling is taken only when asked."
+    },
+    {
+      "id": "htlc-claim-ignores-bulk",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, s.Bulk,",
+      "replace": "buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, false,",
+      "why": "A claim asked with Bulk may pay the bulk rate and leave the lane."
+    },
+    {
+      "id": "htlc-refund-ignores-bulk",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "nil, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)",
+      "replace": "nil, s.PayToAddress, rate, false, party.Signer, party.Address)",
+      "why": "A refund asked with Bulk may pay the bulk rate."
+    },
+    {
+      "id": "htlc-fund-skips-the-estimate",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestASpendAskedAtNoRatePaysTheNodesEstimate",
+      "find": "\trate, err := feeRate(ctx, node, f.FeeRate, false)",
+      "replace": "\trate, err := f.FeeRate, error(nil)",
+      "why": "A funding asked at no rate pays the estimate."
+    },
+    {
+      "id": "htlc-fund-takes-the-bulk-ceiling",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestEveryOtherBuilderKeepsThePackageCaps",
+      "find": "\trate, err := feeRate(ctx, node, f.FeeRate, false)",
+      "replace": "\trate, err := feeRate(ctx, node, f.FeeRate, true)",
+      "why": "The funding is a payment and keeps the limits of package tx; an estimate above them is held to them."
+    },
+    {
+      "id": "soq-htlc-fee-rate-default-fixed",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestWithNoFeeRateTheStepsPayTheNodesEstimate",
+      "find": "fs.Int64Var(&o.feeRate, name, 0, ",
+      "replace": "fs.Int64Var(&o.feeRate, name, types.RecommendedFeeRate, ",
+      "why": "The command's default rate is the node's estimate."
+    },
+    {
+      "id": "soq-htlc-claim-drops-bulk",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestBulkLetsASwapSpendPayTheBulkRate",
+      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, o.inclusion",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion",
+      "why": "-bulk reaches the claim."
+    },
+    {
+      "id": "soq-htlc-refund-drops-bulk",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestBulkLetsASwapSpendPayTheBulkRate",
+      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)",
+      "why": "-bulk reaches the refund."
     }
   ]
 }
