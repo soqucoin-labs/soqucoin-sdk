@@ -686,6 +686,8 @@ func TestNoRefusalOfTheArgumentsPrintsAValue(t *testing.T) {
 		"as the name of a flag": {args([]string{"script"}, b.contract(), []string{"-" + value}), "flag provided but not defined"},
 		"as the secret file": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 			"-inclusion", "6", "-secret-file", value, "-record", filepath.Join(b.dir, "r.json")}), "-secret-file"},
+		"as the waiting record": {args([]string{"raise"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30,
+			"-waiting", value, "-record", filepath.Join(b.dir, "w.json")}), "-waiting"},
 		"as the command":            {[]string{value}, "unknown command"},
 		"where a flag has no value": {args([]string{"script"}, b.contract()[:9]), "-lock-height"},
 	} {

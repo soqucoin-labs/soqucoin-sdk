@@ -757,7 +757,8 @@ func readWaiting(path string) (*tx.Transaction, *keptTerms, bool, error) {
 	}
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("-waiting: %w", err)
+		// The path is not printed: a secret named by mistake stays unseen.
+		return nil, nil, false, fmt.Errorf("-waiting: %w", withoutPath(err))
 	}
 	var rec struct {
 		Step   string     `json:"step"`
