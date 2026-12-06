@@ -706,8 +706,16 @@ func claimChecks(party Party, terms Terms, preimage [32]byte, s Spend) (depth in
 	if sha256.Sum256(preimage[:]) != terms.Params.Hash {
 		return 0, nil, ErrPreimage
 	}
-	if _, err := party.Signer.PublicKeyFor(s.PayToAddress); err != nil {
-		return 0, nil, fmt.Errorf("%w: the signer holds no key for the destination, so no child could raise the claim's fee: %w", ErrDestination, err)
+	// Only the destination's key can sign the child that raises the claim.
+	destination, err := address.ScriptFor(s.PayToAddress)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrDestination, err)
+	}
+	if len(destination) != 34 || destination[0] != 0x51 || destination[1] != 0x20 {
+		return 0, nil, fmt.Errorf("%w: the destination is not a payment address", ErrDestination)
+	}
+	if err := signsFor(party.Signer, s.PayToAddress, destination[2:]); err != nil {
+		return 0, nil, fmt.Errorf("%w: no child could raise the claim's fee: %w", ErrDestination, err)
 	}
 	return terms.check()
 }

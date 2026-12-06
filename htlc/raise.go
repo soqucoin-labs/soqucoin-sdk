@@ -4,6 +4,7 @@
 package htlc
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -386,11 +387,28 @@ func spendDestination(party Party, script []byte, own bool) (string, error) {
 		return "", fmt.Errorf("%w: %w", ErrDestination, err)
 	}
 	if own {
-		if _, err := party.Signer.PublicKeyFor(addr); err != nil {
-			return "", fmt.Errorf("%w: the signer holds no key for %s: %w", ErrDestination, addr, err)
+		if err := signsFor(party.Signer, addr, script[2:]); err != nil {
+			return "", fmt.Errorf("%w: %w", ErrDestination, err)
 		}
 	}
 	return addr, nil
+}
+
+// signsFor refuses an address unless the key the signer gives for it hashes
+// to the address's program: a signer may give its key for any address.
+func signsFor(signer tx.Signer, addr string, program []byte) error {
+	key, err := signer.PublicKeyFor(addr)
+	if err != nil {
+		return fmt.Errorf("the signer holds no key for %s: %w", addr, err)
+	}
+	hash, err := KeyHash(key)
+	if err != nil {
+		return fmt.Errorf("the signer's key for %s: %w", addr, err)
+	}
+	if !bytes.Equal(hash[:], program) {
+		return fmt.Errorf("the signer's key for %s is not the key the address pays", addr)
+	}
+	return nil
 }
 
 // displayID returns a transaction id held in internal byte order as the node

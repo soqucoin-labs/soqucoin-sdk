@@ -181,6 +181,7 @@ func TestARaiseAtNoRatePaysAtMostTheContractAmount(t *testing.T) {
 	}
 	b.quiet(t, "a raise past the cap")
 
+
 	// A refund of an output funded above the amount: at no rate its
 	// replacement pays at most the amount, and refuses when the node asks more.
 	for _, c := range []struct {
@@ -502,6 +503,20 @@ func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			b.waiting(c, 1)
 			return b.party(b.payee), c, Raising{FeeRate: 5_000}
 		}, ErrDestination},
+		{"a claim to another key, the signer giving its own key for any address", func(b *bench) (Party, *tx.Transaction, Raising) {
+			kp, err := keys.GenerateKeyForNetwork("sq")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := BuildClaim(b.p, b.funded, b.preimage, kp.Address, testFeeRate, b.m, b.payee.addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.waiting(c, 1)
+			party := b.party(b.payee)
+			party.Signer = oneKey{b.signer, b.payee.addr}
+			return party, c, Raising{FeeRate: 5_000}
+		}, ErrDestination},
 		{"a negative rate", func(b *bench) (Party, *tx.Transaction, Raising) {
 			c := b.claim(t)
 			b.waiting(c, 1)
@@ -600,7 +615,30 @@ func TestClaimRefusesADestinationItsSignerCannotSpend(t *testing.T) {
 		t.Errorf("a claim to an address the signer holds no key for: got %v, want ErrDestination", err)
 	}
 	b.quiet(t, "a claim no child could raise")
+
+	// A signer that gives its own key whatever address it is asked for: the
+	// key's hash must be the destination's program.
+	b = newBench(t)
+	party := b.party(b.payee)
+	party.Signer = oneKey{b.signer, b.payee.addr}
+	s := Spend{PayToAddress: kp.Address, FeeRate: testFeeRate}
+	if _, err := Claim(context.Background(), b.node, party, b.terms, b.funded.TxID, b.funded.Vout, b.preimage, s, 1, b.keep); !errors.Is(err, ErrDestination) {
+		t.Errorf("a claim to another key, the signer giving its own for any address: got %v, want ErrDestination", err)
+	}
+	if _, err := ClaimPublicSecret(context.Background(), b.node, party, b.terms, b.funded.TxID, b.funded.Vout, b.preimage, s, b.keep); !errors.Is(err, ErrDestination) {
+		t.Errorf("a public-secret claim to another key, the signer giving its own for any address: got %v, want ErrDestination", err)
+	}
+	b.quiet(t, "a claim to a key the signer does not hold")
 }
+
+// oneKey is a signer that gives the key of addr for any address it is asked.
+type oneKey struct {
+	inner tx.Signer
+	addr  string
+}
+
+func (o oneKey) Sign(a string, d []byte) ([]byte, error) { return o.inner.Sign(a, d) }
+func (o oneKey) PublicKeyFor(string) ([]byte, error)     { return o.inner.PublicKeyFor(o.addr) }
 
 // parseRecorded reads a record line of the bench, "txid rawhex", back into a
 // transaction.
