@@ -580,15 +580,15 @@ a node fee estimate into a per-vByte rate.
 
 Below the activation height, anyone who gets a block can spend a version 6 output. `htlc.Fund` asks your node for three activation heights. Their names are `p2wsh_dilithium`, `dilithium_keyhash` and `v6_controlflow`. `Fund` sends nothing until the tip is the swap's depth above each height. It refuses a node that doesn't report all three. Node releases through v2.6.1 don't report them.
 
-The depth is a number of confirmations. It depends on the amount.
+The depth is a number of confirmations. It depends on the amount and on two value lines you set in shors: `Terms.Line30` and `Terms.Line120`, or `-line-30-shors` and `-line-120-shors` on `soq-htlc`.
 
 | Amount | Depth |
 |--------|:-----:|
-| Up to 100 SOQ | 30 |
-| Up to 10,000 SOQ | 120 |
-| Above 10,000 SOQ | 288 |
+| At or below `Line30` | 30 |
+| At or below `Line120` | 120 |
+| Above both lines, or with no lines set | 288 |
 
-`htlc.MinDepth` gives the depth for an amount. You can ask for more. `Fund` refuses less.
+A line of zero is not set. With no lines every swap waits 288 confirmations, about 4.8 hours. That is the one depth the node enforces. A line is the value up to which you accept the risk of a reorganisation. `htlc.MinDepth` gives the depth for an amount and two lines. You can ask for more. `Fund` refuses less, and refuses a negative line or a first line above the second.
 
 `Fund` refuses an amount below `htlc.MinAmount`, 2,676,000 shors. A claim's one output must hold 0.01 SOQ (`tx.SoftDustLimit`). At the recommended rate a claim's fee is 1,675,000 shors, or 1,676,000 from a lock height of 32,768. A smaller contract can't cover both at every lock height.
 

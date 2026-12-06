@@ -45,8 +45,15 @@ type Terms struct {
 	// Amount is the value of the contract's output in shors.
 	Amount int64
 	// Depth is the number of confirmations the party waits for. Zero selects
-	// MinDepth(Amount), and a depth below it is refused with ErrDepth.
+	// MinDepth(Amount, Line30, Line120), and a depth below it is refused with
+	// ErrDepth.
 	Depth int64
+	// Line30 and Line120 are the party's value lines in shors: an amount at
+	// or below Line30 waits 30 confirmations, one at or below Line120 waits
+	// 120, and every other amount 288 (MinDepth). Zero sets no line, so terms
+	// with neither wait 288. A negative line, or a Line30 above a set
+	// Line120, is refused with ErrDepth.
+	Line30, Line120 int64
 }
 
 // Funding is what Fund needs beyond the terms.
@@ -93,7 +100,8 @@ var (
 	// activation height of each deployment the contract needs.
 	ErrNotActive = errors.New("htlc: the contract's rules have not been active for the swap's depth")
 
-	// ErrDepth marks a depth below MinDepth of the amount.
+	// ErrDepth marks a depth below MinDepth of the amount, and value lines
+	// MinDepth does not take.
 	ErrDepth = errors.New("htlc: depth is below the floor for the amount")
 
 	// ErrNetwork marks an address that is not of the party's network.
@@ -186,7 +194,8 @@ func (party Party) keyHash() ([32]byte, error) {
 
 // check returns the depth of the terms and the contract's output script
 // after refusing parameters Validate refuses, an amount outside the node's
-// range or below MinAmount, and a depth below the floor.
+// range or below MinAmount, value lines MinDepth does not take, and a depth
+// below the floor.
 func (t Terms) check() (depth int64, script []byte, err error) {
 	if script, err = t.Params.OutputScript(); err != nil {
 		return 0, nil, err
@@ -197,7 +206,10 @@ func (t Terms) check() (depth int64, script []byte, err error) {
 	if t.Amount < MinAmount {
 		return 0, nil, fmt.Errorf("%w: amount %d, and a claim at types.RecommendedFeeRate spends no output below MinAmount, %d", tx.ErrBelowDust, t.Amount, int64(MinAmount))
 	}
-	floor := MinDepth(t.Amount)
+	if linesInvalid(t.Line30, t.Line120) {
+		return 0, nil, fmt.Errorf("%w: value lines %d and %d, want neither negative and the first at or below a set second", ErrDepth, t.Line30, t.Line120)
+	}
+	floor := MinDepth(t.Amount, t.Line30, t.Line120)
 	switch {
 	case t.Depth == 0:
 		return floor, script, nil

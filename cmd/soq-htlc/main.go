@@ -117,14 +117,14 @@ type options struct {
 	secretFile                                     string
 	lockHeight                                     uint64
 	depth, feeRate, lockMargin, blocksToLock       int64
-	inclusion, fromHeight                          int64
+	inclusion, fromHeight, line30, line120         int64
 }
 
 // The flags by group, as the commands share them.
 var (
 	contractFlags = []string{"network", "hash", "payee-key-hash", "payer-key-hash", "lock-height"}
 	partyFlags    = []string{"keystore", "address"}
-	termsFlags    = []string{"amount", "depth"}
+	termsFlags    = []string{"amount", "depth", "line-30-shors", "line-120-shors"}
 	spendFlags    = []string{"outpoint", "to", "fee-rate", "record"}
 )
 
@@ -151,6 +151,10 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 				fs.StringVar(&o.amount, name, "", "value of the contract's output in SOQ, a decimal")
 			case "depth":
 				fs.Int64Var(&o.depth, name, 0, "confirmations to wait for; 0 is the floor for the amount, and less is refused")
+			case "line-30-shors":
+				fs.Int64Var(&o.line30, name, 0, "largest amount in shors that waits 30 confirmations; 0 sets no line")
+			case "line-120-shors":
+				fs.Int64Var(&o.line120, name, 0, "largest amount in shors that waits 120 confirmations; 0 sets no line; with neither line every amount waits 288")
 			case "outpoint":
 				fs.StringVar(&o.outpoint, name, "", "the contract's output, txid:vout")
 			case "to":
@@ -283,13 +287,14 @@ func (o *options) contract() (types.Network, htlc.Params, error) {
 	return network, p, p.Validate()
 }
 
-// terms returns the contract with the amount and the depth of the flags.
+// terms returns the contract with the amount, the depth and the value lines
+// of the flags.
 func (o *options) terms(p htlc.Params) (htlc.Terms, error) {
 	amount, err := types.ParseSOQ(o.amount)
 	if err != nil {
 		return htlc.Terms{}, fmt.Errorf("-amount: want a decimal number of SOQ: %w", types.ErrAmountFormat)
 	}
-	return htlc.Terms{Params: p, Amount: amount, Depth: o.depth}, nil
+	return htlc.Terms{Params: p, Amount: amount, Depth: o.depth, Line30: o.line30, Line120: o.line120}, nil
 }
 
 // party opens the keystore and returns the caller as a party on network.

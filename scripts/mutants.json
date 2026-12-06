@@ -2135,24 +2135,6 @@
       "why": "A coinbase input prints no id and no index, which read as the empty id and index 0. The empty id then finds the coinbase of the first block and reports it as a refund."
     },
     {
-      "id": "htlc-min-depth-line-at-100",
-      "file": "htlc/funding.go",
-      "package": "./htlc",
-      "test": "TestMinDepthAtTheAmountLines",
-      "find": "\tcase amount <= 100*types.ShorsPerSOQ:",
-      "replace": "\tcase amount < 100*types.ShorsPerSOQ:",
-      "why": "The lines are 30 up to and including 100 SOQ and 120 up to and including 10,000 SOQ."
-    },
-    {
-      "id": "htlc-min-depth-line-at-10000",
-      "file": "htlc/funding.go",
-      "package": "./htlc",
-      "test": "TestMinDepthAtTheAmountLines",
-      "find": "\tcase amount <= 10_000*types.ShorsPerSOQ:",
-      "replace": "\tcase amount <= 100_000*types.ShorsPerSOQ:",
-      "why": "Above 10,000 SOQ the depth is the chain's reorganisation depth limit, 288."
-    },
-    {
       "id": "htlc-funding-pays-the-change-first",
       "file": "htlc/funding.go",
       "package": "./htlc",
@@ -4870,6 +4852,60 @@
       "find": "n := (tx.MaxTxLaneWeight - 3 - tx.TxOverheadWeight - outputs) / tx.EstimatedInputWeight",
       "replace": "n := (tx.MaxTxLaneWeight - 3 - tx.TxOverheadWeight) / tx.EstimatedInputWeight",
       "why": "The payees take most of a large batch's weight: 500 of them leave room for 3 inputs, not 25."
+    },
+    {
+      "id": "htlc-min-depth-first-line-exclusive",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "\tcase line30 > 0 && amount <= line30:",
+      "replace": "\tcase line30 > 0 && amount < line30:",
+      "why": "An amount at the first line waits 30; a line that excludes its own value sends it to 120 or 288."
+    },
+    {
+      "id": "htlc-min-depth-second-line-exclusive",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "\tcase line120 > 0 && amount <= line120:",
+      "replace": "\tcase line120 > 0 && amount < line120:",
+      "why": "An amount at the second line waits 120, not 288."
+    },
+    {
+      "id": "htlc-min-depth-default-at-30",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestTermsWithNoLinesWait288ConfirmationsForEveryAmount",
+      "find": "\tdefault:\n\t\treturn types.MaxReorgDepth",
+      "replace": "\tdefault:\n\t\treturn 30",
+      "why": "Terms with no lines, and amounts above the lines, wait 288: the one depth the node enforces."
+    },
+    {
+      "id": "htlc-min-depth-takes-lines-out-of-order",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "return line30 < 0 || line120 < 0 || (line120 > 0 && line30 > line120)",
+      "replace": "return line30 < 0 || line120 < 0",
+      "why": "A first line above the second would give 30 to amounts the second line puts at 120."
+    },
+    {
+      "id": "htlc-terms-take-lines-minDepth-refuses",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestTermsWaitTheCountOfTheirValueLine",
+      "find": "\tif linesInvalid(t.Line30, t.Line120) {\n\t\treturn 0, nil, fmt.Errorf(",
+      "replace": "\tif false && linesInvalid(t.Line30, t.Line120) {\n\t\treturn 0, nil, fmt.Errorf(",
+      "why": "Lines the party set wrong are refused before the node is asked, so a typo is seen and not taken as 288 in silence."
+    },
+    {
+      "id": "soq-htlc-value-lines-not-passed",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheValueLineFlagsSetTheDepth",
+      "find": "Depth: o.depth, Line30: o.line30, Line120: o.line120}",
+      "replace": "Depth: o.depth, Line30: o.line30}",
+      "why": "The flag -line-120-shors must reach the terms."
     }
   ]
 }

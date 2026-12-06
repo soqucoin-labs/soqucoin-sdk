@@ -94,6 +94,9 @@ const (
 	benchTip    = 1_000
 	benchLock   = benchTip + 30 + 6 // the depth of one SOQ and an inclusion of 6 above the tip
 	benchAmount = types.ShorsPerSOQ
+	// benchLine30 is the value line of the bench's calls, in shors: one SOQ
+	// waits 30 confirmations under it.
+	benchLine30 = "10000000000"
 	passphrase  = "a passphrase for the bench"
 )
 
@@ -282,7 +285,7 @@ func TestScriptAndKeyHashPrintWhatTheLibraryDerives(t *testing.T) {
 func TestFundRecordsThenSendsAndRefusesASecondRun(t *testing.T) {
 	b := newBench(t)
 	rec := filepath.Join(b.dir, "fund.json")
-	fund := args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", coin, "-record", rec})
+	fund := args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", rec})
 	if err := b.run(fund...); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +321,7 @@ func TestFundRecordsThenSendsAndRefusesASecondRun(t *testing.T) {
 func TestFundPassesItsFlagsOn(t *testing.T) {
 	fund := func(b *bench, more ...string) error {
 		return b.run(args([]string{"fund"}, b.contract(), b.as(b.payer),
-			[]string{"-amount", "1", "-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")}, more)...)
+			[]string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")}, more)...)
 	}
 	b := newBench(t)
 	if err := fund(b, "-change", b.payee); err != nil {
@@ -575,7 +578,7 @@ func TestFundRefusesAnInputThatIsNotTheCallersOwn(t *testing.T) {
 		b := newBench(t)
 		rec := filepath.Join(b.dir, "fund.json")
 		input := change(b)
-		err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", input, "-record", rec})...)
+		err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", input, "-record", rec})...)
 		if err == nil || !strings.Contains(err.Error(), "-inputs") || len(b.node.sent) != 0 {
 			t.Errorf("%s: got %v and %d broadcasts, want a refusal of -inputs and none", name, err, len(b.node.sent))
 		}
@@ -608,7 +611,7 @@ func TestFundRefusesAnInputNamedTwiceOrACoinbaseBelowMaturity(t *testing.T) {
 			c.change(b)
 		}
 		rec := filepath.Join(b.dir, "fund.json")
-		err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", c.inputs, "-record", rec})...)
+		err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", c.inputs, "-record", rec})...)
 		if err == nil || !strings.Contains(err.Error(), "-inputs") || !strings.Contains(err.Error(), c.want) || len(b.node.sent) != 0 {
 			t.Errorf("%s: got %v and %d broadcasts, want a refusal of -inputs that says %q and none", name, err, len(b.node.sent), c.want)
 		}
@@ -619,7 +622,7 @@ func TestFundRefusesAnInputNamedTwiceOrACoinbaseBelowMaturity(t *testing.T) {
 
 	b := newBench(t)
 	b.node.outs[coin].Coinbase, b.node.outs[coin].Confirmations = true, types.Regtest.CoinbaseMaturity
-	if err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")})...); err != nil {
+	if err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")})...); err != nil {
 		t.Errorf("a coinbase at maturity: got %v, want the funding sent", err)
 	}
 }
@@ -646,13 +649,13 @@ func TestNoRefusalOfTheArgumentsPrintsAValue(t *testing.T) {
 		want string
 	}{
 		"as the lock height":    {args([]string{"script"}, with("-lock-height")), "-lock-height"},
-		"as the depth":          {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-depth", value, "-outpoint", contract}), "-depth"},
+		"as the depth":          {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-depth", value, "-outpoint", contract}), "-depth"},
 		"as the amount":         {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", value, "-outpoint", contract}), "-amount"},
-		"as the outpoint":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", value}), "-outpoint"},
-		"as an input":           {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", value, "-record", filepath.Join(b.dir, "r.json")}), "-inputs"},
+		"as the outpoint":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", value}), "-outpoint"},
+		"as an input":           {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", value, "-record", filepath.Join(b.dir, "r.json")}), "-inputs"},
 		"as an argument":        {args([]string{"script"}, b.contract(), []string{value}), "unexpected argument"},
 		"as the name of a flag": {args([]string{"script"}, b.contract(), []string{"-" + value}), "flag provided but not defined"},
-		"as the secret file": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-to", b.payer,
+		"as the secret file": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 			"-inclusion", "6", "-secret-file", value, "-record", filepath.Join(b.dir, "r.json")}), "-secret-file"},
 		"as the command":            {[]string{value}, "unknown command"},
 		"where a flag has no value": {args([]string{"script"}, b.contract()[:9]), "-lock-height"},
@@ -677,10 +680,10 @@ func TestNoRefusalOfTheArgumentsPrintsAValue(t *testing.T) {
 // steps runs each step that sends a transaction, under the record rec.
 var steps = map[string]func(b *bench, rec string, more ...string) error{
 	"fund": func(b *bench, rec string, more ...string) error {
-		return b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", coin, "-record", rec}, more)...)
+		return b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", rec}, more)...)
 	},
 	"claim": func(b *bench, rec string, more ...string) error {
-		return b.run(args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-to", b.payer,
+		return b.run(args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 			"-inclusion", "6", "-secret-file", b.file("secret", hex.EncodeToString(b.secret[:]), 0o600), "-record", rec}, more)...)
 	},
 	"refund": func(b *bench, rec string, more ...string) error {
@@ -781,7 +784,7 @@ func TestClaimHeldBackAfterTheRecordSaysNothingWasSent(t *testing.T) {
 	b := newBench(t)
 	b.node.later = benchTip + 1 // one block inside the depth and the inclusion
 	rec := filepath.Join(b.dir, "claim.json")
-	err := b.run(args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-to", b.payer,
+	err := b.run(args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 		"-inclusion", "6", "-secret-file", b.file("secret", hex.EncodeToString(b.secret[:]), 0o600), "-record", rec})...)
 	if !errors.Is(err, htlc.ErrLockTooNear) || len(b.node.sent) != 0 {
 		t.Fatalf("got %v and %d broadcasts, want htlc.ErrLockTooNear and none", err, len(b.node.sent))
@@ -813,7 +816,7 @@ func TestClaimReadsTheSecretFromAFileOfItsOwner(t *testing.T) {
 	rec := filepath.Join(b.dir, "claim.json")
 	claim := func(secretFile, record string, more ...string) []string {
 		return args([]string{"claim"}, b.contract(), b.as(b.payee),
-			[]string{"-amount", "1", "-outpoint", contract, "-to", b.payer, "-inclusion", "6", "-secret-file", secretFile, "-record", record}, more)
+			[]string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer, "-inclusion", "6", "-secret-file", secretFile, "-record", record}, more)
 	}
 	if err := b.run(claim(b.file("secret", digits+"\n", 0o600), rec)...); err != nil {
 		t.Fatal(err)
@@ -878,7 +881,7 @@ func TestAuditRequiresBlocksToLock(t *testing.T) {
 		"-blocks-to-lock 0":  {"-blocks-to-lock", "0"},
 		"-blocks-to-lock -1": {"-blocks-to-lock", "-1"},
 	} {
-		err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract}, extra)...)
+		err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract}, extra)...)
 		if !errors.Is(err, htlc.ErrLockTooNear) || !strings.Contains(err.Error(), "-blocks-to-lock") || len(b.dialed) != 0 || b.stdout.Len() != 0 {
 			t.Errorf("%s: got %v after dialing %v, want htlc.ErrLockTooNear naming -blocks-to-lock before the node", name, err, b.dialed)
 		}
@@ -887,20 +890,20 @@ func TestAuditRequiresBlocksToLock(t *testing.T) {
 
 func TestAuditRefundAndSecretCallTheLibrary(t *testing.T) {
 	b := newBench(t)
-	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-blocks-to-lock", "36"})...); err != nil {
+	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-blocks-to-lock", "36"})...); err != nil {
 		t.Fatal(err)
 	}
 	if want := fmt.Sprintf("%s holds %d shors with 30 confirmations at tip %d, 36 blocks below the lock height\n", contract, benchAmount, benchTip); b.stdout.String() != want {
 		t.Errorf("audit printed %q, want %q", b.stdout.String(), want)
 	}
-	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-blocks-to-lock", "37"})...); !errors.Is(err, htlc.ErrLockTooNear) {
+	if err := b.run(args([]string{"audit"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-blocks-to-lock", "37"})...); !errors.Is(err, htlc.ErrLockTooNear) {
 		t.Errorf("audit with one block more asked than left: got %v, want htlc.ErrLockTooNear", err)
 	}
-	if err := b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1.00000001", "-outpoint", contract})...); !errors.Is(err, htlc.ErrFundedOutput) {
+	if err := b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1.00000001", "-line-30-shors", benchLine30, "-outpoint", contract})...); !errors.Is(err, htlc.ErrFundedOutput) {
 		t.Errorf("audit for one shor more than the output holds: got %v, want htlc.ErrFundedOutput", err)
 	}
 
-	if err := b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-depth", "31"})...); !errors.Is(err, htlc.ErrShallow) {
+	if err := b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-depth", "31"})...); !errors.Is(err, htlc.ErrShallow) {
 		t.Errorf("audit at a depth of 31 with 30 confirmations: got %v, want htlc.ErrShallow", err)
 	}
 
@@ -979,17 +982,17 @@ func TestArgumentsAreRefusedBeforeAnythingIsOpened(t *testing.T) {
 		"a key hash of 31 bytes":       {args([]string{"script"}, with("-payee-key-hash", strings.Repeat("ab", 31))), "-payee-key-hash"},
 		"a lock height of zero":        {args([]string{"script"}, with("-lock-height", "0")), "lock height"},
 		"a lock height past uint32":    {args([]string{"script"}, with("-lock-height", "4294967297")), "lock height"}, // its low 32 bits are the lock height 1
-		"a depth past the range":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-depth", "9223372036854775808", "-outpoint", contract}), "-depth: want a whole number in range"},
+		"a depth past the range":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-depth", "9223372036854775808", "-outpoint", contract}), "-depth: want a whole number in range"},
 		"an amount that is no decimal": {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "one", "-outpoint", contract}), "-amount"},
-		"an outpoint without an index": {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", "7a7a"}), "outpoint"},
-		"no record for a fund":         {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", coin}), "-record: name a new file"},
-		"an empty record for a fund":   {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-inputs", coin, "-record", ""}), "-record: name a new file"},
-		"no record for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-to", b.payer,
+		"an outpoint without an index": {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", "7a7a"}), "outpoint"},
+		"no record for a fund":         {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin}), "-record: name a new file"},
+		"an empty record for a fund":   {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", ""}), "-record: name a new file"},
+		"no record for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 			"-inclusion", "6", "-secret-file", b.file("held-secret", hex.EncodeToString(b.secret[:]), 0o600)}), "-record: name a new file"},
 		"no record for a refund": {args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-outpoint", contract, "-to", b.payee}), "-record: name a new file"},
-		"no secret file for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-to", b.payer,
+		"no secret file for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 			"-inclusion", "6", "-record", filepath.Join(b.dir, "r.json")}), "-secret-file: name the file"},
-		"an empty secret file for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract, "-to", b.payer,
+		"an empty secret file for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 			"-inclusion", "6", "-secret-file", "", "-record", filepath.Join(b.dir, "r.json")}), "-secret-file: name the file"},
 		"no keystore":               {args([]string{"key-hash"}, []string{"-address", b.payee}), "-keystore"},
 		"a flag of another command": {args([]string{"script"}, b.contract(), []string{"-record", "r"}), "flag provided but not defined"},
@@ -1017,7 +1020,7 @@ func TestArgumentsAreRefusedBeforeAnythingIsOpened(t *testing.T) {
 	b.environment["SOQ_KEYSTORE_PASSPHRASE"] = passphrase
 	b.environment["SOQ_RPC_URL"] = "http://127.0.0.1:1"
 	b.environment["SOQ_RPC_USER"], b.environment["SOQ_RPC_PASSWORD"] = "the-user", "the-password"
-	_ = b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-outpoint", contract})...)
+	_ = b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract})...)
 	if len(b.dialed) != 1 || b.dialed[0] != "regtest http://127.0.0.1:1" {
 		t.Errorf("dialed %v, want the address of SOQ_RPC_URL", b.dialed)
 	}
@@ -1034,7 +1037,7 @@ func TestEveryCommandPassesOnARefusal(t *testing.T) {
 	held := b.file("held.json", "{}", 0o600)
 	fresh := func() string { return filepath.Join(b.dir, "fresh.json") }
 	bad := []string{"-network", "regtest", "-hash", "00", "-payee-key-hash", "00", "-payer-key-hash", "00", "-lock-height", "1"}
-	terms := []string{"-amount", "1"}
+	terms := []string{"-amount", "1", "-line-30-shors", benchLine30}
 	at := []string{"-outpoint", contract}
 	nowhere := []string{"-outpoint", "7a7a"}
 	pay := func(record string) []string { return []string{"-to", b.payee, "-record", record} }
@@ -1098,5 +1101,32 @@ func TestDialHoldsTheClientToTheNetwork(t *testing.T) {
 	remote, _ := dial("http://node.example:33389", "user", "password", types.Stagenet).(*rpc.Client)
 	if _, err := remote.GetBlockchainInfo(context.Background()); !errors.Is(err, rpc.ErrRemoteNode) {
 		t.Errorf("a node on another machine: got %v, want rpc.ErrRemoteNode", err)
+	}
+}
+
+// The two value lines reach the terms: with neither, one SOQ waits 288
+// confirmations; under -line-30-shors it waits 30, under -line-120-shors
+// alone 120, and lines out of order are refused.
+func TestTheValueLineFlagsSetTheDepth(t *testing.T) {
+	b := newBench(t)
+	audit := func(lines ...string) error {
+		return b.run(args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee),
+			[]string{"-amount", "1", "-outpoint", contract}, lines)...)
+	}
+	if err := audit(); !errors.Is(err, htlc.ErrShallow) || !strings.Contains(err.Error(), "want 288") {
+		t.Errorf("no lines at 30 confirmations: got %v, want htlc.ErrShallow at 288", err)
+	}
+	if err := audit("-line-30-shors", "100000000"); err != nil {
+		t.Errorf("one SOQ at a line of one SOQ: %v", err)
+	}
+	if err := audit("-line-120-shors", "100000000"); !errors.Is(err, htlc.ErrShallow) || !strings.Contains(err.Error(), "want 120") {
+		t.Errorf("one SOQ under -line-120-shors alone: got %v, want htlc.ErrShallow at 120", err)
+	}
+	b.node.outs[contract].Confirmations = 120
+	if err := audit("-line-120-shors", "100000000"); err != nil {
+		t.Errorf("one SOQ under -line-120-shors alone at 120 confirmations: %v", err)
+	}
+	if err := audit("-line-30-shors", "100000001", "-line-120-shors", "100000000"); !errors.Is(err, htlc.ErrDepth) {
+		t.Errorf("a first line above the second: got %v, want htlc.ErrDepth", err)
 	}
 }

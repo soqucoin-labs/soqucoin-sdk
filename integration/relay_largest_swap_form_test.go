@@ -87,7 +87,7 @@ func TestLargestRelayedFormOfASwapSpendIsRelayedAndMined(t *testing.T) {
 			var spend *tx.Transaction
 			var err error
 			if c.name == "claim" {
-				s.peer.mine(s.hot, int(htlc.MinDepth(terms.Amount))-1)
+				s.peer.mine(s.hot, int(htlc.MinDepth(terms.Amount, terms.Line30, terms.Line120))-1)
 				s.level(t)
 				spend, err = htlc.BuildClaim(terms.Params, funded, secret, dest, types.RecommendedFeeRate, s.all, s.payee)
 			} else {

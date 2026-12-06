@@ -119,6 +119,9 @@ const (
 	testTip        = 1_000
 	testActivation = testTip - 30 // the depth of testFundedValue below the tip
 	testDepth      = 30
+	// The bench's value lines: testFundedValue waits 30 confirmations.
+	testLine30  = 100 * types.ShorsPerSOQ
+	testLine120 = 10_000 * types.ShorsPerSOQ
 )
 
 // bench is the fixture of spend_test.go on a node whose tip is exactly the
@@ -139,7 +142,7 @@ func newBench(t *testing.T) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &bench{world: w, signer: &counting{inner: w.m}, terms: Terms{Params: w.p, Amount: testFundedValue}}
+	b := &bench{world: w, signer: &counting{inner: w.m}, terms: Terms{Params: w.p, Amount: testFundedValue, Line30: testLine30, Line120: testLine120}}
 	b.node = &replies{
 		info: rpc.BlockchainInfo{
 			Chain: types.Mainnet.ChainID, Blocks: testTip, Headers: testTip, BestBlockHash: "tip",
@@ -190,16 +193,27 @@ func sameOutput(a, b types.UTXO) bool {
 }
 
 func TestMinDepthAtTheAmountLines(t *testing.T) {
-	for _, c := range []struct{ amount, want int64 }{
-		{1, 30},
-		{100 * types.ShorsPerSOQ, 30},
-		{100*types.ShorsPerSOQ + 1, 120},
-		{10_000 * types.ShorsPerSOQ, 120},
-		{10_000*types.ShorsPerSOQ + 1, 288},
-		{tx.MaxMoney, 288},
+	for _, c := range []struct{ amount, line30, line120, want int64 }{
+		{1, testLine30, testLine120, 30},
+		{testLine30, testLine30, testLine120, 30},
+		{testLine30 + 1, testLine30, testLine120, 120},
+		{testLine120, testLine30, testLine120, 120},
+		{testLine120 + 1, testLine30, testLine120, 288},
+		{tx.MaxMoney, testLine30, testLine120, 288},
+		{1, 0, 0, 288},
+		{tx.MaxMoney, tx.MaxMoney, tx.MaxMoney, 30},
+		{testLine30, testLine30, 0, 30},
+		{testLine30 + 1, testLine30, 0, 288},
+		{testLine30, 0, testLine30, 120},
+		{testLine30 + 1, 0, testLine30, 288},
+		{testLine30, testLine30, testLine30, 30},
+		// Lines Terms refuses give 288 for every amount.
+		{1, -1, testLine120, 288},
+		{1, testLine30, -1, 288},
+		{1, testLine120 + 1, testLine120, 288},
 	} {
-		if got := MinDepth(c.amount); got != c.want {
-			t.Errorf("MinDepth(%d) = %d, want %d", c.amount, got, c.want)
+		if got := MinDepth(c.amount, c.line30, c.line120); got != c.want {
+			t.Errorf("MinDepth(%d, %d, %d) = %d, want %d", c.amount, c.line30, c.line120, got, c.want)
 		}
 	}
 }
