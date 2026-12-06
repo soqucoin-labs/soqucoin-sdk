@@ -1959,8 +1959,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAuditReturnsTheOutputAsTheNodeHoldsIt",
-      "find": "\tout, err := node.GetTxOut(ctx, txid, vout, true)",
-      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, false)",
+      "find": "vout, blocksToLock, true)",
+      "replace": "vout, blocksToLock, false)",
       "why": "With the mempool left out, an output that a transaction in the mempool already spends passes the audit, and a claim built on it shows the secret for an output that is being taken."
     },
     {
@@ -2049,8 +2049,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimRefusesBeforeTheSignerIsAsked",
-      "find": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion)",
-      "replace": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, inclusion)",
+      "find": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true)",
+      "replace": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, inclusion, true)",
       "why": "A claim shows the secret. It must lie the depth below the lock height, or the refund, valid from that height, can take the output after the secret is public."
     },
     {
@@ -2688,8 +2688,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
-      "replace": "vout, depth+inclusion); false && err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "find": "vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "replace": "vout, depth+inclusion, true); false && err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
       "why": "The signer and the record are not bounded in time. A claim sent on the tip read before them can reach the network at or past the lock height, where the refund is valid and the secret is public."
     },
     {
@@ -2697,8 +2697,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
-      "replace": "vout, depth+inclusion-1); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "find": "vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "replace": "vout, depth+inclusion-1, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
       "why": "The second read holds the claim to the same margin as the first. One block late, a claim goes out with one block fewer than the depth between it and the lock height."
     },
     {
@@ -2706,8 +2706,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
-      "replace": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n",
+      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
+      "replace": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n",
       "why": "The record is the last step that takes time. A second read made before it does not see a tip that moves while the record is written."
     },
     {
@@ -2742,8 +2742,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAnOutpointIdIsSixtyFourHexadecimalDigitsWhereverAnOutputIsRead",
-      "find": "\tif err := outpointID(txid); err != nil {\n\t\treturn nil, err\n\t}\n\tout, err := node.GetTxOut(ctx, txid, vout, true)",
-      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, true)",
+      "find": "\tif err := outpointID(txid); err != nil {\n\t\treturn nil, err\n\t}\n\tout, err := node.GetTxOut(ctx, txid, vout, mempool)",
+      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, mempool)",
       "why": "A node reads 0x before an id and characters after it as the id alone. Audit then passes and returns an id the builders and FindSecret refuse."
     },
     {
@@ -2850,8 +2850,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimRefusesBeforeTheSignerIsAsked",
-      "find": "\tfunded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion)",
-      "replace": "\tfunded, err := audit(ctx, node, party.Network, terms, MinDepth(terms.Amount), script, txid, vout, depth+inclusion)",
+      "find": "\tfunded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true)",
+      "replace": "\tfunded, err := audit(ctx, node, party.Network, terms, MinDepth(terms.Amount, terms.Line30, terms.Line120), script, txid, vout, depth+inclusion, true)",
       "why": "A party that agreed a depth above the floor shows the secret only on a funding that deep. Audited at the floor, the claim goes out on a shallower one."
     },
     {
@@ -3075,8 +3075,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
-      "replace": "\tif record != nil {\n\t\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t\t}\n\t\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t\t}\n\t}\n",
+      "find": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
+      "replace": "\tif record != nil {\n\t\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t\t}\n\t\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t\t}\n\t}\n",
       "why": "The signer is not bounded in time either. A caller that sets no record gets the second read all the same."
     },
     {
@@ -5380,7 +5380,7 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {",
+      "find": "if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {",
       "replace": "if info, err := chain(ctx, node, party.Network); err != nil || int64(terms.Params.LockHeight)-info.Blocks < depth+inclusion {",
       "why": "The second read reads the output again, beside the tip."
     },
@@ -5389,7 +5389,7 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAPayeeWithAPublicSecretSendsInsideTheMargin",
-      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64)",
+      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)",
       "replace": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth)",
       "why": "ClaimPublicSecret has no margin."
     },
@@ -5398,9 +5398,18 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimPublicSecretRefusesBeforeTheSignerIsAsked",
-      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64)",
-      "replace": "audit(ctx, node, party.Network, terms, min(depth, 1), script, txid, vout, math.MinInt64)",
+      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)",
+      "replace": "audit(ctx, node, party.Network, terms, min(depth, 1), script, txid, vout, math.MinInt64, false)",
       "why": "ClaimPublicSecret keeps the depth of the terms."
+    },
+    {
+      "id": "htlc-claim-public-secret-reads-the-mempool",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsOverAWaitingRefund",
+      "find": "vout, math.MinInt64, false)",
+      "replace": "vout, math.MinInt64, true)",
+      "why": "ClaimPublicSecret reads the output from the blocks alone, so a refund waiting in the mempool does not stop it."
     }
   ]
 }

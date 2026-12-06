@@ -622,7 +622,7 @@ Signing and recording take time. `Claim` runs the audit again once your `Record`
 
 ### Claim with a public secret
 
-Does the other chain already show your secret, or does a mempool hold a claim that shows it? Then you have nothing to keep private. Your claim has to be mined before the payer's refund. Call `htlc.ClaimPublicSecret`, or `soq-htlc claim -secret-public`. It makes every check of `Claim` but the margin, and sends while the output is unspent: inside the margin, at the lock height and past it. You state the fact it can't check. A secret that no chain shows yet goes public at a tip from which the refund can win. You may also send a claim's recorded bytes with the node's `sendrawtransaction`.
+Does the other chain already show your secret, or does a mempool hold a claim that shows it? Then you have nothing to keep private. Your claim has to be mined before the payer's refund. Call `htlc.ClaimPublicSecret`, or `soq-htlc claim -secret-public`. It makes every check of `Claim` but the margin, and sends while the output is unspent: inside the margin, at the lock height and past it. A refund that waits in the mempool doesn't stop it. The refund signals replacement, so a claim at a higher rate replaces it at a node. The claim has to pay the refund's fee and 10 shors a virtual byte of its own size. A claim of `htlc.MinAmount` can't pay that and keep 0.01 SOQ. You state the fact it can't check. A secret that no chain shows yet goes public at a tip from which the refund can win. You may also send a claim's recorded bytes with the node's `sendrawtransaction`.
 
 ### Raise a waiting claim or refund
 

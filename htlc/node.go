@@ -320,11 +320,11 @@ func outpointID(txid string) error {
 // asked for the output (ErrOutpoint), an absent or spent output
 // (ErrNotFunded) and one whose script is not want, the contract's 34 bytes
 // (ErrFundedOutput).
-func output(ctx context.Context, node Node, want []byte, txid string, vout uint32) (*rpc.TxOut, error) {
+func output(ctx context.Context, node Node, want []byte, txid string, vout uint32, mempool bool) (*rpc.TxOut, error) {
 	if err := outpointID(txid); err != nil {
 		return nil, err
 	}
-	out, err := node.GetTxOut(ctx, txid, vout, true)
+	out, err := node.GetTxOut(ctx, txid, vout, mempool)
 	if err != nil {
 		return nil, err
 	}
@@ -469,10 +469,10 @@ func Audit(ctx context.Context, node Node, party Party, terms Terms, txid string
 	if err != nil {
 		return Funded{}, err
 	}
-	return audit(ctx, node, party.Network, terms, depth, script, txid, vout, blocksToLock)
+	return audit(ctx, node, party.Network, terms, depth, script, txid, vout, blocksToLock, true)
 }
 
-func audit(ctx context.Context, node Node, network types.Network, terms Terms, depth int64, script []byte, txid string, vout uint32, blocksToLock int64) (Funded, error) {
+func audit(ctx context.Context, node Node, network types.Network, terms Terms, depth int64, script []byte, txid string, vout uint32, blocksToLock int64, mempool bool) (Funded, error) {
 	info, err := chain(ctx, node, network)
 	if err != nil {
 		return Funded{}, err
@@ -480,7 +480,7 @@ func audit(ctx context.Context, node Node, network types.Network, terms Terms, d
 	if err := active(info, depth); err != nil {
 		return Funded{}, err
 	}
-	out, err := output(ctx, node, script, txid, vout)
+	out, err := output(ctx, node, script, txid, vout, mempool)
 	if err != nil {
 		return Funded{}, err
 	}
@@ -564,7 +564,7 @@ func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string
 	if inclusion < 1 || inclusion > math.MaxInt64-depth {
 		return nil, fmt.Errorf("%w: inclusion of %d blocks, want 1 or more and a sum with the depth that int64 holds", ErrLockTooNear, inclusion)
 	}
-	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion)
+	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +579,7 @@ func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string
 	if err := keep(t, record); err != nil {
 		return t, err
 	}
-	if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {
+	if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {
 		if errors.Is(err, ErrLockTooNear) {
 			return t, fmt.Errorf("%w, at the second audit after the record; nothing was sent", err)
 		}
@@ -599,7 +599,11 @@ func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string
 // Every check of Claim but the margin comes before the signer is asked: the
 // party, the preimage, the destination, the terms, the node's chain and
 // synchronisation, the activation rules, and the output unspent in a block
-// and in the mempool (ErrNotFunded), of the script, the value and the depth.
+// (ErrNotFunded), of the script, the value and the depth. A spend the mempool
+// holds does not stop it: the payer's refund signals replacement, so a claim
+// that pays more than the refund and 10 shors a virtual byte of its own size,
+// at a higher rate, replaces it at a node. A claim that pays less is refused by
+// the node, and the error is returned.
 // There is no second audit: the secret is public, so a send after the tip
 // moves shows nothing new, and a node refuses a claim of a spent output.
 // The fee is the rate of s, the node's estimate at none; Raise raises it.
@@ -612,8 +616,10 @@ func ClaimPublicSecret(ctx context.Context, node Node, party Party, terms Terms,
 	if err != nil {
 		return nil, err
 	}
-	// No margin: math.MinInt64 blocks before the lock height is no bound.
-	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64)
+	// No margin: math.MinInt64 blocks before the lock height is no bound. The
+	// output is read from the blocks alone: a refund that waits in the mempool
+	// signals replacement, and the claim may replace it.
+	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)
 	if err != nil {
 		return nil, err
 	}
@@ -677,7 +683,7 @@ func Refund(ctx context.Context, node Node, party Party, p Params, txid string, 
 	if info.Blocks < int64(p.LockHeight) {
 		return nil, fmt.Errorf("%w: tip %d, lock height %d", ErrBeforeLockHeight, info.Blocks, p.LockHeight)
 	}
-	out, err := output(ctx, node, script, txid, vout)
+	out, err := output(ctx, node, script, txid, vout, true)
 	if err != nil {
 		return nil, err
 	}
