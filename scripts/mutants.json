@@ -5538,13 +5538,31 @@
       "why": "A floor priced over a transaction that does not spend the output says nothing of what the node asks of the claim."
     },
     {
-      "id": "htlc-public-secret-claim-reads-no-bounds",
+      "id": "htlc-raise-signs-a-child-of-a-negative-fee",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseSignsNoChildOfANegativeFee",
+      "find": "if fee < 1 {",
+      "replace": "if fee < -tx.MaxMoney {",
+      "why": "A child of a fee below one shor pays nothing the claim does not: a waiting child lowered by a negative delta leaves the claim alone paying the rate."
+    },
+    {
+      "id": "soq-htlc-waiting-read-error-prints-the-path",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "fmt.Errorf(\"-waiting: %w\", withoutPath(err))",
+      "replace": "fmt.Errorf(\"-waiting: %w\", err)",
+      "why": "A value given as the -waiting path, a secret named by mistake, is printed in the error of the read."
+    },
+    {
+      "id": "htlc-public-secret-claim-reads-no-least-size",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAPayeeWithAPublicSecretSendsOverAWaitingRefund",
-      "find": "node.MempoolSpender(ctx, txid, vout, leastSpendVSize, LargestClaimVSize)",
-      "replace": "node.MempoolSpender(ctx, txid, vout, 0, LargestClaimVSize)",
-      "why": "The bounds hold the scan of the mempool to transactions of a contract spend's size: every other entry costs a getrawtransaction."
+      "find": "node.MempoolSpender(ctx, txid, vout, leastSpendVSize)",
+      "replace": "node.MempoolSpender(ctx, txid, vout, 0)",
+      "why": "The least size passes over the entries too small to spend the contract output: every entry read costs a getrawtransaction."
     },
     {
       "id": "htlc-replacement-floor-drops-the-rate-term",
@@ -5565,13 +5583,13 @@
       "why": "A waiting rate above every ceiling has no floor a spend can pay, and its product with the size can leave int64."
     },
     {
-      "id": "rpc-mempool-spender-reads-entries-with-parents",
+      "id": "rpc-mempool-spender-reads-entries-below-the-least-size",
       "file": "rpc/client.go",
       "package": "./rpc",
       "test": "TestMempoolSpenderReadsOnlyTheEntriesThatCanSpendTheOutput",
-      "find": "entry.Size > maxSize || len(depends) > 0 {",
-      "replace": "entry.Size > maxSize || len(depends) < 0 {",
-      "why": "A transaction with a parent in the mempool does not spend an output a block holds; asking for it costs a call per entry."
+      "find": "if entry.Size < minSize {",
+      "replace": "if entry.Size < 0 {",
+      "why": "An entry smaller than any spend of the output cannot be its spend; asking for it costs a call per entry."
     },
     {
       "id": "rpc-mempool-spender-stops-at-a-departed-entry",
