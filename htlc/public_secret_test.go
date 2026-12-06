@@ -88,11 +88,13 @@ func TestAPayeeWithAPublicSecretSendsOverAWaitingRefund(t *testing.T) {
 		rate    int64 // the refund's
 		largest bool  // the node holds the refund in its largest relayed form
 		asked   int64 // the claim's; zero takes the estimate
+		held    int64 // the size and fee the node holds the refund at, when set
 	}{
-		{"a refund at the recommended rate, the claim at no rate", types.RecommendedFeeRate, false, 0},
-		{"the same, the refund held in its largest form", types.RecommendedFeeRate, true, 0},
-		{"a refund at 5,000, the claim asked at 1,000", 5_000, false, testFeeRate},
-		{"a refund at 50,000, the claim at no rate", 50_000, false, 0},
+		{"a refund at the recommended rate, the claim at no rate", types.RecommendedFeeRate, false, 0, 0},
+		{"the same, the refund held in its largest form", types.RecommendedFeeRate, true, 0, 0},
+		{"a refund at 5,000, the claim asked at 1,000", 5_000, false, testFeeRate, 0},
+		{"a refund at 50,000, the claim at no rate", 50_000, false, 0, 0},
+		{"a refund of further inputs, 3,000 virtual bytes at 2,000, the claim at no rate", types.RecommendedFeeRate, false, 0, 3_000},
 	} {
 		b := newBench(t)
 		b.node.info.Blocks, b.node.info.Headers = testLockHeight+1, testLockHeight+1
@@ -103,6 +105,11 @@ func TestAPayeeWithAPublicSecretSendsOverAWaitingRefund(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.node.spender = held(refund, testFundedValue-refund.Outputs[0].Value, c.largest)
+		if c.held > 0 {
+			e := &b.node.spender.Entry
+			e.Size, e.DescendantSize = c.held, c.held
+			e.Fee, e.ModifiedFee, e.DescendantFees = 2_000*c.held, 2_000*c.held, 2_000*c.held
+		}
 		claim, err := ClaimPublicSecret(ctx, b.node, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, b.preimage,
 			Spend{PayToAddress: b.payee.addr, FeeRate: c.asked}, b.keep)
 		if err != nil {
@@ -123,8 +130,8 @@ func TestAPayeeWithAPublicSecretSendsOverAWaitingRefund(t *testing.T) {
 		if len(b.node.withMempool) != 2 || b.node.withMempool[0] || !b.node.withMempool[1] {
 			t.Errorf("%s: the output was read with the mempool %v, want from the blocks alone, then with the mempool", c.name, b.node.withMempool)
 		}
-		if b.node.spenderBounds != [2]int64{leastSpendVSize, LargestClaimVSize} {
-			t.Errorf("%s: the waiting spend was read between %v virtual bytes, want %d to %d", c.name, b.node.spenderBounds, leastSpendVSize, LargestClaimVSize)
+		if b.node.spenderLeast != leastSpendVSize {
+			t.Errorf("%s: the waiting spend was read from %d virtual bytes, want %d", c.name, b.node.spenderLeast, leastSpendVSize)
 		}
 	}
 

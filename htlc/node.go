@@ -31,7 +31,7 @@ type Node interface {
 	GetBlock(ctx context.Context, hash string, verbosity int) (json.RawMessage, error)
 	FeeRateShorsPerVB(ctx context.Context, confTarget int) (rpc.FeeEstimate, error)
 	GetMempoolEntry(ctx context.Context, txid string) (*rpc.MempoolEntry, error)
-	MempoolSpender(ctx context.Context, txid string, vout uint32, minSize, maxSize int64) (*rpc.MempoolSpend, error)
+	MempoolSpender(ctx context.Context, txid string, vout uint32, minSize int64) (*rpc.MempoolSpend, error)
 }
 
 // Party is the caller of a function of this file: its network, its signer,
@@ -668,7 +668,7 @@ func waitingSpend(ctx context.Context, node Node, txid string, vout uint32) (*rp
 	if err != nil || out != nil {
 		return nil, err
 	}
-	w, err := node.MempoolSpender(ctx, txid, vout, leastSpendVSize, LargestClaimVSize)
+	w, err := node.MempoolSpender(ctx, txid, vout, leastSpendVSize)
 	if err != nil {
 		return nil, err
 	}

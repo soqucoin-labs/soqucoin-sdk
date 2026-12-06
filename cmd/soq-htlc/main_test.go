@@ -56,7 +56,7 @@ func (r *replies) FeeRateShorsPerVB(context.Context, int) (rpc.FeeEstimate, erro
 }
 
 // MempoolSpender answers spender, the spend the mempool holds.
-func (r *replies) MempoolSpender(context.Context, string, uint32, int64, int64) (*rpc.MempoolSpend, error) {
+func (r *replies) MempoolSpender(context.Context, string, uint32, int64) (*rpc.MempoolSpend, error) {
 	r.calls++
 	return r.spender, nil
 }

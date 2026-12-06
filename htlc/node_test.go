@@ -58,10 +58,10 @@ type replies struct {
 	estimateErr error
 	targets     []int
 
-	// spender answers MempoolSpender, and spenderBounds keeps the sizes
-	// asked.
-	spender       *rpc.MempoolSpend
-	spenderBounds [2]int64
+	// spender answers MempoolSpender, and spenderLeast keeps the least
+	// size asked.
+	spender      *rpc.MempoolSpend
+	spenderLeast int64
 
 	// entries answers GetMempoolEntry by transaction id; an id it does not
 	// hold is not in the mempool.
@@ -70,10 +70,10 @@ type replies struct {
 }
 
 // MempoolSpender answers spender, the spend of the output the mempool holds,
-// and keeps the bounds asked.
-func (r *replies) MempoolSpender(_ context.Context, _ string, _ uint32, minSize, maxSize int64) (*rpc.MempoolSpend, error) {
+// and keeps the least size asked.
+func (r *replies) MempoolSpender(_ context.Context, _ string, _ uint32, minSize int64) (*rpc.MempoolSpend, error) {
 	r.calls++
-	r.spenderBounds = [2]int64{minSize, maxSize}
+	r.spenderLeast = minSize
 	if r.spender == nil {
 		return nil, nil
 	}

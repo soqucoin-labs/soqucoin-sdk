@@ -447,7 +447,7 @@ func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntr
 	if err != nil {
 		return nil, fmt.Errorf("getmempoolentry: %w", err)
 	}
-	e, _, err := parseMempoolEntry(result)
+	e, err := parseMempoolEntry(result)
 	if err != nil {
 		return nil, fmt.Errorf("parse getmempoolentry: %w", err)
 	}
@@ -455,8 +455,8 @@ func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntr
 }
 
 // parseMempoolEntry reads one entry as getmempoolentry and getrawmempool
-// print it, and the ids of its parents in the mempool ("depends").
-func parseMempoolEntry(result json.RawMessage) (*MempoolEntry, []string, error) {
+// print it.
+func parseMempoolEntry(result json.RawMessage) (*MempoolEntry, error) {
 	var raw struct {
 		Size            *int64      `json:"size"`
 		Fee             json.Number `json:"fee"`
@@ -464,17 +464,16 @@ func parseMempoolEntry(result json.RawMessage) (*MempoolEntry, []string, error) 
 		DescendantCount *int64      `json:"descendantcount"`
 		DescendantSize  *int64      `json:"descendantsize"`
 		DescendantFees  *int64      `json:"descendantfees"`
-		Depends         []string    `json:"depends"`
 	}
 	if err := json.Unmarshal(result, &raw); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if raw.Size == nil || raw.DescendantCount == nil || raw.DescendantSize == nil || raw.DescendantFees == nil {
-		return nil, nil, fmt.Errorf("%w: a size, count or fee is missing", types.ErrAmountFormat)
+		return nil, fmt.Errorf("%w: a size, count or fee is missing", types.ErrAmountFormat)
 	}
 	fee, err := types.ParseSOQ(raw.Fee.String())
 	if err != nil {
-		return nil, nil, fmt.Errorf("fee: %w", err)
+		return nil, fmt.Errorf("fee: %w", err)
 	}
 	// prioritisetransaction can take a delta below zero, and the node prints
 	// fee + delta without a floor.
@@ -484,10 +483,10 @@ func parseMempoolEntry(result json.RawMessage) (*MempoolEntry, []string, error) 
 		modified = -modified
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("modifiedfee: %w", err)
+		return nil, fmt.Errorf("modifiedfee: %w", err)
 	}
 	return &MempoolEntry{Size: *raw.Size, Fee: fee, ModifiedFee: modified,
-		DescendantCount: *raw.DescendantCount, DescendantSize: *raw.DescendantSize, DescendantFees: *raw.DescendantFees}, raw.Depends, nil
+		DescendantCount: *raw.DescendantCount, DescendantSize: *raw.DescendantSize, DescendantFees: *raw.DescendantFees}, nil
 }
 
 // MempoolSpend is a transaction of the node's mempool that spends an output:
@@ -502,10 +501,12 @@ type MempoolSpend struct {
 // txid:vout, an output a block holds, or nil when no transaction it reads
 // spends it. The node keeps no index of the outputs its mempool spends, so
 // MempoolSpender reads every entry of getrawmempool and asks
-// getrawtransaction only for those of a virtual size from minSize to maxSize
-// with no parent in the mempool, in the order of their ids. An entry that
-// leaves the mempool between the two reads is passed over.
-func (c *Client) MempoolSpender(ctx context.Context, txid string, vout uint32, minSize, maxSize int64) (*MempoolSpend, error) {
+// getrawtransaction for each of a virtual size of minSize or more, in the
+// order of their ids. A spend may hold further inputs, or spend an output of
+// a parent in the mempool as well, so no size above it and no parent passes
+// an entry over. An entry that leaves the mempool between the two reads is
+// passed over.
+func (c *Client) MempoolSpender(ctx context.Context, txid string, vout uint32, minSize int64) (*MempoolSpend, error) {
 	result, err := c.Call(ctx, "getrawmempool", true)
 	if err != nil {
 		return nil, fmt.Errorf("getrawmempool: %w", err)
@@ -520,11 +521,11 @@ func (c *Client) MempoolSpender(ctx context.Context, txid string, vout uint32, m
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		entry, depends, err := parseMempoolEntry(pool[id])
+		entry, err := parseMempoolEntry(pool[id])
 		if err != nil {
 			return nil, fmt.Errorf("parse getrawmempool entry %s: %w", id, err)
 		}
-		if entry.Size < minSize || entry.Size > maxSize || len(depends) > 0 {
+		if entry.Size < minSize {
 			continue
 		}
 		raw, err := c.Call(ctx, "getrawtransaction", id, 1)
