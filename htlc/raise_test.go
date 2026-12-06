@@ -155,6 +155,22 @@ func TestARaiseAtNoRatePaysAtMostTheContractAmount(t *testing.T) {
 		t.Errorf("a child at BulkFeeRate given by the caller pays %d, want the rate's fee, above the contract amount", fee)
 	}
 
+	// Terms that name more than the output holds: the cap is the output's
+	// value.
+	b, claim, paid, aux = setup()
+	b.terms.Amount = 2 * MinAmount
+	child, err = Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{Inputs: []types.UTXO{aux}}, b.keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in = claim.Outputs[0].Value
+	if len(child.Inputs) == 2 {
+		in += aux.Value
+	}
+	if fee := in - child.Outputs[0].Value; paid+fee != MinAmount {
+		t.Errorf("terms of twice the output: the claim and its child pay %d, want the output's value %d", paid+fee, int64(MinAmount))
+	}
+
 	// A child already in the mempool pays all but 1,000 shors of the cap: its
 	// replacement must pay its fee and 10 shors a vB more.
 	b, claim, _, aux = setup()

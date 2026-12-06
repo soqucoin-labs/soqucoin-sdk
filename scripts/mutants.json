@@ -5578,8 +5578,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
-      "find": "\tif r.FeeRate == 0 {\n\t\tlimit = terms.Amount\n\t}",
-      "replace": "\tif r.FeeRate < 0 {\n\t\tlimit = terms.Amount\n\t}",
+      "find": "\tif r.FeeRate == 0 {\n\t\tlimit = min(terms.Amount, out.Value)\n\t}",
+      "replace": "\tif r.FeeRate < 0 {\n\t\tlimit = min(terms.Amount, out.Value)\n\t}",
       "why": "A raise at no rate in the last blocks takes the bulk rate: a child of a MinAmount claim pays 36.81 SOQ, and a payer that produces blocks can hold the claim out and collect it."
     },
     {
@@ -5599,6 +5599,33 @@
       "find": "\tif top := limit / size; rate > top {",
       "replace": "\tif top := limit / size; false && rate > top {",
       "why": "A refund replacement at no rate pays the estimate past the contract amount on an output funded above it."
+    },
+    {
+      "id": "htlc-raise-cap-trusts-the-terms-amount",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "limit = min(terms.Amount, out.Value)",
+      "replace": "limit = terms.Amount",
+      "why": "Terms that name more than the output holds lift the cap past the output: soq-htlc raise -amount 2 on a 1 SOQ contract paid a child of 1.98 SOQ."
+    },
+    {
+      "id": "cmd-raise-takes-flags-over-the-record",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseTakesTheClaimsTermsFromItsRecord",
+      "find": "ok && o.set[name] && v[0] != v[1] {",
+      "replace": "ok && o.set[name] && v[0] != v[1] && false {",
+      "why": "A raise under other terms than the claim's sets the bulk switch from another depth: without the claim's lines the depth is 288, and the raise pays the bulk rate 258 blocks early."
+    },
+    {
+      "id": "cmd-raise-claim-record-without-terms",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseTakesTheClaimsTermsFromItsRecord",
+      "find": "\t\tif claim && !o.set[\"depth\"] && !o.set[\"line-30-shors\"] && !o.set[\"line-120-shors\"] {",
+      "replace": "\t\tif false && claim {",
+      "why": "A claim's record written before the terms were kept, raised with no depth or line, waits 288 and pays the bulk rate that many blocks early."
     }
   ]
 }

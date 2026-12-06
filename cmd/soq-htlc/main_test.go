@@ -383,7 +383,7 @@ func TestFundPassesItsFlagsOn(t *testing.T) {
 // look and the write is not written over.
 func TestTheRecordIsNeverWrittenOverAFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "record.json")
-	record, err := recorder(path, "fund")
+	record, err := recorder(path, "fund", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,14 +439,14 @@ func TestTheRecordAndTheSecretFileAreOneFileUnderEverySpelling(t *testing.T) {
 		if err := os.WriteFile(at("held.json"), []byte("held"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if r, err := recorder(named("held.json"), "fund"); err == nil {
+		if r, err := recorder(named("held.json"), "fund", nil); err == nil {
 			if err := r("id", "00"); err != nil {
 				t.Errorf("the look passed and the record then refused: %v", err)
 			}
 		}
 	}
 
-	record, err := recorder(named("rec.json"), "fund")
+	record, err := recorder(named("rec.json"), "fund", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1345,6 +1345,64 @@ func TestRaiseRaisesTheSpendOfARecord(t *testing.T) {
 	}
 	if err := raise(b, claimRec2(b), filepath.Join(b.dir, "r.json")); !errors.Is(err, htlc.ErrNotWaiting) {
 		t.Errorf("a claim the mempool does not hold: got %v, want htlc.ErrNotWaiting", err)
+	}
+}
+
+// raise takes the terms of a claim from the claim's record: the depth they
+// give decides when a raise at no rate pays the bulk rate. Terms on the
+// command that differ from the record's are refused, and a record of a claim
+// that holds no terms is refused unless the command gives the depth or the
+// value lines.
+func TestRaiseTakesTheClaimsTermsFromItsRecord(t *testing.T) {
+	b := newBench(t)
+	claimRec := filepath.Join(b.dir, "claim.json")
+	if err := steps["claim"](b, claimRec, "-fee-rate", "1000"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, claimHex := b.record(claimRec)
+	claim, err := tx.DeserializeHex(claimHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paid := benchAmount - claim.Outputs[0].Value
+	b.node.entries = map[string]*rpc.MempoolEntry{claim.TxID(): {Size: claim.VSize(), Fee: paid, ModifiedFee: paid, DescendantCount: 1, DescendantSize: claim.VSize(), DescendantFees: paid}}
+	b.node.estimate = rpc.FeeEstimate{NodeRate: 20_000, Rate: 20_000, Blocks: 2}
+	// 46 blocks before the lock height: the claim's depth of 30 leaves 16,
+	// more than htlc.BulkBlocks; a depth of 288 leaves none.
+	b.node.info.Blocks, b.node.info.Headers = benchTip-10, benchTip-10
+	raise := func(rec string, more ...string) error {
+		return b.run(args([]string{"raise"}, b.contract(), b.as(b.payee), []string{"-waiting", claimRec, "-record", filepath.Join(b.dir, rec)}, more)...)
+	}
+
+	for _, c := range [][]string{
+		{"-line-30-shors", "0"},
+		{"-line-30-shors", "5000000"},
+		{"-amount", "2"},
+		{"-depth", "288"},
+	} {
+		sent := len(b.node.sent)
+		if err := raise("refused-"+c[1]+".json", c...); err == nil || !strings.Contains(err.Error(), "differs from the claim's record") || len(b.node.sent) != sent {
+			t.Errorf("raise with %v: got %v and %d broadcasts, want a refusal of terms that differ from the record and none", c, err, len(b.node.sent)-sent)
+		}
+	}
+
+	if err := raise("raise.json"); err != nil {
+		t.Fatalf("raise with the terms of the record: %v", err)
+	}
+	_, _, rawHex := b.record(filepath.Join(b.dir, "raise.json"))
+	child, err := tx.DeserializeHex(rawHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// At the bulk rate the two would pay the contract amount, the cap.
+	if fee := claim.Outputs[0].Value - child.Outputs[0].Value; paid+fee >= benchAmount || (paid+fee)%20_000 != 0 {
+		t.Errorf("the claim and its child pay %d at no rate 46 blocks before the lock height, want the estimate of 20,000 shors a vB: the depth of 288, not the claim's 30, set the bulk rate", paid+fee)
+	}
+
+	bare := b.file("bare.json", fmt.Sprintf(`{"step":"claim","txid":%q,"raw_hex":%q}`, claim.TxID(), claimHex), 0o600)
+	err = b.run(args([]string{"raise"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-waiting", bare, "-record", filepath.Join(b.dir, "bare-raise.json")})...)
+	if err == nil || !strings.Contains(err.Error(), "holds no terms") {
+		t.Errorf("a claim's record with no terms and no depth or lines: got %v, want a refusal", err)
 	}
 }
 

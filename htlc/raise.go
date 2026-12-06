@@ -114,7 +114,8 @@ type Raising struct {
 // settings takes a transaction at the bulk rate outside the standard lane. A
 // claim in the mempool has shown its secret, so Raise has no margin. A refund
 // at no rate is raised at the estimate. At no rate the spend and any child
-// pay at most the contract amount, Terms.Amount, together: a payee whose
+// pay at most the contract amount together, Terms.Amount or the output's
+// value if that is less: a payee whose
 // claim is never mined loses that much. A raise that would pay more pays the
 // amount, and one whose amount is below what the node takes as the child or
 // the refund it replaces is refused with ErrRaiseCap. A rate the caller gives
@@ -192,10 +193,11 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 		return nil, fmt.Errorf("%w: %s", ErrNotWaiting, spend.TxID())
 	}
 	// At no rate the spend and any child pay at most the contract amount
-	// together: a payee whose claim is never mined loses that amount.
+	// together, and never more than the output holds: a payee whose claim is
+	// never mined loses that amount.
 	limit := int64(math.MaxInt64)
 	if r.FeeRate == 0 {
-		limit = terms.Amount
+		limit = min(terms.Amount, out.Value)
 	}
 	if claim && r.FeeRate == 0 && int64(terms.Params.LockHeight)-info.Blocks-depth <= BulkBlocks {
 		r.FeeRate, r.Bulk = BulkFeeRate, true

@@ -10,7 +10,7 @@
 //	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout -blocks-to-lock N
 //	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A [-inclusion N | -secret-public] -record FILE
 //	soq-htlc refund   CONTRACT PARTY -outpoint txid:vout -to A -record FILE
-//	soq-htlc raise    CONTRACT PARTY -amount SOQ -waiting FILE -record FILE
+//	soq-htlc raise    CONTRACT PARTY -waiting FILE [-amount SOQ] -record FILE
 //	soq-htlc secret   CONTRACT -outpoint txid:vout -from-height H
 //
 // CONTRACT is -network, -hash, -payee-key-hash, -payer-key-hash and
@@ -37,9 +37,13 @@
 // runs once a block while the claim waits: at no -fee-rate it pays the
 // node's estimate, then the bulk rate in the last 10 blocks before the
 // margin and past it, which a block producer of the default settings takes
-// outside the standard lane. A child at the bulk rate pays for itself and
-// the claim, more than a small claim's output holds: name more outputs of
-// the payee's own with -inputs.
+// outside the standard lane. At no -fee-rate the claim and its child pay at
+// most the contract amount together. A child pays for itself and the claim,
+// at times more than the claim's output holds: name more outputs of the
+// payee's own with -inputs. raise takes the amount, the depth and the value
+// lines of a claim from the claim's record, and refuses a terms flag that
+// differs from it; a raise of a claim whose record holds no terms needs
+// -depth or the lines the claim was made under.
 //
 // The keystore passphrase is read from SOQ_KEYSTORE_PASSPHRASE and the node
 // from SOQ_RPC_URL (default: the network's port on 127.0.0.1), SOQ_RPC_USER
@@ -139,6 +143,8 @@ type options struct {
 	lockHeight                                     uint64
 	depth, feeRate, lockMargin, blocksToLock       int64
 	inclusion, fromHeight, line30, line120         int64
+	// set names the flags the command line gave.
+	set map[string]bool
 }
 
 // The flags by group, as the commands share them.
@@ -257,6 +263,8 @@ func (e env) run(ctx context.Context, args []string) error {
 		}
 		return flagError(fs, err)
 	}
+	o.set = map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
 	if fs.NArg() != 0 {
 		return errors.New("unexpected argument after the flags")
 	}
@@ -327,6 +335,45 @@ func (o *options) terms(p htlc.Params) (htlc.Terms, error) {
 	return htlc.Terms{Params: p, Amount: amount, Depth: o.depth, Line30: o.line30, Line120: o.line120}, nil
 }
 
+// keptTerms are the terms a claim was built under, as its record keeps them:
+// raise takes its depth, and so the blocks in which a raise at no rate pays
+// the bulk rate, from them.
+type keptTerms struct {
+	Amount  int64 `json:"amount_shors"`
+	Depth   int64 `json:"depth"`
+	Line30  int64 `json:"line_30_shors"`
+	Line120 int64 `json:"line_120_shors"`
+}
+
+// raiseTerms returns the terms of a raise: those of the waiting claim's
+// record, where every terms flag given must name the record's value; else the
+// flags, and for a claim whose record holds none, at least -depth or a value
+// line, since with neither the depth is 288 and the bulk rate starts that
+// many blocks early.
+func (o *options) raiseTerms(p htlc.Params, kept *keptTerms, claim bool) (htlc.Terms, error) {
+	if kept == nil {
+		if claim && !o.set["depth"] && !o.set["line-30-shors"] && !o.set["line-120-shors"] {
+			return htlc.Terms{}, errors.New("-waiting: the claim's record holds no terms; give the -depth or the value lines the claim was made under")
+		}
+		return o.terms(p)
+	}
+	t := htlc.Terms{Params: p, Amount: kept.Amount, Depth: kept.Depth, Line30: kept.Line30, Line120: kept.Line120}
+	given := map[string][2]int64{"depth": {o.depth, t.Depth}, "line-30-shors": {o.line30, t.Line30}, "line-120-shors": {o.line120, t.Line120}}
+	if o.set["amount"] {
+		amount, err := types.ParseSOQ(o.amount)
+		if err != nil {
+			return htlc.Terms{}, fmt.Errorf("-amount: want a decimal number of SOQ: %w", types.ErrAmountFormat)
+		}
+		given["amount"] = [2]int64{amount, t.Amount}
+	}
+	for _, name := range []string{"amount", "depth", "line-30-shors", "line-120-shors"} {
+		if v, ok := given[name]; ok && o.set[name] && v[0] != v[1] {
+			return htlc.Terms{}, fmt.Errorf("-%s %d differs from the claim's record, %d; give the claim's terms or none", name, v[0], v[1])
+		}
+	}
+	return t, nil
+}
+
 // party opens the keystore and returns the caller as a party on network.
 func (e env) party(o *options, network types.Network) (htlc.Party, error) {
 	passphrase := e.getenv("SOQ_KEYSTORE_PASSPHRASE")
@@ -382,7 +429,7 @@ func (o *options) recordPath() string {
 // of a transaction the node already has. The look, the create and the write
 // use one spelling, the cleaned one, which is the path as recordPath returned
 // it.
-func recorder(path, step string) (htlc.Record, error) {
+func recorder(path, step string, terms *keptTerms) (htlc.Record, error) {
 	if path == "" {
 		return nil, errors.New("-record: name a new file for the signed transaction")
 	}
@@ -399,10 +446,11 @@ func recorder(path, step string) (htlc.Record, error) {
 			return err
 		}
 		data, err := json.Marshal(struct {
-			Step   string `json:"step"`
-			TxID   string `json:"txid"`
-			RawHex string `json:"raw_hex"`
-		}{step, txid, rawHex})
+			Step   string     `json:"step"`
+			TxID   string     `json:"txid"`
+			RawHex string     `json:"raw_hex"`
+			Terms  *keptTerms `json:"terms,omitempty"`
+		}{step, txid, rawHex, terms})
 		if err != nil {
 			return err
 		}
@@ -534,7 +582,7 @@ func (e env) fund(ctx context.Context, o *options) error {
 		return err
 	}
 	path := o.recordPath()
-	record, err := recorder(path, "fund")
+	record, err := recorder(path, "fund", nil)
 	if err != nil {
 		return err
 	}
@@ -646,7 +694,7 @@ func (e env) claim(ctx context.Context, o *options) error {
 		return err
 	}
 	path := o.recordPath()
-	record, err := recorder(path, "claim")
+	record, err := recorder(path, "claim", &keptTerms{Amount: terms.Amount, Depth: terms.Depth, Line30: terms.Line30, Line120: terms.Line120})
 	if err != nil {
 		return err
 	}
@@ -677,7 +725,7 @@ func (e env) refund(ctx context.Context, o *options) error {
 		return err
 	}
 	path := o.recordPath()
-	record, err := recorder(path, "refund")
+	record, err := recorder(path, "refund", nil)
 	if err != nil {
 		return err
 	}
@@ -690,35 +738,37 @@ func (e env) refund(ctx context.Context, o *options) error {
 }
 
 // readWaiting reads the transaction of a record that claim, refund or raise
-// wrote, and refuses a file that is not such a record or whose bytes are not
-// the transaction it names.
-func readWaiting(path string) (*tx.Transaction, error) {
+// wrote, with the terms a claim's record keeps and whether it is a claim's,
+// and refuses a file that is not such a record or whose bytes are not the
+// transaction it names.
+func readWaiting(path string) (*tx.Transaction, *keptTerms, bool, error) {
 	if path == "" {
-		return nil, errors.New("-waiting: name the record of the waiting claim or refund")
+		return nil, nil, false, errors.New("-waiting: name the record of the waiting claim or refund")
 	}
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, fmt.Errorf("-waiting: %w", err)
+		return nil, nil, false, fmt.Errorf("-waiting: %w", err)
 	}
 	var rec struct {
-		Step   string `json:"step"`
-		TxID   string `json:"txid"`
-		RawHex string `json:"raw_hex"`
+		Step   string     `json:"step"`
+		TxID   string     `json:"txid"`
+		RawHex string     `json:"raw_hex"`
+		Terms  *keptTerms `json:"terms"`
 	}
 	if err := json.Unmarshal(data, &rec); err != nil {
-		return nil, fmt.Errorf("-waiting: not a record of soq-htlc: %w", err)
+		return nil, nil, false, fmt.Errorf("-waiting: not a record of soq-htlc: %w", err)
 	}
 	if rec.Step != "claim" && rec.Step != "refund" && rec.Step != "raise" {
-		return nil, fmt.Errorf("-waiting: a record of %q; want one of claim, refund or raise", rec.Step)
+		return nil, nil, false, fmt.Errorf("-waiting: a record of %q; want one of claim, refund or raise", rec.Step)
 	}
 	t, err := tx.DeserializeHex(rec.RawHex)
 	if err != nil {
-		return nil, fmt.Errorf("-waiting: %w", err)
+		return nil, nil, false, fmt.Errorf("-waiting: %w", err)
 	}
 	if t.TxID() != rec.TxID {
-		return nil, fmt.Errorf("-waiting: the bytes are transaction %s, the record names %s", t.TxID(), rec.TxID)
+		return nil, nil, false, fmt.Errorf("-waiting: the bytes are transaction %s, the record names %s", t.TxID(), rec.TxID)
 	}
-	return t, nil
+	return t, rec.Terms, rec.Step == "claim", nil
 }
 
 func (e env) raise(ctx context.Context, o *options) error {
@@ -726,11 +776,11 @@ func (e env) raise(ctx context.Context, o *options) error {
 	if err != nil {
 		return err
 	}
-	terms, err := o.terms(p)
+	waiting, kept, claim, err := readWaiting(o.waiting)
 	if err != nil {
 		return err
 	}
-	waiting, err := readWaiting(o.waiting)
+	terms, err := o.raiseTerms(p, kept, claim)
 	if err != nil {
 		return err
 	}
@@ -739,7 +789,7 @@ func (e env) raise(ctx context.Context, o *options) error {
 		return err
 	}
 	path := o.recordPath()
-	record, err := recorder(path, "raise")
+	record, err := recorder(path, "raise", nil)
 	if err != nil {
 		return err
 	}
