@@ -100,7 +100,7 @@ func TestClaimPublicSecretRefusesBeforeTheSignerIsAsked(t *testing.T) {
 func TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks(t *testing.T) {
 	ctx := context.Background()
 	const estimate = 20_000
-	edge := int64(testLockHeight - testDepth - BulkBlocks) // the first tip of the last blocks
+	edge := int64(testLockHeight - testDepth - 10) // the first tip of the last blocks: BulkBlocks is 10
 	for _, c := range []struct {
 		name  string
 		tip   int64

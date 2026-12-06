@@ -1698,8 +1698,8 @@
       "file": "htlc/spend.go",
       "package": "./htlc",
       "test": "TestBuildersRefuseBeforeTheSignerIsAsked",
-      "find": "\tif sha256.Sum256(preimage[:]) != p.Hash {\n\t\treturn nil, ErrPreimage\n\t}\n\treturn buildSpend(",
-      "replace": "\treturn buildSpend(",
+      "find": "\tif preimage != nil && sha256.Sum256(preimage[:]) != p.Hash {\n\t\treturn nil, ErrPreimage\n\t}\n",
+      "replace": "",
       "why": "A claim is refused before a signature exists for it. A signed claim with a wrong preimage is a transaction that can leave the process by another path, and the builder's contract is that nothing is signed for a spend the script refuses."
     },
     {
@@ -2049,8 +2049,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimRefusesBeforeTheSignerIsAsked",
-      "find": "txid, vout, depth+inclusion)",
-      "replace": "txid, vout, inclusion)",
+      "find": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion)",
+      "replace": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, inclusion)",
       "why": "A claim shows the secret. It must lie the depth below the lock height, or the refund, valid from that height, can take the output after the secret is public."
     },
     {
@@ -2076,8 +2076,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimBuildsOnTheNodesValue",
-      "find": "\tt, err := BuildClaim(terms.Params, funded.Output, preimage,",
-      "replace": "\tt, err := BuildClaim(terms.Params, types.UTXO{TxID: funded.Output.TxID, Vout: funded.Output.Vout, Value: terms.Amount}, preimage,",
+      "find": "funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
+      "replace": "types.UTXO{TxID: funded.Output.TxID, Vout: funded.Output.Vout, Value: terms.Amount}, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
       "why": "The signature commits to the value of the output spent. An output funded above the amount is claimed on the value the node holds, or the node refuses the signature after the secret was sent."
     },
     {
@@ -2688,8 +2688,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record",
-      "replace": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; false && left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record",
+      "find": "vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "replace": "vout, depth+inclusion); false && err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
       "why": "The signer and the record are not bounded in time. A claim sent on the tip read before them can reach the network at or past the lock height, where the refund is valid and the secret is public."
     },
     {
@@ -2697,8 +2697,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "- info.Blocks; left < depth+inclusion {\n\t\treturn t,",
-      "replace": "- info.Blocks; left < depth+inclusion-1 {\n\t\treturn t,",
+      "find": "vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "replace": "vout, depth+inclusion-1); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
       "why": "The second read holds the claim to the same margin as the first. One block late, a claim goes out with one block fewer than the depth between it and the lock height."
     },
     {
@@ -2706,25 +2706,16 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n",
-      "replace": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n",
+      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
+      "replace": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n",
       "why": "The record is the last step that takes time. A second read made before it does not see a tip that moves while the record is written."
-    },
-    {
-      "id": "htlc-claim-second-read-of-a-node-that-is-behind",
-      "file": "htlc/node.go",
-      "package": "./htlc",
-      "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t,",
-      "replace": "\tinfo, err := node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn t,",
-      "why": "A node behind its headers, or on another chain, reports a tip below the real one, which reads as a margin that holds. The second read refuses such a node as the first does."
     },
     {
       "id": "htlc-claim-failed-second-read-is-not-the-margin-error",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)",
+      "find": "\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)",
       "replace": "\t\treturn t, err",
       "why": "After a read that failed the margin is not known to hold. The caller tells a claim that was held back from a broadcast that failed by ErrLockTooNear, and sends the recorded bytes again only after the latter."
     },
@@ -2868,8 +2859,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestEveryCommandPassesOnARefusal",
-      "find": "\tt, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,",
-      "replace": "\tterms.Depth = 0\n\tt, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,",
+      "find": "\t\tt, err = htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret, spend, o.inclusion, record)",
+      "replace": "\t\tterms.Depth = 0\n\t\tt, err = htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret, spend, o.inclusion, record)",
       "why": "-depth is the caller's own floor for the claim. Dropped, the claim is sent on a funding below it."
     },
     {
@@ -2886,17 +2877,17 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate}, o.inclusion, record)",
-      "why": "A claim does not signal replacement, so the fee it starts with is the fee it has. The rate the caller named for the blocks left is the one that is paid."
+      "find": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}",
+      "replace": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate, Bulk: o.bulk}",
+      "why": "The claim pays the rate the caller named."
     },
     {
       "id": "cmd-refund-drops-the-fee-rate",
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate}, record)",
+      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate, Bulk: o.bulk}, record)",
       "why": "The refund pays the rate the caller named."
     },
     {
@@ -2931,8 +2922,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestAnUnknownOutcomeNamesTheRecord",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)\n\tif err != nil {\n\t\treturn err",
+      "find": "\tif err != nil {\n\t\treturn recorded(err, t, path)\n\t}\n\treturn e.result(t, path, \"claim %s sent\\n\"",
+      "replace": "\tif err != nil {\n\t\treturn err\n\t}\n\treturn e.result(t, path, \"claim %s sent\\n\"",
       "why": "After an unknown outcome the record holds the one copy of a claim the node may have. The error names it."
     },
     {
@@ -2940,8 +2931,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestAnUnknownOutcomeNamesTheRecord",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)\n\tif err != nil {\n\t\treturn err",
+      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)\n\tif err != nil {\n\t\treturn err",
       "why": "After an unknown outcome the record holds the one copy of a refund the node may have. The error names it."
     },
     {
@@ -3084,8 +3075,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n",
-      "replace": "\tif record != nil {\n\t\tinfo, err := chain(ctx, node, party.Network)\n\t\tif err != nil {\n\t\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t\t}\n\t\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t\t}\n\t}\n",
+      "find": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
+      "replace": "\tif record != nil {\n\t\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {\n\t\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t\t}\n\t\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t\t}\n\t}\n",
       "why": "The signer is not bounded in time either. A caller that sets no record gets the second read all the same."
     },
     {
@@ -4975,8 +4966,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
-      "find": "buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, s.Bulk,",
-      "replace": "buildSpend(terms.Params, funded.Output, &preimage, s.PayToAddress, rate, false,",
+      "find": "funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
+      "replace": "funded.Output, &preimage, s.PayToAddress, rate, false, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
       "why": "A claim asked with Bulk may pay the bulk rate and leave the lane."
     },
     {
@@ -5020,8 +5011,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestBulkLetsASwapSpendPayTheBulkRate",
-      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, o.inclusion",
-      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion",
+      "find": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}",
+      "replace": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}",
       "why": "-bulk reaches the claim."
     },
     {
@@ -5311,6 +5302,105 @@
       "find": "if t.TxID() != rec.TxID {",
       "replace": "if false {",
       "why": "The record's bytes are the transaction it names."
+    },
+    {
+      "id": "htlc-default-inclusion-not-30",
+      "file": "htlc/node.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin",
+      "find": "const DefaultInclusion int64 = 30",
+      "replace": "const DefaultInclusion int64 = 29",
+      "why": "The claim command allows 30 blocks when -inclusion is not given."
+    },
+    {
+      "id": "soq-htlc-inclusion-default-not-the-library-s",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin",
+      "find": "fs.Int64Var(&o.inclusion, name, htlc.DefaultInclusion,",
+      "replace": "fs.Int64Var(&o.inclusion, name, 6,",
+      "why": "-inclusion defaults to htlc.DefaultInclusion."
+    },
+    {
+      "id": "soq-htlc-secret-public-ignored",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin",
+      "find": "\tif o.secretPublic {\n",
+      "replace": "\tif false {\n",
+      "why": "-secret-public calls ClaimPublicSecret."
+    },
+    {
+      "id": "htlc-bulk-blocks-not-10",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "const BulkBlocks int64 = 10",
+      "replace": "const BulkBlocks int64 = 9",
+      "why": "A raise at no rate pays the bulk rate in the last 10 blocks."
+    },
+    {
+      "id": "htlc-raise-bulk-edge-exclusive",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "-info.Blocks-depth <= BulkBlocks {",
+      "replace": "-info.Blocks-depth < BulkBlocks {",
+      "why": "The tip at depth + BulkBlocks before the lock height is the first of the last blocks."
+    },
+    {
+      "id": "htlc-raise-bulk-for-a-refund",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "if claim && r.FeeRate == 0 && int64(",
+      "replace": "if r.FeeRate == 0 && int64(",
+      "why": "A refund at no rate is raised at the estimate."
+    },
+    {
+      "id": "htlc-raise-bulk-over-a-given-rate",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "if claim && r.FeeRate == 0 && int64(",
+      "replace": "if claim && int64(",
+      "why": "A rate the caller gives is paid as given in the last blocks."
+    },
+    {
+      "id": "htlc-raise-bulk-rate-under-package-ceiling",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "r.FeeRate, r.Bulk = BulkFeeRate, true",
+      "replace": "r.FeeRate, r.Bulk = BulkFeeRate, false",
+      "why": "The bulk rate in the last blocks takes the bulk ceiling."
+    },
+    {
+      "id": "htlc-claim-second-read-tip-alone",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion); err != nil {",
+      "replace": "if info, err := chain(ctx, node, party.Network); err != nil || int64(terms.Params.LockHeight)-info.Blocks < depth+inclusion {",
+      "why": "The second read reads the output again, beside the tip."
+    },
+    {
+      "id": "htlc-claim-public-secret-keeps-the-margin",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsInsideTheMargin",
+      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64)",
+      "replace": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth)",
+      "why": "ClaimPublicSecret has no margin."
+    },
+    {
+      "id": "htlc-claim-public-secret-skips-the-depth",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimPublicSecretRefusesBeforeTheSignerIsAsked",
+      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64)",
+      "replace": "audit(ctx, node, party.Network, terms, min(depth, 1), script, txid, vout, math.MinInt64)",
+      "why": "ClaimPublicSecret keeps the depth of the terms."
     }
   ]
 }
