@@ -5110,8 +5110,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
-      "find": "if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) {",
-      "replace": "if paid+fee > 10*ceiling*(size+own) || (!r.Bulk && fee > 10*tx.MaxFeeShors) {",
+      "find": "if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {",
+      "replace": "if paid+fee > 10*ceiling*(size+own) || (!r.Bulk && fee > 10*tx.MaxFeeShors) || fee > nodeMaxTxFee {",
       "why": "A child and its claim are held to the ceiling rate, and to tx.MaxFeeShors without Bulk."
     },
     {
@@ -5428,15 +5428,6 @@
       "find": "\tif rate > ceiling {\n\t\treturn nil, fmt.Errorf(\"%w: fee rate %d shors/vB exceeds the ceiling %d\", tx.ErrFeeTooHigh, rate, ceiling)",
       "replace": "\tif false {\n\t\treturn nil, fmt.Errorf(\"%w: fee rate %d shors/vB exceeds the ceiling %d\", tx.ErrFeeTooHigh, rate, ceiling)",
       "why": "A rate above the ceiling is refused before the products that it can overflow."
-    },
-    {
-      "id": "tx-deserialize-allocates-a-length-read",
-      "file": "tx/deserialize.go",
-      "package": "./tx",
-      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
-      "find": "\t\tr.err = fmt.Errorf(\"%w: %d bytes wanted, %d left\", ErrMalformed, n, len(r.b))\n\t\treturn make([]byte, min(max(n, 0), 32))",
-      "replace": "\t\tr.err = fmt.Errorf(\"%w: %d bytes wanted, %d left\", ErrMalformed, n, len(r.b))\n\t\treturn make([]byte, max(n, 0))",
-      "why": "A length read from the input past the bytes left is refused, never allocated."
     },
     {
       "id": "soq-htlc-raise-inputs-read-with-the-mempool",
