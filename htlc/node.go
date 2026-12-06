@@ -199,20 +199,25 @@ var (
 	ErrNoWitness = errors.New("htlc: the node printed the spend without its witness")
 )
 
-// MinAmount is the least amount of a contract, in shors: the fee of a claim
-// built by BuildClaim at types.RecommendedFeeRate, 1,676,000 at most, and
-// tx.SoftDustLimit, which the claim's one output must hold. At that rate a
-// claim spends no smaller output, and a default miner leaves a claim at a
-// lower rate out of its blocks. A refund is the smaller transaction: at that
-// rate it pays 1,667,000 and spends an output from 2,667,000 shors up.
-//
-// The fee pays for the largest form of the spend a node relays (BuildClaim).
-// The script holds the lock height in one to four bytes. Below a lock height
-// of 32,768 the claim pays 1,675,000 at that rate; from that height up to
-// MaxLockHeight its largest form is one virtual byte larger, and it pays
-// 1,676,000. The figure is that of the larger claim, so it holds at every
-// lock height the terms allow.
-const MinAmount = 2_676_000
+// LargestClaimVSize is the virtual size BuildClaim prices a claim at from a
+// lock height of 32,768 up to MaxLockHeight: the largest form a node relays
+// and tx.FeeMarginVBytes. Below that lock height the script holds the height
+// in fewer bytes and the claim is one virtual byte smaller.
+const LargestClaimVSize int64 = 1_676
+
+// MinAmountFeeRate is the rate, in shors per virtual byte, at which a claim
+// of MinAmount still leaves its output tx.SoftDustLimit: twice
+// types.RecommendedFeeRate. A claim at the recommended rate then has room to
+// replace a refund waiting at that rate, which needs the refund's fee and 10
+// shors a virtual byte of the claim's size (ClaimPublicSecret), and a refund
+// has room to be replaced at a higher rate (Raise).
+const MinAmountFeeRate = 2 * types.RecommendedFeeRate
+
+// MinAmount is the least amount of a contract, in shors: a claim of
+// LargestClaimVSize at MinAmountFeeRate, 3,352,000, and tx.SoftDustLimit,
+// which the claim's one output must hold. At the recommended rate a claim
+// pays 1,676,000 at most and a refund 1,667,000.
+const MinAmount = LargestClaimVSize*MinAmountFeeRate + tx.SoftDustLimit
 
 // deployments are the node's names of the three height-gated deployments the
 // contract needs: the witness version 6 script path, the key hash opcode and
@@ -253,7 +258,7 @@ func (t Terms) check() (depth int64, script []byte, err error) {
 		return 0, nil, fmt.Errorf("%w: amount %d", tx.ErrInvalidAmount, t.Amount)
 	}
 	if t.Amount < MinAmount {
-		return 0, nil, fmt.Errorf("%w: amount %d, and a claim at types.RecommendedFeeRate spends no output below MinAmount, %d", tx.ErrBelowDust, t.Amount, int64(MinAmount))
+		return 0, nil, fmt.Errorf("%w: amount %d, and a claim at MinAmountFeeRate spends no output below MinAmount, %d", tx.ErrBelowDust, t.Amount, int64(MinAmount))
 	}
 	if linesInvalid(t.Line30, t.Line120) {
 		return 0, nil, fmt.Errorf("%w: value lines %d and %d, want neither negative and the first at or below a set second", ErrDepth, t.Line30, t.Line120)
@@ -372,8 +377,8 @@ func send(ctx context.Context, node Node, t *tx.Transaction, record Record) erro
 // (keys.ErrInvalidPublicKey) or does not hash to Params.PayerKeyHash
 // (ErrWrongKey), since the payer of such a contract can never refund; terms
 // with parameters Validate refuses, an amount outside the node's range or
-// below MinAmount (tx.ErrBelowDust), which no claim at
-// types.RecommendedFeeRate could spend, or a depth below MinDepth; a change
+// below MinAmount (tx.ErrBelowDust), which no claim at MinAmountFeeRate
+// could spend, or a depth below MinDepth; a change
 // address of another network. Refused on the
 // node's reply: another chain, a node that is not synchronised, the
 // activation rule above, and a lock height fewer than LockMargin blocks above

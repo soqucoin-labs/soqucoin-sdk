@@ -1190,18 +1190,24 @@ func TestTermsRefuseAnAmountNoClaimCanSpend(t *testing.T) {
 	at := func(amount int64) types.UTXO { u := b.funded; u.Value = amount; return u }
 	p := b.p
 	p.LockHeight = MaxLockHeight
-	claim, err := BuildClaim(p, at(MinAmount), b.preimage, b.payee.addr, types.RecommendedFeeRate, b.m, b.payee.addr)
+	if MinAmount != 4_352_000 || MinAmountFeeRate != 2*types.RecommendedFeeRate {
+		t.Fatalf("MinAmount %d at MinAmountFeeRate %d, want 4,352,000 at 2,000 (ruled 2026-12-06)", int64(MinAmount), MinAmountFeeRate)
+	}
+	if one, err := BuildClaim(p, at(MinAmount), b.preimage, b.payee.addr, 1, b.m, b.payee.addr); err != nil || MinAmount-one.Outputs[0].Value != LargestClaimVSize {
+		t.Fatalf("a claim at 1 shor a vB and MaxLockHeight: %v; want a fee of LargestClaimVSize, %d", err, LargestClaimVSize)
+	}
+	claim, err := BuildClaim(p, at(MinAmount), b.preimage, b.payee.addr, MinAmountFeeRate, b.m, b.payee.addr)
 	if err != nil {
-		t.Fatalf("a claim of MinAmount at the recommended fee rate and MaxLockHeight: %v", err)
+		t.Fatalf("a claim of MinAmount at MinAmountFeeRate and MaxLockHeight: %v", err)
 	}
 	if left := claim.Outputs[0].Value; left != tx.SoftDustLimit {
-		t.Errorf("a claim of MinAmount at the recommended fee rate and MaxLockHeight leaves %d, want tx.SoftDustLimit %d", left, tx.SoftDustLimit)
+		t.Errorf("a claim of MinAmount at MinAmountFeeRate and MaxLockHeight leaves %d, want tx.SoftDustLimit %d", left, tx.SoftDustLimit)
 	}
-	if _, err := BuildClaim(p, at(MinAmount-1), b.preimage, b.payee.addr, types.RecommendedFeeRate, b.m, b.payee.addr); !errors.Is(err, tx.ErrBelowDust) {
-		t.Errorf("a claim of one shor less at MaxLockHeight: got %v, want tx.ErrBelowDust; MinAmount is not the least amount a claim takes at that rate", err)
+	if _, err := BuildClaim(p, at(MinAmount-1), b.preimage, b.payee.addr, MinAmountFeeRate, b.m, b.payee.addr); !errors.Is(err, tx.ErrBelowDust) {
+		t.Errorf("a claim of one shor less at MaxLockHeight: got %v, want tx.ErrBelowDust; MinAmount is not the least amount a claim takes at MinAmountFeeRate", err)
 	}
-	if _, err := BuildRefund(p, at(MinAmount), b.payer.addr, types.RecommendedFeeRate, b.m, b.payer.addr); err != nil {
-		t.Errorf("a refund of MinAmount at the recommended fee rate: %v", err)
+	if _, err := BuildRefund(p, at(MinAmount), b.payer.addr, MinAmountFeeRate, b.m, b.payer.addr); err != nil {
+		t.Errorf("a refund of MinAmount at MinAmountFeeRate: %v", err)
 	}
 
 	small := b.terms
