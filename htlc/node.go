@@ -169,11 +169,11 @@ var (
 
 	// ErrLockTooNear marks a lock height with too few blocks left above the
 	// tip for the step asked, and a blocksToLock below 1 asked of Audit.
-	// Beside a transaction it comes from the second read of Claim, which also
-	// gives it, with the cause, for a tip it could not read: the claim was
-	// not sent. The bytes of a claim that shows the
-	// secret for the first time are not sent later; a payee whose secret the
-	// other chain already shows sends them at once (Claim).
+	// Beside a transaction it comes from the second audit of Claim, which
+	// gives it, with the cause, for every refusal: the claim was not sent.
+	// The bytes of a claim that shows the secret for the first time are not
+	// sent later; a payee whose secret is already public sends them at once,
+	// or calls ClaimPublicSecret (Claim).
 	ErrLockTooNear = errors.New("htlc: the lock height is too near the tip")
 
 	// ErrBeforeLockHeight marks a refund asked while the tip is below the

@@ -411,7 +411,7 @@ func recorder(path, step string) (htlc.Record, error) {
 
 // recorded adds, to an error that came after a transaction was recorded,
 // where its bytes are and what to do with them. htlc.ErrLockTooNear beside a
-// transaction is the second read of htlc.Claim: the claim was not sent. Its
+// transaction is the second audit of htlc.Claim: the claim was not sent. Its
 // bytes show the secret at a tip from which the refund can win, so a claim
 // that shows the secret for the first time stays unsent; a payee whose secret
 // the other chain already shows sends them at once.

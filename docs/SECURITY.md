@@ -610,15 +610,29 @@ The node refuses a public key whose first byte is `0xff`. One ML-DSA-44 key in 2
 
 `Fund`, `Claim` and `Refund` take the node's estimate when you pass a rate of zero. They ask `estimatesmartfee` for two blocks. They never pay less than 1,000 shors a virtual byte. From node 2.7.0 the estimate covers the rate the next block's standard lane asks of a claim. A lane bid one step above a fixed rate keeps a claim out of a default producer's blocks. The estimate is therefore the default of `soq-htlc` as well.
 
-A claim and a refund keep the limits of package `tx` unless you set `Spend.Bulk`, or `-bulk` on the command. With it they may pay up to `htlc.BulkFeeRate`, 1,000,000 shors a virtual byte. That is a default producer's bulk rate. A spend at that rate leaves the lane and goes into any block with room. At it the largest claim pays 16.76 SOQ and a refund 16.67 SOQ. An estimate above the ceiling in force is held to the ceiling. Payments and the funding keep the limits of package `tx`.
+A claim and a refund keep the limits of package `tx` unless you set `Spend.Bulk`, or `-bulk` on the command. With it they may pay up to `htlc.BulkFeeRate`, 1,000,000 shors a virtual byte. That is a default producer's bulk rate. A spend at that rate leaves the lane and goes into any block with room. At it the largest claim pays 16.76 SOQ and a refund 16.67 SOQ. An estimate above the ceiling in force is held to the ceiling. The child that raises a claim takes the same ceiling as the raise. Payments and the funding keep the limits of package `tx`.
 
 ### Claim with a margin
 
-A claim shows the secret to every node it reaches. `htlc.Claim` makes every check of the audit before it asks the signer. It adds the depth to the blocks you allow for inclusion. It refuses when the lock height is nearer than that sum. Past that point a refund could take the output after the secret is public.
+A claim shows the secret to every node it reaches. `htlc.Claim` makes every check of the audit before it asks the signer. It adds the depth to the blocks you allow for inclusion. It refuses when the lock height is nearer than that sum. Past that point a refund could take the output after the secret is public. `soq-htlc claim` allows 30 blocks for inclusion, `htlc.DefaultInclusion`, when you don't pass `-inclusion`.
 
-Signing and recording take time. `Claim` reads the tip again once your `Record` function is done. That read can find the tip too near the lock height. It can also fail. In both cases `Claim` answers `htlc.ErrLockTooNear` and hands you the signed claim. Nothing was sent. Your next step depends on the secret. Has no chain shown the secret yet? Then don't send those bytes later. They show the secret. The payer's refund is valid from the lock height. Call `Claim` again if you still want the output. It refuses before it signs when the margin is gone. Does the other chain already show your secret? Then you have nothing to keep private. Send the recorded bytes at once with the node's `sendrawtransaction`. Your claim has to be mined before the payer's refund.
+A claim pays an address your signer holds a key for. `Claim` refuses any other destination with `htlc.ErrDestination`. Only that key can sign the child that raises the claim's fee.
 
-A claim doesn't signal replacement. Sending it again with a higher fee doesn't replace it. Raise the fee with a transaction that spends the claim's output. Leave room in the fee you start with.
+Signing and recording take time. `Claim` runs the audit again once your `Record` function is done. That second audit reads the tip and the output again. It can find the tip too near the lock height, or the output spent or below the depth. It can also fail to read the node. In each case `Claim` answers `htlc.ErrLockTooNear` with the cause and hands you the signed claim. Nothing was sent. Your next step depends on the secret. Has no chain shown the secret yet? Then don't send those bytes later. They show the secret. The payer's refund is valid from the lock height. Call `Claim` again if you still want the output. It refuses before it signs when the margin is gone.
+
+### Claim with a public secret
+
+Does the other chain already show your secret, or does a mempool hold a claim that shows it? Then you have nothing to keep private. Your claim has to be mined before the payer's refund. Call `htlc.ClaimPublicSecret`, or `soq-htlc claim -secret-public`. It makes every check of `Claim` but the margin, and sends while the output is unspent: inside the margin, at the lock height and past it. You state the fact it can't check. A secret that no chain shows yet goes public at a tip from which the refund can win. You may also send a claim's recorded bytes with the node's `sendrawtransaction`.
+
+### Raise a waiting claim or refund
+
+A claim doesn't signal replacement. Sending it again with a higher fee doesn't replace it. `htlc.Raise`, or `soq-htlc raise`, raises the fee of a claim or a refund your node's mempool holds. It refuses a spend the mempool doesn't hold (`htlc.ErrNotWaiting`) and an output a block already spends (`htlc.ErrSpent`). It never sends the claim itself.
+
+For a claim, `Raise` sends a child. The child spends the claim's output to the same address and signals replacement. It pays the rate for its own size and the claim's largest relayed size, less what the claim pays. A producer that selects by package takes the two together at that rate. A claim of `htlc.MinAmount` leaves 0.01 SOQ, too little to pay a child. Name more outputs of your own key with `Raising.Inputs`, or `-inputs`. The child takes them in order, only as many as it needs. The next raise replaces the child. It pays at least the fees it replaces, 10 shors a virtual byte for its own size, and a higher rate.
+
+For a refund, `Raise` signs a new refund to the same address at a higher rate. A refund of `htlc.MinAmount` can be raised only to about 1,005 shors a virtual byte: above that, its output falls below 0.01 SOQ.
+
+At no rate, `Raise` pays the node's estimate. For a claim it pays `htlc.BulkFeeRate` from 10 blocks before the claim would lie less than the depth below the lock height, `htlc.BulkBlocks`, and past the lock height. A default producer takes a spend at that rate outside the standard lane. To hold such a claim out, a sender has to fill the other 700,000 virtual bytes of each block at the bulk rate or above, about 7,000 SOQ a block. A claim and a child with one more input pay about 36.8 SOQ together at that rate, as the two-node case measures it. Raise once a block while the claim waits. The node reads its estimate from its own mempool, so a raise at the estimate can find the claim already at it (`htlc.ErrRaised`).
 
 ### Keep a record of each transaction
 
