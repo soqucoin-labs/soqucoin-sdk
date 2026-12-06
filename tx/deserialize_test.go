@@ -105,6 +105,8 @@ func TestDeserializeRefusesWhatSerializeDoesNotWrite(t *testing.T) {
 		"an input count of a thousand":        edit(raw, 6, 1, 0xfd, 0xe8, 3),
 		"an output script length in 9 bytes":  edit(plain, 4+1+41+1+8, 1, 0xff, 34, 0, 0, 0, 0, 0, 0, 0),
 		"an output count in five bytes":       edit(plain, 4+1+41, 1, 0xfe, plain[4+1+41], 0, 0, 0),
+		"an output script of 2^63-1 bytes":    edit(plain, 4+1+41+1+8, 1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f),
+		"an output script of 2^32 bytes":      edit(plain, 4+1+41+1+8, 1, 0xff, 0, 0, 0, 0, 1, 0, 0, 0),
 		"no inputs and no witness":            edit(plain, 4, 42, 0),
 		"hexadecimal digits that are not hex": []byte("zz"),
 	} {

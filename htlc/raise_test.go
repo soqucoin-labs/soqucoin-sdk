@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -289,6 +290,22 @@ func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			b.waiting(c, 1)
 			return b.party(b.payee), c, Raising{FeeRate: 5_000}
 		}, ErrDestination},
+		{"a negative rate", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: -1}
+		}, tx.ErrInvalidAmount},
+		{"a rate that overflows the fee of a claim", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: math.MaxInt64 / 1_000, Bulk: true}
+		}, tx.ErrFeeTooHigh},
+		{"a rate that overflows the fee of a refund", func(b *bench) (Party, *tx.Transaction, Raising) {
+			b.node.info.Blocks, b.node.info.Headers = testLockHeight, testLockHeight
+			r := b.refund(t)
+			b.waiting(r, 1)
+			return b.party(b.payer), r, Raising{FeeRate: math.MaxInt64 / 1_000}
+		}, tx.ErrFeeTooHigh},
 		{"terms with lines out of order", func(b *bench) (Party, *tx.Transaction, Raising) {
 			c := b.claim(t)
 			b.waiting(c, 1)

@@ -44,6 +44,9 @@ type replies struct {
 	// estimate answers FeeRateShorsPerVB, and entries GetMempoolEntry.
 	estimate rpc.FeeEstimate
 	entries  map[string]*rpc.MempoolEntry
+	// spentInMempool are outputs a mempool transaction spends: gettxout
+	// with the mempool answers null for them.
+	spentInMempool map[string]bool
 }
 
 func (r *replies) FeeRateShorsPerVB(context.Context, int) (rpc.FeeEstimate, error) {
@@ -74,8 +77,9 @@ func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error
 func (r *replies) GetTxOut(_ context.Context, txid string, vout uint32, includeMempool bool) (*rpc.TxOut, error) {
 	r.calls++
 	r.withMempool = append(r.withMempool, includeMempool)
-	out, ok := r.outs[fmt.Sprintf("%s:%d", strings.ToLower(txid), vout)] // a node takes an id in either case
-	if !ok {
+	key := fmt.Sprintf("%s:%d", strings.ToLower(txid), vout) // a node takes an id in either case
+	out, ok := r.outs[key]
+	if !ok || (includeMempool && r.spentInMempool[key]) {
 		return nil, nil
 	}
 	held := *out
@@ -1361,5 +1365,41 @@ func TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin(t *testing.T
 	step, _, rawHex := b.record(rec)
 	if step != "claim" || len(b.node.sent) != 1 || b.node.sent[0] != rawHex {
 		t.Errorf("the claim with -secret-public: step %q, %d broadcasts; want the recorded claim sent", step, len(b.node.sent))
+	}
+}
+
+// A child that took another output of the payee's is replaced by the next
+// raise, which names the same output: raise reads it from the blocks alone,
+// so the waiting child's spend of it does not refuse it. fund still refuses
+// an input a mempool transaction spends.
+func TestRaiseNamesAgainAnInputTheWaitingChildSpends(t *testing.T) {
+	b := newBench(t)
+	claimRec := filepath.Join(b.dir, "claim.json")
+	if err := steps["claim"](b, claimRec, "-fee-rate", "1000"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, rawHex := b.record(claimRec)
+	w, err := tx.DeserializeHex(rawHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.node.entries = map[string]*rpc.MempoolEntry{w.TxID(): {Size: w.VSize(), Fee: 1, ModifiedFee: 1, DescendantCount: 2, DescendantSize: 2 * w.VSize(), DescendantFees: 2}}
+	payeeScript, err := address.ScriptFor(b.payee)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payeeCoin := strings.Repeat("c3", 32) + ":1"
+	b.node.outs[payeeCoin] = &rpc.TxOut{BestBlock: "tip", Confirmations: 100, Value: benchAmount, ScriptPubKey: rpc.ScriptPubKey{Hex: hex.EncodeToString(payeeScript)}}
+	b.node.spentInMempool = map[string]bool{payeeCoin: true, coin: true}
+	err = b.run(args([]string{"raise"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30,
+		"-waiting", claimRec, "-inputs", payeeCoin, "-fee-rate", "20000", "-record", filepath.Join(b.dir, "raise.json")})...)
+	if err != nil {
+		t.Fatalf("a raise that names the output the waiting child spends: %v", err)
+	}
+
+	err = b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30,
+		"-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")})...)
+	if err == nil || !strings.Contains(err.Error(), "-inputs") {
+		t.Errorf("fund with an input a mempool transaction spends: got %v, want a refusal of -inputs", err)
 	}
 }
