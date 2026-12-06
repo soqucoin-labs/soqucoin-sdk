@@ -5083,8 +5083,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
-      "find": "\tif own {\n\t\tif _, err := party.Signer.PublicKeyFor(addr)",
-      "replace": "\tif false {\n\t\tif _, err := party.Signer.PublicKeyFor(addr)",
+      "find": "\tif own {\n\t\tif err := signsFor(party.Signer, addr, script[2:])",
+      "replace": "\tif false {\n\t\tif err := signsFor(party.Signer, addr, script[2:])",
       "why": "A claim is raised only when the signer holds the key of its destination, refused before the signer signs."
     },
     {
@@ -5209,8 +5209,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimRefusesADestinationItsSignerCannotSpend",
-      "find": "if _, err := party.Signer.PublicKeyFor(s.PayToAddress); err != nil {",
-      "replace": "if _, err := party.Signer.PublicKeyFor(s.PayToAddress); false && err != nil {",
+      "find": "if err := signsFor(party.Signer, s.PayToAddress, destination[2:]); err != nil {",
+      "replace": "if err := signsFor(party.Signer, s.PayToAddress, destination[2:]); false && err != nil {",
       "why": "Claim refuses a destination its signer holds no key for."
     },
     {
