@@ -57,9 +57,10 @@
 // the tip too near the lock height, the output spent or below the depth, or
 // could not read the node. The bytes of a claim that would show the secret
 // for the first time are never sent. A payee whose secret the other chain
-// already shows has nothing to keep private: it sends the recorded bytes at
-// once, or runs claim with -secret-public, which sends inside the margin, at
-// the lock height and past it, while the output is unspent.
+// already shows has nothing to keep private: it runs claim with
+// -secret-public, which sends inside the margin, at the lock height and past
+// it, while the output is unspent, and pays what replaces a refund that waits
+// in the mempool.
 package main
 
 import (
@@ -414,13 +415,15 @@ func recorder(path, step string) (htlc.Record, error) {
 // transaction is the second audit of htlc.Claim: the claim was not sent. Its
 // bytes show the secret at a tip from which the refund can win, so a claim
 // that shows the secret for the first time stays unsent; a payee whose secret
-// the other chain already shows sends them at once.
+// the other chain already shows runs claim -secret-public, which pays what
+// replaces a refund waiting in the mempool. The recorded bytes pay the rate
+// they were built at, and a node keeps a waiting refund over them.
 func recorded(err error, t *tx.Transaction, path string) error {
 	if t == nil || errors.Is(err, htlc.ErrRecord) {
 		return err
 	}
 	if errors.Is(err, htlc.ErrLockTooNear) {
-		return fmt.Errorf("%w\nnothing was sent. transaction %s is in %s, which holds the secret. If this claim would show the secret for the first time, do not send those bytes, now or later: run the step again under a new record; it refuses before it signs once the margin is gone. If the other chain already shows the secret, there is nothing to keep private: send those bytes at once with the node's sendrawtransaction", err, t.TxID(), path)
+		return fmt.Errorf("%w\nnothing was sent. transaction %s is in %s, which holds the secret. If this claim would show the secret for the first time, do not send those bytes, now or later: run the step again under a new record; it refuses before it signs once the margin is gone. If the other chain already shows the secret, there is nothing to keep private: run claim again at once with -secret-public under a new record; it pays what replaces a refund that waits in the mempool, which those bytes do not", err, t.TxID(), path)
 	}
 	return fmt.Errorf("%w\ntransaction %s is in %s: if the node may hold it, send those bytes again and build no second one", err, t.TxID(), path)
 }

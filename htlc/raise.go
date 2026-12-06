@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
@@ -18,9 +20,9 @@ import (
 var (
 	// ErrNotWaiting marks a spend the node's mempool does not hold. Raise
 	// sends no claim: the record of a claim that Claim held back has never
-	// shown the secret. A claim that was sent, or whose secret the other chain
-	// already shows, is sent again with the node's sendrawtransaction and
-	// raised after.
+	// shown the secret. A payee whose secret the other chain already shows
+	// sends a claim with ClaimPublicSecret, which replaces a waiting refund,
+	// and raises it after.
 	ErrNotWaiting = errors.New("htlc: the node's mempool does not hold the spend")
 
 	// ErrRaised marks a waiting spend that already pays the rate asked: a
@@ -37,7 +39,17 @@ var (
 	// checks), and getmempoolentry gives the claim's descendants together, so
 	// Raise replaces one child with no descendant of its own.
 	ErrDescendants = errors.New("htlc: the mempool holds more than one transaction below the claim")
+
+	// ErrNoReplacement marks a spend that waits in the mempool and that the
+	// claim of ClaimPublicSecret cannot replace: it does not signal
+	// replacement, or the claim cannot pay what the node asks of a
+	// replacement within its ceiling and keep its output. Nothing was sent.
+	ErrNoReplacement = errors.New("htlc: the claim cannot replace the spend the mempool holds")
 )
+
+// leastSpendVSize is a bound below the virtual size of every spend of the
+// contract: its witness holds a signature item and a key.
+const leastSpendVSize = (signatureItemSize + types.PublicKeySize) / 4
 
 // nodeMaxTxFee is the fee above which a node's sendrawtransaction refuses a
 // transaction sent without allowhighfees (src/validation.h,
@@ -203,7 +215,7 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 	if claim {
 		t, err = child(party, spend, destination, entry.DescendantFees-entry.ModifiedFee, entry.DescendantSize-entry.Size, size, paid, rate, ceiling, r)
 	} else {
-		t, err = replacement(party, terms.Params, funded, destination, entry.DescendantFees, size, paid, rate, r.Bulk)
+		t, err = replacement(party, terms.Params, funded, destination, *entry, size, spend.VSize(), paid, rate, r.Bulk)
 	}
 	if err != nil {
 		return nil, err
@@ -280,16 +292,35 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 }
 
 // replacement builds and signs the refund that replaces a waiting one.
-// conflicting is the fees of the waiting refund and its descendants, size
-// its size and paid its fee.
-func replacement(party Party, p Params, funded types.UTXO, destination string, conflicting, size, paid, rate int64, bulk bool) (*tx.Transaction, error) {
+// waiting is the waiting refund's mempool entry, size the size it is priced
+// at, own its size as recorded and paid its fee.
+func replacement(party Party, p Params, funded types.UTXO, destination string, waiting rpc.MempoolEntry, size, own, paid, rate int64, bulk bool) (*tx.Transaction, error) {
 	if paid >= rate*size {
 		return nil, fmt.Errorf("%w: the refund pays %d for %d virtual bytes, %d shors a vB asked", ErrRaised, paid, size, rate)
 	}
-	// The new refund has the waiting one's form and size, and its fee is the
-	// rate for that size: at least the fees it replaces and the increment.
-	floor := (conflicting+size-1)/size + incrementalRelayRate
+	// The new refund has the waiting one's form and size.
+	floor := replacementFloor(waiting.DescendantFees, waiting.ModifiedFee, waiting.Size, size, own)
 	return buildSpend(p, funded, nil, destination, max(rate, floor), bulk, party.Signer, party.Address)
+}
+
+// replacementFloor returns the least rate, in shors per virtual byte of
+// priced, at which a spend priced at priced virtual bytes and sent at own
+// replaces a waiting one at a node (soqucoin src/validation.cpp, the
+// replacement checks): its fee covers conflicting, the fees of the waiting
+// spend and of what the mempool holds below it, and incrementalRelayRate for
+// priced; and its fee for own is a higher rate than fee for size, the
+// waiting spend's, compared as the node compares rates, in shors per 1,000
+// virtual bytes rounded down. A waiting rate above BulkFeeRate, fees above
+// tx.MaxMoney or a size below one give math.MaxInt64, which every ceiling
+// refuses.
+func replacementFloor(conflicting, fee, size, priced, own int64) int64 {
+	if size < 1 || priced < 1 || own < 1 || conflicting > tx.MaxMoney || fee/size > BulkFeeRate {
+		return math.MaxInt64
+	}
+	floor := (conflicting+priced-1)/priced + incrementalRelayRate
+	old := fee/size*1000 + fee%size*1000/size
+	byRate := ((old+1)*own + 999) / 1000 // the least fee for own above old
+	return max(floor, (byRate+priced-1)/priced)
 }
 
 // spendDestination returns the address of the party's network whose script

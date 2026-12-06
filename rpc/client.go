@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -446,6 +447,16 @@ func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntr
 	if err != nil {
 		return nil, fmt.Errorf("getmempoolentry: %w", err)
 	}
+	e, _, err := parseMempoolEntry(result)
+	if err != nil {
+		return nil, fmt.Errorf("parse getmempoolentry: %w", err)
+	}
+	return e, nil
+}
+
+// parseMempoolEntry reads one entry as getmempoolentry and getrawmempool
+// print it, and the ids of its parents in the mempool ("depends").
+func parseMempoolEntry(result json.RawMessage) (*MempoolEntry, []string, error) {
 	var raw struct {
 		Size            *int64      `json:"size"`
 		Fee             json.Number `json:"fee"`
@@ -453,16 +464,17 @@ func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntr
 		DescendantCount *int64      `json:"descendantcount"`
 		DescendantSize  *int64      `json:"descendantsize"`
 		DescendantFees  *int64      `json:"descendantfees"`
+		Depends         []string    `json:"depends"`
 	}
 	if err := json.Unmarshal(result, &raw); err != nil {
-		return nil, fmt.Errorf("parse getmempoolentry: %w", err)
+		return nil, nil, err
 	}
 	if raw.Size == nil || raw.DescendantCount == nil || raw.DescendantSize == nil || raw.DescendantFees == nil {
-		return nil, fmt.Errorf("parse getmempoolentry: %w: a size, count or fee is missing", types.ErrAmountFormat)
+		return nil, nil, fmt.Errorf("%w: a size, count or fee is missing", types.ErrAmountFormat)
 	}
 	fee, err := types.ParseSOQ(raw.Fee.String())
 	if err != nil {
-		return nil, fmt.Errorf("parse getmempoolentry fee: %w", err)
+		return nil, nil, fmt.Errorf("fee: %w", err)
 	}
 	// prioritisetransaction can take a delta below zero, and the node prints
 	// fee + delta without a floor.
@@ -472,10 +484,74 @@ func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntr
 		modified = -modified
 	}
 	if err != nil {
-		return nil, fmt.Errorf("parse getmempoolentry modifiedfee: %w", err)
+		return nil, nil, fmt.Errorf("modifiedfee: %w", err)
 	}
 	return &MempoolEntry{Size: *raw.Size, Fee: fee, ModifiedFee: modified,
-		DescendantCount: *raw.DescendantCount, DescendantSize: *raw.DescendantSize, DescendantFees: *raw.DescendantFees}, nil
+		DescendantCount: *raw.DescendantCount, DescendantSize: *raw.DescendantSize, DescendantFees: *raw.DescendantFees}, raw.Depends, nil
+}
+
+// MempoolSpend is a transaction of the node's mempool that spends an output:
+// its id, its bytes in hexadecimal and its mempool entry.
+type MempoolSpend struct {
+	TxID  string
+	Hex   string
+	Entry MempoolEntry
+}
+
+// MempoolSpender returns the transaction of the node's mempool that spends
+// txid:vout, an output a block holds, or nil when no transaction it reads
+// spends it. The node keeps no index of the outputs its mempool spends, so
+// MempoolSpender reads every entry of getrawmempool and asks
+// getrawtransaction only for those of a virtual size from minSize to maxSize
+// with no parent in the mempool, in the order of their ids. An entry that
+// leaves the mempool between the two reads is passed over.
+func (c *Client) MempoolSpender(ctx context.Context, txid string, vout uint32, minSize, maxSize int64) (*MempoolSpend, error) {
+	result, err := c.Call(ctx, "getrawmempool", true)
+	if err != nil {
+		return nil, fmt.Errorf("getrawmempool: %w", err)
+	}
+	var pool map[string]json.RawMessage
+	if err := json.Unmarshal(result, &pool); err != nil {
+		return nil, fmt.Errorf("parse getrawmempool: %w", err)
+	}
+	ids := make([]string, 0, len(pool))
+	for id := range pool {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		entry, depends, err := parseMempoolEntry(pool[id])
+		if err != nil {
+			return nil, fmt.Errorf("parse getrawmempool entry %s: %w", id, err)
+		}
+		if entry.Size < minSize || entry.Size > maxSize || len(depends) > 0 {
+			continue
+		}
+		raw, err := c.Call(ctx, "getrawtransaction", id, 1)
+		var rpcErr *Error
+		if errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("getrawtransaction %s: %w", id, err)
+		}
+		var decoded struct {
+			Hex string `json:"hex"`
+			Vin []struct {
+				TxID string `json:"txid"`
+				Vout uint32 `json:"vout"`
+			} `json:"vin"`
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return nil, fmt.Errorf("parse getrawtransaction %s: %w", id, err)
+		}
+		for _, in := range decoded.Vin {
+			if strings.EqualFold(in.TxID, txid) && in.Vout == vout {
+				return &MempoolSpend{TxID: id, Hex: decoded.Hex, Entry: *entry}, nil
+			}
+		}
+	}
+	return nil, nil
 }
 
 // GetTxOut queries the UTXO set for a specific output.

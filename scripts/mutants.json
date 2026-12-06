@@ -3183,9 +3183,9 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestClaimHeldBackAfterTheRecordSaysNothingWasSent",
-      "find": ". If the other chain already shows the secret, there is nothing to keep private: send those bytes at once with the node's sendrawtransaction\", err, t.TxID(), path)",
+      "find": ". If the other chain already shows the secret, there is nothing to keep private: run claim again at once with -secret-public under a new record; it pays what replaces a refund that waits in the mempool, which those bytes do not\", err, t.TxID(), path)",
       "replace": "\", err, t.TxID(), path)",
-      "why": "A payee whose secret the other chain already shows loses the output when it leaves the recorded claim unsent. The text for a claim held back says what that party does."
+      "why": "A payee whose secret the other chain already shows loses the output when its claim is not mined before the refund. The text for a claim held back says what that party does: claim -secret-public, which replaces a waiting refund."
     },
     {
       "id": "tx-send-payee-held-to-the-per-byte-floor",
@@ -5182,8 +5182,8 @@
       "file": "htlc/raise.go",
       "package": "./htlc",
       "test": "TestAWaitingRefundIsReplacedAtAHigherRate",
-      "find": "floor := (conflicting+size-1)/size + incrementalRelayRate",
-      "replace": "floor := (conflicting+size-1) / size",
+      "find": "floor := (conflicting+priced-1)/priced + incrementalRelayRate",
+      "replace": "floor := (conflicting+priced-1) / priced",
       "why": "A replacing refund pays the relay increment above the fees it replaces."
     },
     {
@@ -5500,6 +5500,78 @@
       "find": "if r.err == nil && v > uint64(len(r.b)) {",
       "replace": "if r.err == nil && v > uint64(len(r.b)) && v>>33 != 0 {",
       "why": "a count past the bytes left reaches the conversion to int, which a 32-bit platform truncates."
+    },
+    {
+      "id": "htlc-public-secret-claim-skips-the-replacement-floor",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsOverAWaitingRefund",
+      "find": "priced, t.VSize()); floor > rate {",
+      "replace": "priced, t.VSize()); false && floor > rate {",
+      "why": "A claim of a public secret at the estimate does not replace a refund waiting at the same rate: the node refuses it (-26, insufficient fee) and the refund is mined."
+    },
+    {
+      "id": "htlc-public-secret-claim-over-a-waiting-claim",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimRefusesWhatItCannotReplace",
+      "find": "\tif !signals {\n",
+      "replace": "\tif false {\n",
+      "why": "A waiting claim does not signal replacement; a claim built to replace it is refused by the node and shows nothing new. The party raises its own claim with Raise."
+    },
+    {
+      "id": "htlc-public-secret-claim-trusts-the-spender-named",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimRefusesWhatItCannotReplace",
+      "find": "if !spends || w.Entry.Size <= 0 {",
+      "replace": "if w.Entry.Size <= 0 {",
+      "why": "A floor priced over a transaction that does not spend the output says nothing of what the node asks of the claim."
+    },
+    {
+      "id": "htlc-public-secret-claim-reads-no-bounds",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsOverAWaitingRefund",
+      "find": "node.MempoolSpender(ctx, txid, vout, leastSpendVSize, LargestClaimVSize)",
+      "replace": "node.MempoolSpender(ctx, txid, vout, 0, LargestClaimVSize)",
+      "why": "The bounds hold the scan of the mempool to transactions of a contract spend's size: every other entry costs a getrawtransaction."
+    },
+    {
+      "id": "htlc-replacement-floor-drops-the-rate-term",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestTheReplacementFloorIsTheLeastRateTheNodeTakes",
+      "find": "return max(floor, (byRate+priced-1)/priced)",
+      "replace": "return max(floor, byRate*0)",
+      "why": "A claim larger than the refund it replaces must also pay a higher rate than the refund's; past about 1,700 shors a vB the fee term alone is below it."
+    },
+    {
+      "id": "htlc-replacement-floor-unbounded-rate",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestTheReplacementFloorIsTheLeastRateTheNodeTakes",
+      "find": "conflicting > tx.MaxMoney || fee/size > BulkFeeRate {",
+      "replace": "conflicting > tx.MaxMoney {",
+      "why": "A waiting rate above every ceiling has no floor a spend can pay, and its product with the size can leave int64."
+    },
+    {
+      "id": "rpc-mempool-spender-reads-entries-with-parents",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestMempoolSpenderReadsOnlyTheEntriesThatCanSpendTheOutput",
+      "find": "entry.Size > maxSize || len(depends) > 0 {",
+      "replace": "entry.Size > maxSize || len(depends) < 0 {",
+      "why": "A transaction with a parent in the mempool does not spend an output a block holds; asking for it costs a call per entry."
+    },
+    {
+      "id": "rpc-mempool-spender-stops-at-a-departed-entry",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestMempoolSpenderReadsOnlyTheEntriesThatCanSpendTheOutput",
+      "find": "\t\tif errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {\n\t\t\tcontinue\n\t\t}",
+      "replace": "\t\t_ = rpcErr",
+      "why": "An entry that left the mempool between the two reads is no error: the spend may be the next entry."
     }
   ]
 }

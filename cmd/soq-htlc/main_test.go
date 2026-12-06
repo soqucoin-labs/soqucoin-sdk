@@ -44,6 +44,7 @@ type replies struct {
 	// estimate answers FeeRateShorsPerVB, and entries GetMempoolEntry.
 	estimate rpc.FeeEstimate
 	entries  map[string]*rpc.MempoolEntry
+	spender  *rpc.MempoolSpend
 	// spentInMempool are outputs a mempool transaction spends: gettxout
 	// with the mempool answers null for them.
 	spentInMempool map[string]bool
@@ -52,6 +53,12 @@ type replies struct {
 func (r *replies) FeeRateShorsPerVB(context.Context, int) (rpc.FeeEstimate, error) {
 	r.calls++
 	return r.estimate, nil
+}
+
+// MempoolSpender answers spender, the spend the mempool holds.
+func (r *replies) MempoolSpender(context.Context, string, uint32, int64, int64) (*rpc.MempoolSpend, error) {
+	r.calls++
+	return r.spender, nil
 }
 
 func (r *replies) GetMempoolEntry(_ context.Context, txid string) (*rpc.MempoolEntry, error) {
@@ -800,8 +807,9 @@ func TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked(t *testing.
 // The tip moves into the margin while the claim is signed and recorded. The
 // claim is in the record and was not sent, and the error says what that means
 // for each party: a claim that would show the secret for the first time stays
-// unsent, and a payee whose secret the other chain already shows sends the
-// recorded bytes at once.
+// unsent, and a payee whose secret the other chain already shows runs claim
+// -secret-public, whose claim replaces a waiting refund; the recorded bytes do
+// not.
 func TestClaimHeldBackAfterTheRecordSaysNothingWasSent(t *testing.T) {
 	b := newBench(t)
 	b.node.later = benchTip + 1 // one block inside the depth and the inclusion
@@ -817,12 +825,12 @@ func TestClaimHeldBackAfterTheRecordSaysNothingWasSent(t *testing.T) {
 	}
 	text := err.Error()
 	for _, want := range []string{"nothing was sent", rec, txid, "holds the secret", "for the first time, do not send",
-		"If the other chain already shows the secret", "send those bytes at once"} {
+		"If the other chain already shows the secret", "-secret-public", "replaces a refund that waits"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the error does not hold %q: %v", want, err)
 		}
 	}
-	if strings.Contains(text, "send those bytes again") {
+	if strings.Contains(text, "send those bytes again") || strings.Contains(text, "send those bytes at once") {
 		t.Errorf("the error tells the caller to send the bytes of a claim that was held back: %v", err)
 	}
 	if strings.Contains(text, hex.EncodeToString(b.secret[:])) {

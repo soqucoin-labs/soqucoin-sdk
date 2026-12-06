@@ -6,6 +6,8 @@ package rpc
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
@@ -70,5 +72,62 @@ func TestGetMempoolEntryOfATransactionNotHeld(t *testing.T) {
 		case c.want != nil && c.want.Error() != "any" && !errors.Is(err, c.want):
 			t.Errorf("%s: got %v, want %v", c.name, err, c.want)
 		}
+	}
+}
+
+// MempoolSpender reads getrawmempool and asks getrawtransaction only for an
+// entry of a size in the bounds with no parent in the mempool. It returns
+// the one that spends the output, passes over one that left the mempool
+// between the two reads, and returns nil when none spends it.
+func TestMempoolSpenderReadsOnlyTheEntriesThatCanSpendTheOutput(t *testing.T) {
+	const out = "aa00000000000000000000000000000000000000000000000000000000000000"
+	entry := func(size int, depends string) string {
+		return `{"size":` + strconv.Itoa(size) + `,"fee":0.01667000,"modifiedfee":0.01667000,"descendantcount":1,"descendantsize":` +
+			strconv.Itoa(size) + `,"descendantfees":1667000,"depends":[` + depends + `]}`
+	}
+	pool := ok(`{"01":` + entry(500, ``) + `,"02":` + entry(1389, `"ff"`) + `,"03":` + entry(1389, ``) +
+		`,"04":` + entry(1389, ``) + `,"05":` + entry(1389, ``) + `,"06":` + entry(2000, ``) + `}`)
+	var fetched []string
+	c, _ := rpcServer(t, func(method string, params []interface{}) string {
+		switch method {
+		case "getrawmempool":
+			if len(params) != 1 || params[0] != true {
+				t.Errorf("getrawmempool params %v, want verbose", params)
+			}
+			return pool
+		case "getrawtransaction":
+			id, _ := params[0].(string)
+			fetched = append(fetched, id)
+			switch id {
+			case "03":
+				return `{"result":null,"error":{"code":-5,"message":"No such mempool transaction"},"id":1}`
+			case "04":
+				return ok(`{"hex":"0400","vin":[{"txid":"` + out + `","vout":0}]}`)
+			default:
+				return ok(`{"hex":"0500","vin":[{"txid":"` + strings.ToUpper(out) + `","vout":1}]}`)
+			}
+		}
+		t.Errorf("method %q", method)
+		return ok(`null`)
+	})
+	got, err := c.MempoolSpender(context.Background(), out, 1, 1000, 1676)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := MempoolEntry{Size: 1389, Fee: 1_667_000, ModifiedFee: 1_667_000, DescendantCount: 1, DescendantSize: 1389, DescendantFees: 1_667_000}
+	if got == nil || got.TxID != "05" || got.Hex != "0500" || got.Entry != want {
+		t.Errorf("got %+v, want 05 with its bytes and entry", got)
+	}
+	if strings.Join(fetched, ",") != "03,04,05" {
+		t.Errorf("getrawtransaction asked for %v, want 03, 04 and 05: the sizes in the bounds with no parent in the mempool", fetched)
+	}
+
+	fetched = nil
+	if got, err := c.MempoolSpender(context.Background(), out, 2, 1000, 1676); err != nil || got != nil {
+		t.Errorf("an output no entry spends: got %+v and %v, want nil and no error", got, err)
+	}
+	pool = `{"result":null,"error":{"code":-28,"message":"Loading"},"id":1}`
+	if _, err := c.MempoolSpender(context.Background(), out, 1, 1000, 1676); !errors.Is(err, ErrTransient) {
+		t.Errorf("a node warming up: got %v, want ErrTransient", err)
 	}
 }
