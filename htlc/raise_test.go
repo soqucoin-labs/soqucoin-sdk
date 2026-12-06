@@ -181,6 +181,23 @@ func TestARaiseAtNoRatePaysAtMostTheContractAmount(t *testing.T) {
 	}
 	b.quiet(t, "a raise past the cap")
 
+	// A claim of an output funded above the amount, already paying all but
+	// 1,104 shors of it: a child below the relay floor of 100 shors a vB for
+	// its own size is refused, not signed.
+	b, _, _, aux = setup()
+	b.node.out.Value, b.funded.Value = 2*MinAmount, 2*MinAmount
+	claim, err = BuildClaim(b.p, b.funded, b.preimage, b.payee.addr, 2_596, b.m, b.payee.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paid = 2*MinAmount - claim.Outputs[0].Value; paid != 4_350_896 {
+		t.Fatalf("the claim pays %d, want 4,350,896", paid)
+	}
+	b.waiting(claim, paid)
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{Inputs: []types.UTXO{aux}}, b.keep); !errors.Is(err, ErrRaiseCap) {
+		t.Errorf("a raise at no rate whose cap leaves the child below the relay floor: got %v, want ErrRaiseCap", err)
+	}
+	b.quiet(t, "a child below the relay floor")
 
 	// A refund of an output funded above the amount: at no rate its
 	// replacement pays at most the amount, and refuses when the node asks more.

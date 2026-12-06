@@ -297,6 +297,9 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 			// the claim alone pays the rate.
 			return nil, fmt.Errorf("%w: the claim pays %d and owes its child %d at %d shors a vB", ErrRaised, paid, fee, rate)
 		}
+		// A node relays no child below the relay floor for its own size.
+		least = max(least, types.MinRelayFeeRate*own)
+		fee = max(fee, least)
 		if paid+fee > limit {
 			if limit-paid < least {
 				return nil, fmt.Errorf("%w: the claim and its child may pay %d, the claim pays %d and the node takes a child of %d virtual bytes at %d or more",
