@@ -110,6 +110,97 @@ func TestAChildOfTheSmallestClaimTakesAnotherInputOfThePayee(t *testing.T) {
 	}
 }
 
+// A raise at no rate pays at most the contract amount for the spend and any
+// child together. The figures of the review: a claim of MinAmount at the
+// estimate, 1,000, the tip 40 blocks before the lock height at a depth of 30,
+// so the raise takes BulkFeeRate, and one other output of 60 SOQ named. The
+// bulk rate alone asks about 36.8 SOQ of the child; the package pays the
+// contract amount. A rate the caller gives keeps the 100 SOQ child limit
+// alone. A cap below what the node takes over the child it would replace is
+// refused with ErrRaiseCap, before the signer is asked.
+func TestARaiseAtNoRatePaysAtMostTheContractAmount(t *testing.T) {
+	ctx := context.Background()
+	setup := func() (*bench, *tx.Transaction, int64, types.UTXO) {
+		b := newBench(t)
+		b.terms.Amount, b.node.out.Value, b.funded.Value = MinAmount, MinAmount, MinAmount
+		claim := b.claim(t)
+		paid := MinAmount - claim.Outputs[0].Value
+		b.waiting(claim, paid)
+		b.node.estimate = rpc.FeeEstimate{NodeRate: types.RecommendedFeeRate, Rate: types.RecommendedFeeRate, Blocks: 2}
+		tip := int64(testLockHeight - 40)
+		b.node.info.Blocks, b.node.info.Headers = tip, tip
+		aux := types.UTXO{TxID: strings.Repeat("1", 64), Vout: 2, Value: 60 * types.ShorsPerSOQ, Address: b.payee.addr}
+		return b, claim, paid, aux
+	}
+
+	b, claim, paid, aux := setup()
+	child, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{Inputs: []types.UTXO{aux}}, b.keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := claim.Outputs[0].Value
+	if len(child.Inputs) == 2 {
+		in += aux.Value
+	}
+	if fee := in - child.Outputs[0].Value; paid+fee != MinAmount {
+		t.Errorf("the claim pays %d and its child %d at no rate in the last blocks: %d together, want the contract amount %d", paid, fee, paid+fee, int64(MinAmount))
+	}
+
+	b, claim, _, aux = setup()
+	child, err = Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: BulkFeeRate, Bulk: true, Inputs: []types.UTXO{aux}}, b.keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fee := claim.Outputs[0].Value + aux.Value - child.Outputs[0].Value; fee <= MinAmount {
+		t.Errorf("a child at BulkFeeRate given by the caller pays %d, want the rate's fee, above the contract amount", fee)
+	}
+
+	// A child already in the mempool pays all but 1,000 shors of the cap: its
+	// replacement must pay its fee and 10 shors a vB more.
+	b, claim, _, aux = setup()
+	e := b.node.entries[claim.TxID()]
+	e.DescendantCount, e.DescendantSize, e.DescendantFees = 2, e.Size+1_000, MinAmount-1_000
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{Inputs: []types.UTXO{aux}}, b.keep); !errors.Is(err, ErrRaiseCap) {
+		t.Errorf("a raise at no rate whose cap is below the replacement's fee: got %v, want ErrRaiseCap", err)
+	}
+	b.quiet(t, "a raise past the cap")
+
+	// A refund of an output funded above the amount: at no rate its
+	// replacement pays at most the amount, and refuses when the node asks more.
+	for _, c := range []struct {
+		name     string
+		estimate int64
+		want     error
+	}{
+		{"an estimate past the cap", 10_000, nil},
+		{"a waiting refund at the cap", 0, ErrRaiseCap},
+	} {
+		b := newBench(t)
+		b.terms.Amount = MinAmount
+		b.node.info.Blocks, b.node.info.Headers = testLockHeight, testLockHeight
+		refund := b.refund(t)
+		paid := testFundedValue - refund.Outputs[0].Value
+		b.waiting(refund, paid)
+		b.node.estimate = rpc.FeeEstimate{NodeRate: c.estimate, Rate: c.estimate, Blocks: 2}
+		if c.want != nil {
+			e := b.node.entries[refund.TxID()]
+			e.Fee, e.ModifiedFee, e.DescendantFees = MinAmount, MinAmount, MinAmount
+			b.node.estimate = rpc.FeeEstimate{NodeRate: 10_000, Rate: 10_000, Blocks: 2}
+		}
+		got, err := Raise(ctx, b.node, b.party(b.payer), b.terms, refund, Raising{}, b.keep)
+		if !errors.Is(err, c.want) {
+			t.Fatalf("%s: got %v, want %v", c.name, err, c.want)
+		}
+		if c.want != nil {
+			b.quiet(t, c.name)
+			continue
+		}
+		if fee := testFundedValue - got.Outputs[0].Value; fee > MinAmount || fee <= MinAmount-largestForm(got).VSize()-tx.FeeMarginVBytes {
+			t.Errorf("%s: the replacement pays %d, want the most within the contract amount %d", c.name, fee, int64(MinAmount))
+		}
+	}
+}
+
 // A child the mempool holds is replaced by the next raise: the new child pays
 // the fees it replaces and the relay increment for its own size, at a higher
 // rate. Asked at the rate the two already pay, Raise sends nothing.

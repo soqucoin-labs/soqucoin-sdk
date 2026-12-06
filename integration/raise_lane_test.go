@@ -128,8 +128,8 @@ func TestAClaimHeldByAFullLaneIsMinedAfterItsChild(t *testing.T) {
 	n := h.fill(t, above)
 	s.heldOut(t, fmt.Sprintf("a claim at the default rate under a lane of %d payments at %d shors a vB", n, above), claim.TxID())
 
-	// The holder keeps the lane full. The claim's output holds 0.01 SOQ, so the
-	// child takes one more output of the payee's signer.
+	// The holder keeps the lane full. The child takes one more output of the
+	// payee's signer only when the claim's output cannot pay it.
 	h.fill(t, above)
 	child, err := htlc.Raise(ctx, s.sender.rpc, s.party(s.payee), terms, claim, htlc.Raising{Inputs: h.coins[:1]}, nil)
 	if err != nil {
@@ -142,7 +142,10 @@ func TestAClaimHeldByAFullLaneIsMinedAfterItsChild(t *testing.T) {
 	if left := int64(terms.Params.LockHeight) - s.peer.height(); left <= 0 {
 		t.Fatalf("the claim was mined %d blocks past the lock height", -left)
 	}
-	childFee := claim.Outputs[0].Value + h.coins[0].Value - child.Outputs[0].Value
+	childFee := claim.Outputs[0].Value - child.Outputs[0].Value
+	if len(child.Inputs) > 1 {
+		childFee += h.coins[0].Value
+	}
 	t.Logf("the claim pays %d and its child %d, for %d and %d virtual bytes", funded.Value-claim.Outputs[0].Value, childFee, claim.VSize(), child.VSize())
 }
 
@@ -201,9 +204,14 @@ func TestARefundHeldByAFullLaneIsMinedAfterItsReplacement(t *testing.T) {
 // The regtest case of Phase D's item 4: a claim at the default rate with the
 // lane kept full to the lock height by a sender that bids one step above it,
 // and above its child after every raise. Raised at no rate in each block, the
-// claim pays the node's estimate, then htlc.BulkFeeRate in the last
-// htlc.BulkBlocks blocks, where the lane no longer holds it: it is mined
-// before the lock height.
+// claim pays the node's estimate. In the last htlc.BulkBlocks blocks a raise
+// at no rate takes htlc.BulkFeeRate, and the claim and its child pay at most
+// the contract amount, htlc.MinAmount, far below the bulk rate for the two:
+// the raise pays it, or refuses with htlc.ErrRaiseCap when the node asks more
+// of the child it would replace. The payee then gives the bulk rate, the lane no longer holds the
+// claim, and it is mined before the lock height. A contract of a higher value
+// is no case here: a default producer fills its priority area by coin age
+// before the lane, and takes such a claim there.
 func TestAClaimUnderALaneKeptFullIsRaisedAndMinedBeforeTheLockHeight(t *testing.T) {
 	s := startSwapPair(t)
 	ctx := context.Background()
@@ -237,8 +245,8 @@ func TestAClaimUnderALaneKeptFullIsRaisedAndMinedBeforeTheLockHeight(t *testing.
 	h.fill(t, above)
 	s.heldOut(t, fmt.Sprintf("the claim at the default rate under a lane at %d shors a vB", above), claim.TxID())
 
-	// The payee's child takes a coinbase output of its signer's: the bulk rate
-	// for the claim and the child is more than the claim's output holds.
+	// The payee names a coinbase output of its signer's, which the child takes
+	// when the claim's output cannot pay it.
 	extra := []types.UTXO{s.coins[2]}
 	// The node's estimate is read from its mempool, where the holder has not
 	// bid again yet after a block: a raise at the estimate can find the claim
@@ -255,6 +263,8 @@ func TestAClaimUnderALaneKeptFullIsRaisedAndMinedBeforeTheLockHeight(t *testing.
 			}
 		case errors.Is(err, htlc.ErrRaised) && child != nil && lock-tip-depth > htlc.BulkBlocks:
 			t.Logf("tip %d: %v", tip, err)
+		case errors.Is(err, htlc.ErrRaiseCap) && child != nil && lock-tip-depth <= htlc.BulkBlocks:
+			t.Logf("tip %d: %v", tip, err)
 		default:
 			t.Fatalf("Raise at tip %d, lock height %d: %v", tip, lock, err)
 		}
@@ -264,8 +274,18 @@ func TestAClaimUnderALaneKeptFullIsRaisedAndMinedBeforeTheLockHeight(t *testing.
 			if err != nil || e == nil {
 				t.Fatalf("the sender's mempool entry of the claim: %+v, %v", e, err)
 			}
-			t.Logf("tip %d, %d blocks before the depth below the lock height: the claim and its child pay %d shors for %d virtual bytes, %d shors a vB",
-				tip, lock-tip-depth, e.DescendantFees, e.DescendantSize, pays)
+			t.Logf("tip %d, %d blocks before the depth below the lock height: at no rate the claim and its child pay %d shors for %d virtual bytes",
+				tip, lock-tip-depth, e.DescendantFees, e.DescendantSize)
+			if e.DescendantFees > terms.Amount {
+				t.Fatalf("at no rate in the last blocks the claim and its child pay %d, more than the contract amount %d", e.DescendantFees, terms.Amount)
+			}
+			child, err = htlc.Raise(ctx, s.sender.rpc, s.party(s.payee), terms, claim, htlc.Raising{FeeRate: htlc.BulkFeeRate, Bulk: true, Inputs: extra}, nil)
+			if err != nil {
+				t.Fatalf("Raise at the bulk rate given at tip %d: %v", tip, err)
+			}
+			if _, ok := s.reachesPeer(child.TxID(), wait); !ok {
+				t.Fatalf("the child at the bulk rate did not reach the peer\n%s", s.peerLog(child.TxID()))
+			}
 			break
 		}
 		above = pays + 10

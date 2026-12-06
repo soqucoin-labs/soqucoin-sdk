@@ -5572,6 +5572,33 @@
       "find": "\t\tif errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {\n\t\t\tcontinue\n\t\t}",
       "replace": "\t\t_ = rpcErr",
       "why": "An entry that left the mempool between the two reads is no error: the spend may be the next entry."
+    },
+    {
+      "id": "htlc-raise-at-no-rate-uncapped",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "\tif r.FeeRate == 0 {\n\t\tlimit = terms.Amount\n\t}",
+      "replace": "\tif r.FeeRate < 0 {\n\t\tlimit = terms.Amount\n\t}",
+      "why": "A raise at no rate in the last blocks takes the bulk rate: a child of a MinAmount claim pays 36.81 SOQ, and a payer that produces blocks can hold the claim out and collect it."
+    },
+    {
+      "id": "htlc-raise-cap-pays-below-the-replacement",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "\t\t\tif limit-paid < least {",
+      "replace": "\t\t\tif limit-paid < 0 {",
+      "why": "A capped child below what the node takes over the child it replaces is signed and refused at the node."
+    },
+    {
+      "id": "htlc-raise-refund-uncapped",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "\tif top := limit / size; rate > top {",
+      "replace": "\tif top := limit / size; false && rate > top {",
+      "why": "A refund replacement at no rate pays the estimate past the contract amount on an output funded above it."
     }
   ]
 }

@@ -45,6 +45,11 @@ var (
 	// replacement, or the claim cannot pay what the node asks of a
 	// replacement within its ceiling and keep its output. Nothing was sent.
 	ErrNoReplacement = errors.New("htlc: the claim cannot replace the spend the mempool holds")
+
+	// ErrRaiseCap marks a raise at no rate whose cap, the contract amount for
+	// the spend and its child together, is below what the node takes as the
+	// raise. Nothing was signed. A rate given by the caller is not capped.
+	ErrRaiseCap = errors.New("htlc: a raise at no rate pays at most the contract amount, and the node asks more")
 )
 
 // leastSpendVSize is a bound below the virtual size of every spend of the
@@ -82,7 +87,8 @@ type Raising struct {
 	// FeeRate is the rate in shors per virtual byte that a claim and its
 	// child pay together, or that the new refund pays. Zero takes the node's
 	// estimate (Spend.FeeRate), and for a claim BulkFeeRate with Bulk in the
-	// last BulkBlocks blocks.
+	// last BulkBlocks blocks; at zero the spend and its child pay at most the
+	// contract amount together.
 	FeeRate int64
 	// Bulk raises the ceiling to BulkFeeRate, as Spend.Bulk does.
 	Bulk bool
@@ -107,7 +113,12 @@ type Raising struct {
 // there on, past the lock height too: a block producer of the default
 // settings takes a transaction at the bulk rate outside the standard lane. A
 // claim in the mempool has shown its secret, so Raise has no margin. A refund
-// at no rate is raised at the estimate.
+// at no rate is raised at the estimate. At no rate the spend and any child
+// pay at most the contract amount, Terms.Amount, together: a payee whose
+// claim is never mined loses that much. A raise that would pay more pays the
+// amount, and one whose amount is below what the node takes as the child or
+// the refund it replaces is refused with ErrRaiseCap. A rate the caller gives
+// is not capped.
 //
 // A claim does not signal replacement, so Raise does not sign it again. It
 // sends a child: a payment that spends the claim's one output, with
@@ -180,6 +191,12 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 	if entry == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNotWaiting, spend.TxID())
 	}
+	// At no rate the spend and any child pay at most the contract amount
+	// together: a payee whose claim is never mined loses that amount.
+	limit := int64(math.MaxInt64)
+	if r.FeeRate == 0 {
+		limit = terms.Amount
+	}
 	if claim && r.FeeRate == 0 && int64(terms.Params.LockHeight)-info.Blocks-depth <= BulkBlocks {
 		r.FeeRate, r.Bulk = BulkFeeRate, true
 	}
@@ -213,9 +230,9 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 		return nil, fmt.Errorf("%w: %d transactions below the claim", ErrDescendants, entry.DescendantCount-1)
 	}
 	if claim {
-		t, err = child(party, spend, destination, entry.DescendantFees-entry.ModifiedFee, entry.DescendantSize-entry.Size, size, paid, rate, ceiling, r)
+		t, err = child(party, spend, destination, entry.DescendantFees-entry.ModifiedFee, entry.DescendantSize-entry.Size, size, paid, rate, ceiling, limit, r)
 	} else {
-		t, err = replacement(party, terms.Params, funded, destination, *entry, size, spend.VSize(), paid, rate, r.Bulk)
+		t, err = replacement(party, terms.Params, funded, destination, *entry, size, spend.VSize(), paid, rate, limit, r.Bulk)
 	}
 	if err != nil {
 		return nil, err
@@ -226,8 +243,10 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 // child builds and signs the payment that raises a waiting claim. children
 // and childrenSize are the fees and virtual size of what the mempool holds
 // below the claim, size the claim's size and paid its fee, ceiling the rate
-// the two may pay together.
-func child(party Party, claim tx.Transaction, destination string, children, childrenSize, size, paid, rate, ceiling int64, r Raising) (*tx.Transaction, error) {
+// the two may pay together and limit the fee: a package that would pay more
+// pays limit, and one whose limit is below what the node takes is refused
+// (ErrRaiseCap).
+func child(party Party, claim tx.Transaction, destination string, children, childrenSize, size, paid, rate, ceiling, limit int64, r Raising) (*tx.Transaction, error) {
 	if paid+children >= rate*(size+childrenSize) {
 		return nil, fmt.Errorf("%w: the claim and its children pay %d for %d virtual bytes, %d shors a vB asked", ErrRaised, paid+children, size+childrenSize, rate)
 	}
@@ -264,10 +283,19 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 			return nil, fmt.Errorf("%w: the child weighs %d with %d inputs, bound %d", tx.ErrTooHeavy, w, len(t.Inputs), tx.MaxTxLaneWeight)
 		}
 		fee := rate*(size+own) - paid
+		least := int64(1)
 		if childrenSize > 0 {
 			// A replacement pays the fees it replaces and the relay increment
 			// for its own size, at a higher rate than the child it replaces.
-			fee = max(fee, children+incrementalRelayRate*own, children*own/childrenSize+1)
+			least = max(children+incrementalRelayRate*own, children*own/childrenSize+1)
+			fee = max(fee, least)
+		}
+		if paid+fee > limit {
+			if limit-paid < least {
+				return nil, fmt.Errorf("%w: the claim and its child may pay %d, the claim pays %d and the node takes a child of %d virtual bytes at %d or more",
+					ErrRaiseCap, limit, paid, own, least)
+			}
+			fee = limit - paid
 		}
 		if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {
 			return nil, fmt.Errorf("%w: a child fee of %d for %d virtual bytes with the claim", tx.ErrFeeTooHigh, fee, size+own)
@@ -294,13 +322,21 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 // replacement builds and signs the refund that replaces a waiting one.
 // waiting is the waiting refund's mempool entry, size the size it is priced
 // at, own its size as recorded and paid its fee.
-func replacement(party Party, p Params, funded types.UTXO, destination string, waiting rpc.MempoolEntry, size, own, paid, rate int64, bulk bool) (*tx.Transaction, error) {
+func replacement(party Party, p Params, funded types.UTXO, destination string, waiting rpc.MempoolEntry, size, own, paid, rate, limit int64, bulk bool) (*tx.Transaction, error) {
 	if paid >= rate*size {
 		return nil, fmt.Errorf("%w: the refund pays %d for %d virtual bytes, %d shors a vB asked", ErrRaised, paid, size, rate)
 	}
-	// The new refund has the waiting one's form and size.
+	// The new refund has the waiting one's form and size, and pays at most
+	// limit.
 	floor := replacementFloor(waiting.DescendantFees, waiting.ModifiedFee, waiting.Size, size, own)
-	return buildSpend(p, funded, nil, destination, max(rate, floor), bulk, party.Signer, party.Address)
+	rate = max(rate, floor)
+	if top := limit / size; rate > top {
+		if floor > top {
+			return nil, fmt.Errorf("%w: the refund may pay %d, and the node takes its replacement at %d shors a vB for %d virtual bytes or more", ErrRaiseCap, limit, floor, size)
+		}
+		rate = top
+	}
+	return buildSpend(p, funded, nil, destination, rate, bulk, party.Signer, party.Address)
 }
 
 // replacementFloor returns the least rate, in shors per virtual byte of

@@ -181,7 +181,7 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 			case "to":
 				fs.StringVar(&o.to, name, "", "payment address the spend pays")
 			case "fee-rate":
-				fs.Int64Var(&o.feeRate, name, 0, "fee rate in shors per virtual byte; 0 takes the node's estimate, never below 1,000")
+				fs.Int64Var(&o.feeRate, name, 0, "fee rate in shors per virtual byte; 0 takes the node's estimate, never below 1,000; a raise at 0 pays at most the contract amount with its child")
 			case "bulk":
 				fs.BoolVar(&o.bulk, name, false, "let the spend pay up to the bulk rate, 1,000,000 shors a virtual byte: at most 16.76 SOQ for a claim")
 			case "record":
