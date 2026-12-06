@@ -5390,7 +5390,7 @@
       "package": "./htlc",
       "test": "TestAPayeeWithAPublicSecretSendsInsideTheMargin",
       "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)",
-      "replace": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth)",
+      "replace": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth, false)",
       "why": "ClaimPublicSecret has no margin."
     },
     {
