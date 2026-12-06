@@ -267,6 +267,11 @@ func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			b.waiting(c, 1)
 			return b.party(b.payee), c, Raising{FeeRate: tx.MaxFeeRateShorsPerVB + 1}
 		}, tx.ErrFeeTooHigh},
+		{"a child fee above tx.MaxFeeShors at the highest rate without Bulk", func(b *bench) (Party, *tx.Transaction, Raising) {
+			c := b.claim(t)
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: tx.MaxFeeRateShorsPerVB}
+		}, tx.ErrFeeTooHigh},
 		{"a rate above BulkFeeRate with Bulk", func(b *bench) (Party, *tx.Transaction, Raising) {
 			c := b.claim(t)
 			b.waiting(c, 1)

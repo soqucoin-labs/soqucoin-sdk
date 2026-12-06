@@ -479,7 +479,9 @@ func (e env) script(_ context.Context, o *options) error {
 // the network's maturity is refused. The node would refuse a transaction
 // that spends any of them but the unconfirmed one, after it was signed and
 // recorded; a funding that spends an unconfirmed output is undone with it.
-func ownInputs(ctx context.Context, node htlc.Node, network types.Network, addr, list string) ([]types.UTXO, error) {
+// With mempool set a spend the mempool holds refuses an outpoint too; raise
+// reads the blocks alone, since the child it replaces may spend them.
+func ownInputs(ctx context.Context, node htlc.Node, network types.Network, addr, list string, mempool bool) ([]types.UTXO, error) {
 	script, err := address.ScriptFor(addr)
 	if err != nil {
 		return nil, err
@@ -500,7 +502,7 @@ func ownInputs(ctx context.Context, node htlc.Node, network types.Network, addr,
 			return nil, fmt.Errorf("-inputs: %s is named twice", key)
 		}
 		named[key] = true
-		out, err := node.GetTxOut(ctx, txid, vout, true)
+		out, err := node.GetTxOut(ctx, txid, vout, mempool)
 		if err != nil {
 			return nil, err
 		}
@@ -534,7 +536,7 @@ func (e env) fund(ctx context.Context, o *options) error {
 		return err
 	}
 	node := e.node(network)
-	inputs, err := ownInputs(ctx, node, network, o.address, o.inputs)
+	inputs, err := ownInputs(ctx, node, network, o.address, o.inputs, true)
 	if err != nil {
 		return err
 	}
@@ -741,7 +743,8 @@ func (e env) raise(ctx context.Context, o *options) error {
 	node := e.node(network)
 	var inputs []types.UTXO
 	if o.inputs != "" {
-		if inputs, err = ownInputs(ctx, node, network, o.address, o.inputs); err != nil {
+		// From the blocks alone: the child this raise replaces may spend them.
+		if inputs, err = ownInputs(ctx, node, network, o.address, o.inputs, false); err != nil {
 			return err
 		}
 	}

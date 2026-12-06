@@ -103,7 +103,8 @@ type Raising struct {
 // Refused before the signer is asked: terms Claim or Fund refuses; a spend in
 // another form; a party whose key the spend does not name (ErrWrongKey); a
 // node on another chain or not synchronised; a waiting spend that already
-// pays the rate (ErrRaised); a rate above the ceiling (tx.ErrFeeTooHigh); and
+// pays the rate (ErrRaised); a rate of zero or below once the estimate is
+// read (tx.ErrInvalidAmount) or above the ceiling (tx.ErrFeeTooHigh); and
 // a child whose inputs cannot pay it (tx.ErrInsufficientFunds). record, when
 // set, receives the transaction before it is sent.
 func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx.Transaction, r Raising, record Record) (*tx.Transaction, error) {
@@ -162,6 +163,18 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 	if err != nil {
 		return nil, err
 	}
+	// The rate is checked before any fee is computed from it: a rate above the
+	// ceiling can overflow the products below.
+	ceiling := tx.MaxFeeRateShorsPerVB
+	if r.Bulk {
+		ceiling = BulkFeeRate
+	}
+	if rate <= 0 {
+		return nil, fmt.Errorf("%w: fee rate %d shors/vB", tx.ErrInvalidAmount, rate)
+	}
+	if rate > ceiling {
+		return nil, fmt.Errorf("%w: fee rate %d shors/vB exceeds the ceiling %d", tx.ErrFeeTooHigh, rate, ceiling)
+	}
 	destination, err := spendDestination(party, spend.Outputs[0].ScriptPubKey, claim)
 	if err != nil {
 		return nil, err
@@ -173,7 +186,7 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 	paid := out.Value - spend.Outputs[0].Value
 	var t *tx.Transaction
 	if claim {
-		t, err = child(party, spend, destination, entry.DescendantFees-entry.ModifiedFee, entry.DescendantSize-entry.Size, size, paid, rate, r)
+		t, err = child(party, spend, destination, entry.DescendantFees-entry.ModifiedFee, entry.DescendantSize-entry.Size, size, paid, rate, ceiling, r)
 	} else {
 		t, err = replacement(party, terms.Params, funded, destination, entry.DescendantFees, size, paid, rate, r.Bulk)
 	}
@@ -185,14 +198,11 @@ func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx
 
 // child builds and signs the payment that raises a waiting claim. children
 // and childrenSize are the fees and virtual size of what the mempool holds
-// below the claim, size the claim's size and paid its fee.
-func child(party Party, claim tx.Transaction, destination string, children, childrenSize, size, paid, rate int64, r Raising) (*tx.Transaction, error) {
+// below the claim, size the claim's size and paid its fee, ceiling the rate
+// the two may pay together.
+func child(party Party, claim tx.Transaction, destination string, children, childrenSize, size, paid, rate, ceiling int64, r Raising) (*tx.Transaction, error) {
 	if paid+children >= rate*(size+childrenSize) {
 		return nil, fmt.Errorf("%w: the claim and its children pay %d for %d virtual bytes, %d shors a vB asked", ErrRaised, paid+children, size+childrenSize, rate)
-	}
-	ceiling := tx.MaxFeeRateShorsPerVB
-	if r.Bulk {
-		ceiling = BulkFeeRate
 	}
 	payTo := claim.Outputs[0].ScriptPubKey
 	inputs := []types.UTXO{{TxID: claim.TxID(), Vout: 0, Value: claim.Outputs[0].Value, Address: destination}}

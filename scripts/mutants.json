@@ -5410,6 +5410,51 @@
       "find": "vout, math.MinInt64, false)",
       "replace": "vout, math.MinInt64, true)",
       "why": "ClaimPublicSecret reads the output from the blocks alone, so a refund waiting in the mempool does not stop it."
+    },
+    {
+      "id": "htlc-raise-takes-a-negative-rate",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif rate <= 0 {\n",
+      "replace": "\tif rate < -1 {\n",
+      "why": "A rate of zero or below is refused before any fee is computed."
+    },
+    {
+      "id": "htlc-raise-rate-checked-after-the-arithmetic",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif rate > ceiling {\n\t\treturn nil, fmt.Errorf(\"%w: fee rate %d shors/vB exceeds the ceiling %d\", tx.ErrFeeTooHigh, rate, ceiling)",
+      "replace": "\tif false {\n\t\treturn nil, fmt.Errorf(\"%w: fee rate %d shors/vB exceeds the ceiling %d\", tx.ErrFeeTooHigh, rate, ceiling)",
+      "why": "A rate above the ceiling is refused before the products that it can overflow."
+    },
+    {
+      "id": "tx-deserialize-allocates-a-length-read",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "\t\tr.err = fmt.Errorf(\"%w: %d bytes wanted, %d left\", ErrMalformed, n, len(r.b))\n\t\treturn make([]byte, min(max(n, 0), 32))",
+      "replace": "\t\tr.err = fmt.Errorf(\"%w: %d bytes wanted, %d left\", ErrMalformed, n, len(r.b))\n\t\treturn make([]byte, max(n, 0))",
+      "why": "A length read from the input past the bytes left is refused, never allocated."
+    },
+    {
+      "id": "soq-htlc-raise-inputs-read-with-the-mempool",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseNamesAgainAnInputTheWaitingChildSpends",
+      "find": "ownInputs(ctx, node, network, o.address, o.inputs, false)",
+      "replace": "ownInputs(ctx, node, network, o.address, o.inputs, true)",
+      "why": "raise names again an output the child it replaces spends."
+    },
+    {
+      "id": "soq-htlc-fund-inputs-read-without-the-mempool",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseNamesAgainAnInputTheWaitingChildSpends",
+      "find": "ownInputs(ctx, node, network, o.address, o.inputs, true)",
+      "replace": "ownInputs(ctx, node, network, o.address, o.inputs, false)",
+      "why": "fund refuses an input a mempool transaction spends."
     }
   ]
 }

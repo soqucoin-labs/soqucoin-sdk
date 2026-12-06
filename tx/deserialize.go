@@ -95,12 +95,14 @@ type reader struct {
 }
 
 func (r *reader) take(n int) []byte {
+	// After an error the bytes returned are zeros, never more than the 32 a
+	// fixed field takes: a length read from the input is not allocated.
 	if r.err != nil {
-		return make([]byte, n)
+		return make([]byte, min(max(n, 0), 32))
 	}
 	if n < 0 || n > len(r.b) {
 		r.err = fmt.Errorf("%w: %d bytes wanted, %d left", ErrMalformed, n, len(r.b))
-		return make([]byte, max(n, 0))
+		return make([]byte, min(max(n, 0), 32))
 	}
 	out := r.b[:n]
 	r.b = r.b[n:]
