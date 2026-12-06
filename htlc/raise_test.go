@@ -331,9 +331,12 @@ func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			c := b.claim(t)
 			paid := 50*types.ShorsPerSOQ - c.Outputs[0].Value
 			b.waiting(c, paid)
+			// The claim held at 20,000 vB keeps the package within the bulk
+			// ceiling; the replacement floor puts the child just past 100 SOQ.
 			e := b.node.entries[c.TxID()]
+			e.Size = 20_000
 			e.DescendantCount, e.DescendantSize, e.DescendantFees = 2, e.Size+20_000, paid+100*types.ShorsPerSOQ
-			return b.party(b.payee), c, Raising{FeeRate: BulkFeeRate, Bulk: true}
+			return b.party(b.payee), c, Raising{FeeRate: 300_000, Bulk: true}
 		}, tx.ErrFeeTooHigh},
 		{"an input of the payee's worth more than tx.MaxMoney with the claim", func(b *bench) (Party, *tx.Transaction, Raising) {
 			b.terms.Amount, b.node.out.Value, b.funded.Value = MinAmount, MinAmount, MinAmount
