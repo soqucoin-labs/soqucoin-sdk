@@ -117,7 +117,7 @@ func TestASecondRaiseReplacesTheChild(t *testing.T) {
 	b := newBench(t)
 	claim := b.claim(t)
 	paid := testFundedValue - claim.Outputs[0].Value
-	b.node.estimate = rpc.FeeEstimate{NodeRate: 5_000, Rate: 5_000, Blocks: 2}
+	b.node.estimate = rpc.FeeEstimate{NodeRate: 2_000, Rate: 2_000, Blocks: 2}
 	b.waiting(claim, paid)
 	first, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{}, b.keep)
 	if err != nil {
@@ -130,10 +130,10 @@ func TestASecondRaiseReplacesTheChild(t *testing.T) {
 	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{}, b.keep); !errors.Is(err, ErrRaised) {
 		t.Errorf("a second raise at the same rate: got %v, want ErrRaised", err)
 	}
-	// The first child's two margin bytes already pay 5,001. At 5,003 the rate
-	// alone would add less than the relay increment, so the floor of the
-	// replacement sets the fee.
-	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: 5_003}, b.keep); err != nil {
+	// The first child's two margin bytes already pay 2,001. At 2,003 the rate
+	// alone would add less than the relay increment, so the increment sets the
+	// fee: the fees replaced and 10 shors a vB for the new child's size.
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: 2_003}, b.keep); err != nil {
 		t.Fatalf("a second raise three shors a vB higher: %v", err)
 	}
 	second := b.node.sent[len(b.node.sent)-1]
@@ -149,6 +149,20 @@ func TestASecondRaiseReplacesTheChild(t *testing.T) {
 	}
 	if secondFee*first.VSize() <= firstFee*got.VSize() {
 		t.Errorf("the second child's rate is not above the first's: %d for %d against %d for %d", secondFee, got.VSize(), firstFee, first.VSize())
+	}
+
+	// A child of 100 virtual bytes at 30,000 shors a vB, replaced by a larger
+	// one: its fee is set by the rate of the child it replaces, above both the
+	// rate asked and the relay increment.
+	const heldSize, heldRate = 100, 30_000
+	e.DescendantCount, e.DescendantSize, e.DescendantFees = 2, e.Size+heldSize, paid+heldSize*heldRate
+	third, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: 5_003}, b.keep)
+	if err != nil {
+		t.Fatalf("a raise over a small child at a high rate: %v", err)
+	}
+	thirdFee := claim.Outputs[0].Value - third.Outputs[0].Value
+	if thirdFee*heldSize <= heldSize*heldRate*(third.VSize()+tx.FeeMarginVBytes) {
+		t.Errorf("the replacing child pays %d for %d virtual bytes, not above the replaced child's %d shors a vB", thirdFee, third.VSize()+tx.FeeMarginVBytes, heldRate)
 	}
 }
 
@@ -263,6 +277,18 @@ func TestRaiseRefusesBeforeTheSignerIsAsked(t *testing.T) {
 			b.waiting(r, 1)
 			return b.party(b.payer), r, Raising{FeeRate: tx.MaxFeeRateShorsPerVB + 1}
 		}, tx.ErrFeeTooHigh},
+		{"a claim to a destination the signer cannot spend", func(b *bench) (Party, *tx.Transaction, Raising) {
+			kp, err := keys.GenerateKeyForNetwork("sq")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := BuildClaim(b.p, b.funded, b.preimage, kp.Address, testFeeRate, b.m, b.payee.addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.waiting(c, 1)
+			return b.party(b.payee), c, Raising{FeeRate: 5_000}
+		}, ErrDestination},
 		{"terms with lines out of order", func(b *bench) (Party, *tx.Transaction, Raising) {
 			c := b.claim(t)
 			b.waiting(c, 1)

@@ -5032,6 +5032,285 @@
       "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)",
       "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)",
       "why": "-bulk reaches the refund."
+    },
+    {
+      "id": "htlc-raise-takes-a-spend-of-two-outputs",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "len(waiting.Inputs) != 1 || len(waiting.Outputs) != 1",
+      "replace": "len(waiting.Inputs) != 1 || len(waiting.Outputs) < 1",
+      "why": "Raise refuses a spend that is not one input and one output."
+    },
+    {
+      "id": "htlc-raise-skips-the-key-check",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if (claim && own != terms.Params.PayeeKeyHash) || (!claim && own != terms.Params.PayerKeyHash) {",
+      "replace": "if claim && own != terms.Params.PayeeKeyHash && own != terms.Params.PayerKeyHash {",
+      "why": "Raise refuses a claim raised by the payer: the claim branch's key is the payee's."
+    },
+    {
+      "id": "htlc-raise-skips-the-script-check",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if out.ScriptPubKey.Hex != hex.EncodeToString(script) {",
+      "replace": "if false {",
+      "why": "Raise refuses an output whose script is not the contract's."
+    },
+    {
+      "id": "htlc-raise-skips-verify-spend",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if err := VerifySpend(&spend, terms.Params, out.Value); err != nil {",
+      "replace": "if err := VerifySpend(&spend, terms.Params, out.Value); false && err != nil {",
+      "why": "Raise verifies the waiting spend against the output the chain holds."
+    },
+    {
+      "id": "htlc-raise-spent-output-not-refused",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif out == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s:%d\", ErrSpent",
+      "replace": "\tif out == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s:%d\", ErrNotWaiting",
+      "why": "A contract output a block spends is ErrSpent."
+    },
+    {
+      "id": "htlc-raise-spend-not-held-not-named",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif entry == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s\", ErrNotWaiting, spend.TxID())\n\t}",
+      "replace": "\tif entry == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s\", ErrRaised, spend.TxID())\n\t}",
+      "why": "A spend the mempool does not hold is ErrNotWaiting: the caller learns Raise sent nothing because nothing waits."
+    },
+    {
+      "id": "htlc-raise-child-skips-the-destination-key",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif own {\n\t\tif _, err := party.Signer.PublicKeyFor(addr)",
+      "replace": "\tif false {\n\t\tif _, err := party.Signer.PublicKeyFor(addr)",
+      "why": "A claim is raised only when the signer holds the key of its destination, refused before the signer signs."
+    },
+    {
+      "id": "htlc-raise-claim-at-the-rate-raised-again",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if paid+children >= rate*(size+childrenSize) {",
+      "replace": "if paid+children > rate*(size+childrenSize) {",
+      "why": "A claim that pays exactly the rate asked is ErrRaised."
+    },
+    {
+      "id": "htlc-raise-child-bulk-ceiling",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\t\tceiling = BulkFeeRate\n",
+      "replace": "\t\tceiling = tx.MaxFeeRateShorsPerVB\n",
+      "why": "A child with Bulk may pay up to BulkFeeRate."
+    },
+    {
+      "id": "htlc-raise-child-ceiling-unbounded",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) {",
+      "replace": "if paid+fee > 10*ceiling*(size+own) || (!r.Bulk && fee > 10*tx.MaxFeeShors) {",
+      "why": "A child and its claim are held to the ceiling rate, and to tx.MaxFeeShors without Bulk."
+    },
+    {
+      "id": "htlc-raise-child-sequence-final",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingClaimIsRaisedByAChildThatPaysForBoth",
+      "find": "const childSequence uint32 = 0xfffffffd",
+      "replace": "const childSequence uint32 = 0xfffffffe",
+      "why": "A child signals replacement, so a later raise replaces it."
+    },
+    {
+      "id": "htlc-raise-child-pays-for-itself-alone",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingClaimIsRaisedByAChildThatPaysForBoth",
+      "find": "fee := rate*(size+own) - paid",
+      "replace": "fee := rate * own",
+      "why": "A child pays the rate for both sizes less what the claim pays."
+    },
+    {
+      "id": "htlc-raise-child-takes-no-other-input",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAChildOfTheSmallestClaimTakesAnotherInputOfThePayee",
+      "find": "\t\t\tif n < len(r.Inputs) {\n\t\t\t\tcontinue",
+      "replace": "\t\t\tif false {\n\t\t\t\tcontinue",
+      "why": "A child that cannot pay from the claim's output takes the next input of the party."
+    },
+    {
+      "id": "htlc-raise-replacement-skips-the-increment",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestASecondRaiseReplacesTheChild",
+      "find": "fee = max(fee, children+incrementalRelayRate*own, children*own/childrenSize+1)",
+      "replace": "fee = max(fee, children, children*own/childrenSize+1)",
+      "why": "A replacing child pays the fees it replaces and the relay increment for its size."
+    },
+    {
+      "id": "htlc-raise-replacement-skips-the-rate-floor",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestASecondRaiseReplacesTheChild",
+      "find": "fee = max(fee, children+incrementalRelayRate*own, children*own/childrenSize+1)",
+      "replace": "fee = max(fee, children+incrementalRelayRate*own)",
+      "why": "A replacing child pays a higher rate than the child it replaces."
+    },
+    {
+      "id": "htlc-raise-replacement-ignores-children",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestASecondRaiseReplacesTheChild",
+      "find": "\t\tif childrenSize > 0 {\n",
+      "replace": "\t\tif childrenSize < 0 {\n",
+      "why": "A child the mempool holds sets the floor of the next."
+    },
+    {
+      "id": "htlc-raise-refund-at-the-rate-replaced",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingRefundIsReplacedAtAHigherRate",
+      "find": "if paid >= rate*size {",
+      "replace": "if paid > rate*size {",
+      "why": "A refund that pays exactly the rate asked is ErrRaised."
+    },
+    {
+      "id": "htlc-raise-refund-skips-the-floor",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingRefundIsReplacedAtAHigherRate",
+      "find": "floor := (conflicting+size-1)/size + incrementalRelayRate",
+      "replace": "floor := (conflicting+size-1) / size",
+      "why": "A replacing refund pays the relay increment above the fees it replaces."
+    },
+    {
+      "id": "htlc-raise-refund-ignores-bulk",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "max(rate, floor), bulk, party.Signer",
+      "replace": "max(rate, floor), true, party.Signer",
+      "why": "A replacing refund without Bulk keeps the package caps."
+    },
+    {
+      "id": "htlc-claim-takes-a-destination-no-child-can-spend",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesADestinationItsSignerCannotSpend",
+      "find": "if _, err := party.Signer.PublicKeyFor(s.PayToAddress); err != nil {",
+      "replace": "if _, err := party.Signer.PublicKeyFor(s.PayToAddress); false && err != nil {",
+      "why": "Claim refuses a destination its signer holds no key for."
+    },
+    {
+      "id": "rpc-mempool-entry-not-held-is-an-error",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetMempoolEntryOfATransactionNotHeld",
+      "find": "if errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {\n\t\treturn nil, nil\n\t}\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"getmempoolentry",
+      "replace": "if errors.As(err, &rpcErr) && rpcErr.Code == -6 {\n\t\treturn nil, nil\n\t}\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"getmempoolentry",
+      "why": "Code -5 from getmempoolentry is a spend the mempool does not hold."
+    },
+    {
+      "id": "rpc-mempool-entry-missing-field",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetMempoolEntryOfATransactionNotHeld",
+      "find": "if raw.Size == nil || raw.DescendantCount == nil || raw.DescendantSize == nil || raw.DescendantFees == nil {",
+      "replace": "if raw.DescendantCount == nil || raw.DescendantSize == nil {",
+      "why": "A reply without the size or the descendant fees is refused."
+    },
+    {
+      "id": "tx-deserialize-any-witness-flag",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if r.b[1] != WitnessFlag {",
+      "replace": "if false {",
+      "why": "A witness flag other than 1 is refused."
+    },
+    {
+      "id": "tx-deserialize-takes-an-input-script",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if script := r.count(); script != 0 && r.err == nil {\n\t\t\tr.err = fmt.Errorf(\"%w: input %d has a script of %d bytes\", ErrMalformed, i, script)\n\t\t}",
+      "replace": "if script := r.count(); script != 0 && r.err == nil {\n\t\t\tr.take(int(script))\n\t\t}",
+      "why": "An input script is refused, not read and dropped."
+    },
+    {
+      "id": "tx-deserialize-marker-with-no-witness",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if !carried && r.err == nil {",
+      "replace": "if false {",
+      "why": "The witness marker with no witness is refused."
+    },
+    {
+      "id": "tx-deserialize-takes-trailing-bytes",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if len(r.b) != 0 {",
+      "replace": "if len(r.b) > 1 {",
+      "why": "A byte after the lock time is refused."
+    },
+    {
+      "id": "tx-deserialize-long-three-byte-count",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if v < 0xfd {",
+      "replace": "if v < 1 {",
+      "why": "A count below 0xfd in three bytes is refused."
+    },
+    {
+      "id": "tx-deserialize-long-five-byte-count",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if v <= 0xffff {",
+      "replace": "if v < 1 {",
+      "why": "A count up to 0xffff in five bytes is refused."
+    },
+    {
+      "id": "tx-deserialize-long-nine-byte-count",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if v <= 0xffffffff {",
+      "replace": "if v < 1 {",
+      "why": "A count up to 0xffffffff in nine bytes is refused."
+    },
+    {
+      "id": "soq-htlc-raise-takes-another-step",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseRaisesTheSpendOfARecord",
+      "find": "if rec.Step != \"claim\" && rec.Step != \"refund\" && rec.Step != \"raise\" {",
+      "replace": "if false {",
+      "why": "-waiting names a record of a claim, a refund or a raise."
+    },
+    {
+      "id": "soq-htlc-raise-skips-the-id-check",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseRaisesTheSpendOfARecord",
+      "find": "if t.TxID() != rec.TxID {",
+      "replace": "if false {",
+      "why": "The record's bytes are the transaction it names."
     }
   ]
 }

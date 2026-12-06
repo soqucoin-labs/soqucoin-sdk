@@ -36,7 +36,7 @@ func Deserialize(b []byte) (*Transaction, error) {
 		r.b = r.b[2:]
 		witness = true
 	}
-	n := r.count(41) // an input is at least 41 bytes
+	n := r.count()
 	if n == 0 && r.err == nil {
 		r.fail("no inputs")
 	}
@@ -44,24 +44,24 @@ func Deserialize(b []byte) (*Transaction, error) {
 		var in TxInput
 		copy(in.TxID[:], r.take(32))
 		in.Vout = r.u32()
-		if script := r.count(1); script != 0 && r.err == nil {
+		if script := r.count(); script != 0 && r.err == nil {
 			r.err = fmt.Errorf("%w: input %d has a script of %d bytes", ErrMalformed, i, script)
 		}
 		in.Sequence = r.u32()
 		t.Inputs = append(t.Inputs, in)
 	}
-	n = r.count(9) // an output is at least 9 bytes
+	n = r.count()
 	for i := uint64(0); i < n && r.err == nil; i++ {
 		value := int64(binary.LittleEndian.Uint64(r.take(8)))
-		script := r.take(int(r.count(1)))
+		script := r.take(int(r.count()))
 		t.Outputs = append(t.Outputs, TxOutput{Value: value, ScriptPubKey: append([]byte(nil), script...)})
 	}
 	if witness {
 		carried := false
 		for i := range t.Inputs {
-			items := r.count(1)
+			items := r.count()
 			for j := uint64(0); j < items && r.err == nil; j++ {
-				t.Inputs[i].WitnessData = append(t.Inputs[i].WitnessData, append([]byte{}, r.take(int(r.count(1)))...))
+				t.Inputs[i].WitnessData = append(t.Inputs[i].WitnessData, append([]byte{}, r.take(int(r.count()))...))
 			}
 			carried = carried || items > 0
 		}
@@ -109,9 +109,9 @@ func (r *reader) take(n int) []byte {
 
 func (r *reader) u32() uint32 { return binary.LittleEndian.Uint32(r.take(4)) }
 
-// count reads a compact size in its shortest form and refuses one larger
-// than the bytes left could hold at least bytes each.
-func (r *reader) count(least int) uint64 {
+// count reads a compact size in its shortest form. A count larger than the
+// bytes left fails at the first take past the end.
+func (r *reader) count() uint64 {
 	first := r.take(1)[0]
 	var v uint64
 	switch first {
@@ -132,9 +132,6 @@ func (r *reader) count(least int) uint64 {
 		}
 	default:
 		v = uint64(first)
-	}
-	if r.err == nil && v > uint64(len(r.b)/least) {
-		r.fail("a count of %d with %d bytes left", v, len(r.b))
 	}
 	if r.err != nil {
 		return 0

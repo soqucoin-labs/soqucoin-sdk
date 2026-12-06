@@ -174,9 +174,6 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 	if r.Bulk {
 		ceiling = BulkFeeRate
 	}
-	if rate > ceiling {
-		return nil, fmt.Errorf("%w: fee rate %d shors/vB exceeds the ceiling %d", tx.ErrFeeTooHigh, rate, ceiling)
-	}
 	payTo := claim.Outputs[0].ScriptPubKey
 	inputs := []types.UTXO{{TxID: claim.TxID(), Vout: 0, Value: claim.Outputs[0].Value, Address: destination}}
 	for _, u := range r.Inputs {
