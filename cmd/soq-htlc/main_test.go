@@ -1335,3 +1335,29 @@ func TestRaiseRaisesTheSpendOfARecord(t *testing.T) {
 }
 
 func claimRec2(b *bench) string { return filepath.Join(b.dir, "claim-2.json") }
+
+// -inclusion is 30 when it is not given: at a tip 36 blocks below the lock
+// height, the depth of one SOQ and 6, claim refuses. With -secret-public the
+// payee states that its secret is already public, and claim sends inside the
+// margin while the output is unspent.
+func TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin(t *testing.T) {
+	claim := func(b *bench, rec string, more ...string) error {
+		return b.run(args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30,
+			"-outpoint", contract, "-to", b.payer, "-secret-file", b.file("secret", hex.EncodeToString(b.secret[:]), 0o600), "-record", rec}, more)...)
+	}
+	b := newBench(t)
+	if err := claim(b, filepath.Join(b.dir, "claim.json")); !errors.Is(err, htlc.ErrLockTooNear) || !strings.Contains(err.Error(), "want 60") || len(b.node.sent) != 0 {
+		t.Fatalf("a claim with no -inclusion 36 blocks below the lock height: got %v and %d broadcasts, want htlc.ErrLockTooNear for 60 blocks and none", err, len(b.node.sent))
+	}
+
+	b = newBench(t)
+	b.node.info.Blocks, b.node.info.Headers = benchLock, benchLock
+	rec := filepath.Join(b.dir, "public.json")
+	if err := claim(b, rec, "-secret-public"); err != nil {
+		t.Fatalf("a claim with -secret-public at the lock height: %v", err)
+	}
+	step, _, rawHex := b.record(rec)
+	if step != "claim" || len(b.node.sent) != 1 || b.node.sent[0] != rawHex {
+		t.Errorf("the claim with -secret-public: step %q, %d broadcasts; want the recorded claim sent", step, len(b.node.sent))
+	}
+}

@@ -809,10 +809,11 @@ func (s slow) Sign(a string, d []byte) ([]byte, error) {
 func (s slow) PublicKeyFor(a string) ([]byte, error) { return s.inner.PublicKeyFor(a) }
 
 // Claim audits, then asks the signer and the record, and neither is bounded
-// in time. It reads the tip a second time after the record and sends only
-// while the margin still holds, so a slow signer or a slow record does not
-// put the secret on the network at a tip from which the refund can win. The
-// claim is returned beside the refusal: it is signed and the record holds it.
+// in time. It audits a second time after the record, the tip and the output,
+// and sends only while the margin and the output still hold, so a slow signer
+// or a slow record does not put the secret on the network at a tip from which
+// the refund can win, or for an output that is gone. The claim is returned
+// beside the refusal: it is signed and the record holds it.
 func TestClaimReadsTheTipAgainBeforeItSends(t *testing.T) {
 	const inclusion = 6
 	const edge = testLockHeight - testDepth - inclusion // the last tip that leaves the margin
@@ -833,6 +834,8 @@ func TestClaimReadsTheTipAgainBeforeItSends(t *testing.T) {
 		{"the node is on another chain", func(b *bench) { b.node.info.Chain = "stagenet" }, rpc.ErrWrongChain, false},
 		{"the node is behind its headers", func(b *bench) { b.node.info.Headers++ }, rpc.ErrNodeSyncing, false},
 		{"the node is in initial block download", func(b *bench) { b.node.info.InitialSync = true }, rpc.ErrNodeSyncing, false},
+		{"the output is spent", func(b *bench) { b.node.out = nil }, ErrNotFunded, false},
+		{"the funding loses its depth", func(b *bench) { b.node.out.Confirmations = testDepth - 1 }, ErrShallow, false},
 	}
 	for _, tc := range cases {
 		for _, during := range []string{"the record", "the signature"} {
@@ -850,8 +853,8 @@ func TestClaimReadsTheTipAgainBeforeItSends(t *testing.T) {
 				t.Fatalf("%s: transaction returned %v, %d signatures, %d records; want the claim signed and recorded once", name, tr != nil, b.signer.signs, len(b.record))
 			}
 			if tc.sent {
-				if err != nil || len(b.node.sent) != 1 || b.node.sent[0] != tr.SerializeHex() || b.node.calls != 4 {
-					t.Errorf("%s: got %v, %d broadcasts and %d calls of the node; want the claim sent after one more read", name, err, len(b.node.sent), b.node.calls)
+				if err != nil || len(b.node.sent) != 1 || b.node.sent[0] != tr.SerializeHex() || b.node.calls != 5 {
+					t.Errorf("%s: got %v, %d broadcasts and %d calls of the node; want the claim sent after a second audit of two reads", name, err, len(b.node.sent), b.node.calls)
 				}
 				continue
 			}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/htlc"
+	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
 
@@ -61,17 +62,19 @@ func (h *holder) fill(t *testing.T, rate int64) int {
 }
 
 // stepAbove is one step of the lane's rate above what the sender's mempool
-// holds a transaction at: its fee over its virtual size, rounded up, and 10
-// shors a vB (soqucoin src/miner.cpp, LaneFeeRate). A claim at a rate given
-// pays it for its largest relayed form, so the form it is built in pays more:
-// a claim at 1,000 shors a vB pays 1,199 for the size the node holds.
+// holds a transaction and its descendants at: their fees over their virtual
+// size, rounded up, and 10 shors a vB (soqucoin src/miner.cpp, LaneFeeRate).
+// For a claim with a child that is the rate of the two together. A claim at a
+// rate given pays it for its largest relayed form, so the form it is built in
+// pays more: a claim at 1,000 shors a vB pays 1,199 for the size the node
+// holds.
 func (s *swapPair) stepAbove(t *testing.T, txid string) int64 {
 	t.Helper()
 	e, err := s.sender.rpc.GetMempoolEntry(context.Background(), txid)
 	if err != nil || e == nil {
 		t.Fatalf("the sender's mempool entry of %s: %+v, %v", txid, e, err)
 	}
-	return (e.ModifiedFee+e.Size-1)/e.Size + 10
+	return (e.DescendantFees+e.DescendantSize-1)/e.DescendantSize + 10
 }
 
 // heldOut has the peer mine one block and requires it to leave every id out
@@ -191,5 +194,73 @@ func TestARefundHeldByAFullLaneIsMinedAfterItsReplacement(t *testing.T) {
 	s.minedTogether(t, "the replacement refund", replaced.TxID())
 	if fee := funded.Value - replaced.Outputs[0].Value; fee <= funded.Value-refund.Outputs[0].Value {
 		t.Errorf("the replacement pays %d, no more than the refund it replaced", fee)
+	}
+}
+
+// The regtest case of Phase D's item 4: a claim at the default rate with the
+// lane kept full to the lock height by a sender that bids one step above it,
+// and above its child after every raise. Raised at no rate in each block, the
+// claim pays the node's estimate, then htlc.BulkFeeRate in the last
+// htlc.BulkBlocks blocks, where the lane no longer holds it: it is mined
+// before the lock height.
+func TestAClaimUnderALaneKeptFullIsRaisedAndMinedBeforeTheLockHeight(t *testing.T) {
+	s := startSwapPair(t)
+	ctx := context.Background()
+	const (
+		wait      = 60 * time.Second
+		inclusion = htlc.BulkBlocks + 3 // two raises at the estimate, then the bulk rate
+		depth     = 30                  // htlc.MinDepth of the pair's terms
+	)
+	h := &holder{s: s, coins: s.splitCoins(t, 210, types.ShorsPerSOQ)}
+	secret := sha256.Sum256([]byte("a claim under a lane kept full"))
+	lock := s.sender.height() + 2*depth + inclusion
+	terms := s.terms(secret, lock)
+	if d := htlc.MinDepth(terms.Amount, terms.Line30, terms.Line120); d != depth {
+		t.Fatalf("the pair's terms wait %d confirmations, want %d", d, depth)
+	}
+	funded := s.fund(terms, s.coins[1], wait)
+	if at, claimAt := s.peer.height(), lock-depth-inclusion; at < claimAt {
+		s.peer.mine(s.hot, int(claimAt-at))
+	}
+	s.level(t)
+
+	claim, err := htlc.Claim(ctx, s.sender.rpc, s.party(s.payee), terms, funded.TxID, funded.Vout, secret,
+		htlc.Spend{PayToAddress: s.hot}, inclusion, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.reachesPeer(claim.TxID(), wait); !ok {
+		t.Fatalf("the claim did not reach the peer")
+	}
+	above := s.stepAbove(t, claim.TxID())
+	h.fill(t, above)
+	s.heldOut(t, fmt.Sprintf("the claim at the default rate under a lane at %d shors a vB", above), claim.TxID())
+
+	// The payee's child takes a coinbase output of its signer's: the bulk rate
+	// for the claim and the child is more than the claim's output holds.
+	extra := []types.UTXO{s.coins[2]}
+	var child *tx.Transaction
+	for {
+		tip := s.sender.height()
+		child, err = htlc.Raise(ctx, s.sender.rpc, s.party(s.payee), terms, claim, htlc.Raising{Inputs: extra}, nil)
+		if err != nil {
+			t.Fatalf("Raise at tip %d, lock height %d: %v", tip, lock, err)
+		}
+		if _, ok := s.reachesPeer(child.TxID(), wait); !ok {
+			t.Fatalf("the child at tip %d did not reach the peer\n%s", tip, s.peerLog(child.TxID()))
+		}
+		pays := s.stepAbove(t, claim.TxID()) - 10
+		if lock-tip-depth <= htlc.BulkBlocks {
+			t.Logf("tip %d, %d blocks before the depth below the lock height: the claim and its child pay %d shors a vB", tip, lock-tip-depth, pays)
+			break
+		}
+		above = pays + 10
+		h.fill(t, above)
+		s.heldOut(t, fmt.Sprintf("tip %d: the claim and its child at the estimate under a lane at %d shors a vB", tip, above), claim.TxID(), child.TxID())
+	}
+	h.fill(t, above)
+	s.minedTogether(t, "the claim and its child at the bulk rate", claim.TxID(), child.TxID())
+	if left := lock - s.peer.height(); left <= 0 {
+		t.Fatalf("the claim was mined %d blocks past the lock height", -left)
 	}
 }
