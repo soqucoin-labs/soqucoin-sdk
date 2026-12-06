@@ -291,6 +291,11 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 			least = max(children+incrementalRelayRate*own, children*own/childrenSize+1)
 			fee = max(fee, least)
 		}
+		if fee < 1 {
+			// A delta below zero on a waiting child can leave nothing owed:
+			// the claim alone pays the rate.
+			return nil, fmt.Errorf("%w: the claim pays %d and owes its child %d at %d shors a vB", ErrRaised, paid, fee, rate)
+		}
 		if paid+fee > limit {
 			if limit-paid < least {
 				return nil, fmt.Errorf("%w: the claim and its child may pay %d, the claim pays %d and the node takes a child of %d virtual bytes at %d or more",

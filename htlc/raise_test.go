@@ -297,6 +297,26 @@ func TestARefundOfMinAmountIsRaisedFrom1010To2010(t *testing.T) {
 	}
 }
 
+// A prioritisetransaction delta below zero on a waiting child can make the
+// fee a replacement owes negative while the claim alone pays the rate asked.
+// Raise signs no child of a fee below one shor: the claim already pays it.
+func TestARaiseSignsNoChildOfANegativeFee(t *testing.T) {
+	ctx := context.Background()
+	b := newBench(t)
+	claim, err := BuildClaim(b.p, b.funded, b.preimage, b.payee.addr, 3*testFeeRate, b.m, b.payee.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paid := testFundedValue - claim.Outputs[0].Value
+	b.waiting(claim, paid)
+	e := b.node.entries[claim.TxID()]
+	e.DescendantCount, e.DescendantSize, e.DescendantFees = 2, e.Size+1_000, paid-5*types.ShorsPerSOQ
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: testFeeRate}, b.keep); !errors.Is(err, ErrRaised) {
+		t.Errorf("a raise over a child lowered by a delta below zero: got %v, want ErrRaised", err)
+	}
+	b.quiet(t, "a child of a negative fee")
+}
+
 // A child the mempool holds is replaced by the next raise: the new child pays
 // the fees it replaces and the relay increment for its own size, at a higher
 // rate. Asked at the rate the two already pay, Raise sends nothing.
