@@ -419,6 +419,59 @@ func (c *Client) KnowsTransaction(ctx context.Context, txid string) (bool, error
 	return out != nil, nil
 }
 
+// MempoolEntry is what the node's mempool holds of one transaction: its
+// virtual size and fees, and the same counted with its descendants in the
+// mempool (getmempoolentry, src/rpc/blockchain.cpp entryToJSON). Sizes are
+// virtual bytes and fees shors. ModifiedFee and DescendantFees include a
+// prioritisetransaction delta; the node compares them when it decides a
+// replacement.
+type MempoolEntry struct {
+	Size            int64
+	Fee             int64
+	ModifiedFee     int64
+	DescendantCount int64
+	DescendantSize  int64
+	DescendantFees  int64
+}
+
+// GetMempoolEntry returns the mempool's entry for txid, or nil when the
+// mempool does not hold the transaction (the node's code -5). A nil entry
+// says nothing about the chain: a mined transaction is not in the mempool.
+func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntry, error) {
+	result, err := c.Call(ctx, "getmempoolentry", txid)
+	var rpcErr *Error
+	if errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("getmempoolentry: %w", err)
+	}
+	var raw struct {
+		Size            *int64      `json:"size"`
+		Fee             json.Number `json:"fee"`
+		ModifiedFee     json.Number `json:"modifiedfee"`
+		DescendantCount *int64      `json:"descendantcount"`
+		DescendantSize  *int64      `json:"descendantsize"`
+		DescendantFees  *int64      `json:"descendantfees"`
+	}
+	if err := json.Unmarshal(result, &raw); err != nil {
+		return nil, fmt.Errorf("parse getmempoolentry: %w", err)
+	}
+	if raw.Size == nil || raw.DescendantCount == nil || raw.DescendantSize == nil || raw.DescendantFees == nil {
+		return nil, fmt.Errorf("parse getmempoolentry: %w: a size, count or fee is missing", types.ErrAmountFormat)
+	}
+	fee, err := types.ParseSOQ(raw.Fee.String())
+	if err != nil {
+		return nil, fmt.Errorf("parse getmempoolentry fee: %w", err)
+	}
+	modified, err := types.ParseSOQ(raw.ModifiedFee.String())
+	if err != nil {
+		return nil, fmt.Errorf("parse getmempoolentry modifiedfee: %w", err)
+	}
+	return &MempoolEntry{Size: *raw.Size, Fee: fee, ModifiedFee: modified,
+		DescendantCount: *raw.DescendantCount, DescendantSize: *raw.DescendantSize, DescendantFees: *raw.DescendantFees}, nil
+}
+
 // GetTxOut queries the UTXO set for a specific output.
 // Returns nil if the output is not in the node's UTXO set.
 //

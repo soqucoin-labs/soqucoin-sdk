@@ -10,6 +10,7 @@
 //	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout -blocks-to-lock N
 //	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A -inclusion N -record FILE
 //	soq-htlc refund   CONTRACT PARTY -outpoint txid:vout -to A -record FILE
+//	soq-htlc raise    CONTRACT PARTY -amount SOQ -waiting FILE -record FILE
 //	soq-htlc secret   CONTRACT -outpoint txid:vout -from-height H
 //
 // CONTRACT is -network, -hash, -payee-key-hash, -payer-key-hash and
@@ -85,6 +86,7 @@ const usage = `usage: soq-htlc <command> [flags]
   audit     check the funded output against the terms (either party)
   claim     take the output with the secret (the payee)
   refund    take the output back from the lock height on (the payer)
+  raise     raise the fee of a claim or a refund that waits in the mempool
   secret    read the secret from the mined spend of the output
 
 Run a command with -h for its flags`
@@ -120,7 +122,7 @@ func dial(url, user, password string, network types.Network) htlc.Node {
 type options struct {
 	network, hash, payee, payer, keystore, address string
 	amount, outpoint, inputs, change, to, record   string
-	secretFile                                     string
+	secretFile, waiting                            string
 	bulk                                           bool
 	lockHeight                                     uint64
 	depth, feeRate, lockMargin, blocksToLock       int64
@@ -184,6 +186,8 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 				fs.StringVar(&o.secretFile, name, "", "file, readable by its owner alone, with the secret as 64 hexadecimal digits")
 			case "inclusion":
 				fs.Int64Var(&o.inclusion, name, 0, "blocks allowed for the claim to get into a block, 1 or more")
+			case "waiting":
+				fs.StringVar(&o.waiting, name, "", "record of the waiting spend: the claim's own, or the refund the node holds now")
 			case "from-height":
 				fs.Int64Var(&o.fromHeight, name, 0, "first block to read, the funding's or below")
 			}
@@ -221,6 +225,9 @@ func (e env) run(ctx context.Context, args []string) error {
 	case "refund":
 		o.register(fs, contractFlags, partyFlags, spendFlags)
 		step = e.refund
+	case "raise":
+		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"waiting", "inputs", "fee-rate", "bulk", "record"})
+		step = e.raise
 	case "secret":
 		o.register(fs, contractFlags, []string{"outpoint", "from-height"})
 		step = e.secret
@@ -657,6 +664,74 @@ func (e env) refund(ctx context.Context, o *options) error {
 		return recorded(err, t, path)
 	}
 	return e.result(t, path, "refund %s sent\n", t.TxID())
+}
+
+// readWaiting reads the transaction of a record that claim, refund or raise
+// wrote, and refuses a file that is not such a record or whose bytes are not
+// the transaction it names.
+func readWaiting(path string) (*tx.Transaction, error) {
+	if path == "" {
+		return nil, errors.New("-waiting: name the record of the waiting claim or refund")
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("-waiting: %w", err)
+	}
+	var rec struct {
+		Step   string `json:"step"`
+		TxID   string `json:"txid"`
+		RawHex string `json:"raw_hex"`
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return nil, fmt.Errorf("-waiting: not a record of soq-htlc: %w", err)
+	}
+	if rec.Step != "claim" && rec.Step != "refund" && rec.Step != "raise" {
+		return nil, fmt.Errorf("-waiting: a record of %q; want one of claim, refund or raise", rec.Step)
+	}
+	t, err := tx.DeserializeHex(rec.RawHex)
+	if err != nil {
+		return nil, fmt.Errorf("-waiting: %w", err)
+	}
+	if t.TxID() != rec.TxID {
+		return nil, fmt.Errorf("-waiting: the bytes are transaction %s, the record names %s", t.TxID(), rec.TxID)
+	}
+	return t, nil
+}
+
+func (e env) raise(ctx context.Context, o *options) error {
+	network, p, err := o.contract()
+	if err != nil {
+		return err
+	}
+	terms, err := o.terms(p)
+	if err != nil {
+		return err
+	}
+	waiting, err := readWaiting(o.waiting)
+	if err != nil {
+		return err
+	}
+	party, err := e.party(o, network)
+	if err != nil {
+		return err
+	}
+	path := o.recordPath()
+	record, err := recorder(path, "raise")
+	if err != nil {
+		return err
+	}
+	node := e.node(network)
+	var inputs []types.UTXO
+	if o.inputs != "" {
+		if inputs, err = ownInputs(ctx, node, network, o.address, o.inputs); err != nil {
+			return err
+		}
+	}
+	t, err := htlc.Raise(ctx, node, party, terms, waiting, htlc.Raising{FeeRate: o.feeRate, Bulk: o.bulk, Inputs: inputs}, record)
+	if err != nil {
+		return recorded(err, t, path)
+	}
+	return e.result(t, path, "raised %s with %s\n", waiting.TxID(), t.TxID())
 }
 
 func (e env) secret(ctx context.Context, o *options) error {

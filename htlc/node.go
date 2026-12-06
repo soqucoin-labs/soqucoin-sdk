@@ -30,6 +30,7 @@ type Node interface {
 	GetBlockHash(ctx context.Context, height int64) (string, error)
 	GetBlock(ctx context.Context, hash string, verbosity int) (json.RawMessage, error)
 	FeeRateShorsPerVB(ctx context.Context, confTarget int) (rpc.FeeEstimate, error)
+	GetMempoolEntry(ctx context.Context, txid string) (*rpc.MempoolEntry, error)
 }
 
 // Party is the caller of a function of this file: its network, its signer,
@@ -558,6 +559,9 @@ func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string
 	}
 	if sha256.Sum256(preimage[:]) != terms.Params.Hash {
 		return nil, ErrPreimage
+	}
+	if _, err := party.Signer.PublicKeyFor(s.PayToAddress); err != nil {
+		return nil, fmt.Errorf("%w: the signer holds no key for the destination, so no child could raise the claim's fee: %w", ErrDestination, err)
 	}
 	depth, script, err := terms.check()
 	if err != nil {

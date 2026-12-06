@@ -1,0 +1,292 @@
+// Copyright (c) 2026 Soqucoin Labs Inc.
+// Distributed under the MIT software license, see LICENSE.
+
+package htlc
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/address"
+	"github.com/soqucoin-labs/soqucoin-sdk/tx"
+	"github.com/soqucoin-labs/soqucoin-sdk/types"
+)
+
+// Errors of Raise.
+var (
+	// ErrNotWaiting marks a spend the node's mempool does not hold. Raise
+	// sends no claim: the record of a claim that Claim held back has never
+	// shown the secret. A claim that was sent, or whose secret the other chain
+	// already shows, is sent again with the node's sendrawtransaction and
+	// raised after.
+	ErrNotWaiting = errors.New("htlc: the node's mempool does not hold the spend")
+
+	// ErrRaised marks a waiting spend that already pays the rate asked: a
+	// claim with its children in the mempool, or a refund.
+	ErrRaised = errors.New("htlc: the waiting spend already pays the rate")
+
+	// ErrSpent marks a contract output that a block already spends. The spend
+	// is the waiting one when the block holds it: nothing is left to raise.
+	ErrSpent = errors.New("htlc: a block spends the contract's output")
+)
+
+// childSequence is the sequence of every input of a child: it signals
+// replacement, so a later raise replaces the child.
+const childSequence uint32 = 0xfffffffd
+
+// incrementalRelayRate is the node's -incrementalrelayfee in shors per
+// virtual byte: a replacement pays at least the fees it replaces and this
+// rate for its own size (src/policy/policy.h, DEFAULT_INCREMENTAL_RELAY_FEE,
+// 0.0001 SOQ a kilobyte; src/validation.cpp, the replacement checks).
+const incrementalRelayRate int64 = 10
+
+// Raising is how Raise raises the fee of a waiting claim or refund.
+type Raising struct {
+	// FeeRate is the rate in shors per virtual byte that a claim and its
+	// child pay together, or that the new refund pays. Zero takes the node's
+	// estimate (Spend.FeeRate).
+	FeeRate int64
+	// Bulk raises the ceiling to BulkFeeRate, as Spend.Bulk does.
+	Bulk bool
+	// Inputs are payment outputs of keys the party's signer holds. A child
+	// takes them, in order, only while the claim's output alone leaves less
+	// than tx.MinPaymentValue after the child's fee.
+	Inputs []types.UTXO
+}
+
+// Raise raises the fee of a claim or a refund of the party's own that waits
+// in the node's mempool, and returns the transaction it sent.
+//
+// waiting is the spend as Claim or Refund returned it, or as its record holds
+// it read back with tx.Deserialize. Its input is checked against the contract
+// output as the chain holds it: the output must be unspent in a block
+// (ErrSpent otherwise) and the spend must pass VerifySpend at the output's
+// value. The node's mempool must hold the spend (ErrNotWaiting). Raise sends
+// no claim the mempool does not hold.
+//
+// A claim does not signal replacement, so Raise does not sign it again. It
+// sends a child: a payment that spends the claim's one output, with
+// Raising.Inputs where the output alone cannot pay, to the claim's own
+// destination. The child pays the rate for its size and the claim's largest
+// relayed size, less what the claim pays, so a block producer that selects by
+// package takes the two at the rate. The child signals replacement. A child
+// the mempool already holds is replaced: the new one pays at least its fees
+// and incrementalRelayRate for its own size, and a higher rate. The party is
+// the payee, and its signer must hold the key of the claim's destination
+// (ErrDestination), which Claim requires.
+//
+// A refund signals replacement. Raise signs a new refund to the same
+// destination at the rate, and at least at the rate that pays the fees it
+// replaces and incrementalRelayRate for its size. The party is the payer.
+//
+// Refused before the signer is asked: terms Claim or Fund refuses; a spend in
+// another form; a party whose key the spend does not name (ErrWrongKey); a
+// node on another chain or not synchronised; a waiting spend that already
+// pays the rate (ErrRaised); a rate above the ceiling (tx.ErrFeeTooHigh); and
+// a child whose inputs cannot pay it (tx.ErrInsufficientFunds). record, when
+// set, receives the transaction before it is sent.
+func Raise(ctx context.Context, node Node, party Party, terms Terms, waiting *tx.Transaction, r Raising, record Record) (*tx.Transaction, error) {
+	if waiting == nil || len(waiting.Inputs) != 1 || len(waiting.Outputs) != 1 {
+		return nil, fmt.Errorf("%w: want one input and one output", ErrSpendForm)
+	}
+	claim := len(waiting.Inputs[0].WitnessData) == claimItems
+	own, err := party.keyHash()
+	if err != nil {
+		return nil, err
+	}
+	if (claim && own != terms.Params.PayeeKeyHash) || (!claim && own != terms.Params.PayerKeyHash) {
+		return nil, fmt.Errorf("%w: the spend is not the party's own", ErrWrongKey)
+	}
+	if _, _, err := terms.check(); err != nil {
+		return nil, err
+	}
+	script, err := terms.Params.OutputScript()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := chain(ctx, node, party.Network); err != nil {
+		return nil, err
+	}
+
+	// The contract output as the chain holds it, and the spend against it.
+	in := waiting.Inputs[0]
+	funded := types.UTXO{TxID: displayID(in.TxID), Vout: in.Vout}
+	out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, false)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, fmt.Errorf("%w: %s:%d", ErrSpent, funded.TxID, funded.Vout)
+	}
+	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
+		return nil, fmt.Errorf("%w: the script at %s:%d is not the one derived from the parameters", ErrFundedOutput, funded.TxID, funded.Vout)
+	}
+	funded.Value = out.Value
+	spend := *waiting
+	spend.Inputs = []tx.TxInput{in}
+	spend.Inputs[0].ScriptPubKey, spend.Inputs[0].Value = script, out.Value
+	if err := VerifySpend(&spend, terms.Params, out.Value); err != nil {
+		return nil, err
+	}
+
+	entry, err := node.GetMempoolEntry(ctx, spend.TxID())
+	if err != nil {
+		return nil, err
+	}
+	if entry == nil {
+		return nil, fmt.Errorf("%w: %s", ErrNotWaiting, spend.TxID())
+	}
+	rate, err := feeRate(ctx, node, r.FeeRate, r.Bulk)
+	if err != nil {
+		return nil, err
+	}
+	destination, err := spendDestination(party, spend.Outputs[0].ScriptPubKey, claim)
+	if err != nil {
+		return nil, err
+	}
+
+	// The size a block producer may hold the spend at: its largest relayed
+	// form, or the size the node holds if that is larger.
+	size := max(largestRelayedVSize(&spend)+tx.FeeMarginVBytes, entry.Size)
+	paid := out.Value - spend.Outputs[0].Value
+	var t *tx.Transaction
+	if claim {
+		t, err = child(party, spend, destination, entry.DescendantFees-entry.ModifiedFee, entry.DescendantSize-entry.Size, size, paid, rate, r)
+	} else {
+		t, err = replacement(party, terms.Params, funded, destination, entry.DescendantFees, size, paid, rate, r.Bulk)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t, send(ctx, node, t, record)
+}
+
+// child builds and signs the payment that raises a waiting claim. children
+// and childrenSize are the fees and virtual size of what the mempool holds
+// below the claim, size the claim's size and paid its fee.
+func child(party Party, claim tx.Transaction, destination string, children, childrenSize, size, paid, rate int64, r Raising) (*tx.Transaction, error) {
+	if paid+children >= rate*(size+childrenSize) {
+		return nil, fmt.Errorf("%w: the claim and its children pay %d for %d virtual bytes, %d shors a vB asked", ErrRaised, paid+children, size+childrenSize, rate)
+	}
+	ceiling := tx.MaxFeeRateShorsPerVB
+	if r.Bulk {
+		ceiling = BulkFeeRate
+	}
+	if rate > ceiling {
+		return nil, fmt.Errorf("%w: fee rate %d shors/vB exceeds the ceiling %d", tx.ErrFeeTooHigh, rate, ceiling)
+	}
+	payTo := claim.Outputs[0].ScriptPubKey
+	inputs := []types.UTXO{{TxID: claim.TxID(), Vout: 0, Value: claim.Outputs[0].Value, Address: destination}}
+	for _, u := range r.Inputs {
+		if err := sameNetwork(u.Address, party.Address); err != nil {
+			return nil, fmt.Errorf("input %s:%d: %w", u.TxID, u.Vout, err)
+		}
+	}
+	for n := 0; ; n++ {
+		t := tx.NewTransaction()
+		t.Version = tx.TxVersion
+		var total int64
+		for _, u := range append(inputs, r.Inputs[:n]...) {
+			spk, err := address.ScriptFor(u.Address)
+			if err != nil {
+				return nil, fmt.Errorf("%w: input %s:%d: %w", ErrDestination, u.TxID, u.Vout, err)
+			}
+			if err := t.AddInput(u, spk); err != nil {
+				return nil, err
+			}
+			total += u.Value
+		}
+		for i := range t.Inputs {
+			t.Inputs[i].Sequence = childSequence
+		}
+		t.AddOutput(0, payTo)
+		own := t.VSize() + tx.FeeMarginVBytes
+		if w := 4 * t.VSize(); w > tx.MaxTxLaneWeight {
+			return nil, fmt.Errorf("%w: the child weighs %d with %d inputs, bound %d", tx.ErrTooHeavy, w, len(t.Inputs), tx.MaxTxLaneWeight)
+		}
+		fee := rate*(size+own) - paid
+		if childrenSize > 0 {
+			// A replacement pays the fees it replaces and the relay increment
+			// for its own size, at a higher rate than the child it replaces.
+			fee = max(fee, children+incrementalRelayRate*own, children*own/childrenSize+1)
+		}
+		if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) {
+			return nil, fmt.Errorf("%w: a child fee of %d for %d virtual bytes with the claim", tx.ErrFeeTooHigh, fee, size+own)
+		}
+		value := total - fee
+		if value < tx.MinPaymentValue(payTo) {
+			if n < len(r.Inputs) {
+				continue
+			}
+			return nil, fmt.Errorf("%w: the claim's output and %d inputs hold %d, the child's fee is %d and its output must hold %d; name another output of the party's own key",
+				tx.ErrInsufficientFunds, n, total, fee, tx.MinPaymentValue(payTo))
+		}
+		t.Outputs[0].Value = value
+		if err := t.SignAll(party.Signer); err != nil {
+			return nil, err
+		}
+		if err := t.VerifyAll(); err != nil {
+			return nil, err
+		}
+		return t, nil
+	}
+}
+
+// replacement builds and signs the refund that replaces a waiting one.
+// conflicting is the fees of the waiting refund and its descendants, size
+// its size and paid its fee.
+func replacement(party Party, p Params, funded types.UTXO, destination string, conflicting, size, paid, rate int64, bulk bool) (*tx.Transaction, error) {
+	if paid >= rate*size {
+		return nil, fmt.Errorf("%w: the refund pays %d for %d virtual bytes, %d shors a vB asked", ErrRaised, paid, size, rate)
+	}
+	// The new refund has the waiting one's form and size, and its fee is the
+	// rate for that size: at least the fees it replaces and the increment.
+	floor := (conflicting+size-1)/size + incrementalRelayRate
+	return buildSpend(p, funded, nil, destination, max(rate, floor), bulk, party.Signer, party.Address)
+}
+
+// spendDestination returns the address of the party's network whose script
+// the spend pays. With own set it refuses a script the party's signer holds
+// no key for: the child of a claim spends that output.
+func spendDestination(party Party, script []byte, own bool) (string, error) {
+	if len(script) != 34 || script[0] != 0x51 || script[1] != 0x20 {
+		return "", fmt.Errorf("%w: the spend pays a script that is not a payment address", ErrDestination)
+	}
+	addr, err := address.Encode(party.Network.HRP, 1, script[2:])
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrDestination, err)
+	}
+	if own {
+		if _, err := party.Signer.PublicKeyFor(addr); err != nil {
+			return "", fmt.Errorf("%w: the signer holds no key for %s: %w", ErrDestination, addr, err)
+		}
+	}
+	return addr, nil
+}
+
+// displayID returns a transaction id held in internal byte order as the node
+// prints it.
+func displayID(id [32]byte) string {
+	b := make([]byte, len(id))
+	for i := range id {
+		b[i] = id[len(id)-1-i]
+	}
+	return hex.EncodeToString(b)
+}
+
+// largestRelayedVSize returns the virtual size of a claim or a refund with
+// its key item and trailer at the largest lengths a node relays: the size
+// BuildClaim and BuildRefund price.
+func largestRelayedVSize(spend *tx.Transaction) int64 {
+	large := *spend
+	in := spend.Inputs[0]
+	items := make([][]byte, len(in.WitnessData))
+	copy(items, in.WitnessData)
+	items[1] = make([]byte, relayedKeyItemSize)
+	items[len(items)-1] = make([]byte, relayedTrailerSize)
+	in.WitnessData = items
+	large.Inputs = []tx.TxInput{in}
+	return large.VSize()
+}
