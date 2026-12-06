@@ -299,7 +299,16 @@ func child(party Party, claim tx.Transaction, destination string, children, chil
 			}
 			fee = limit - paid
 		}
-		if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {
+		// Past the ceiling rate a larger child can still be within it: the
+		// fee a replacement owes grows with the child's size more slowly than
+		// the ceiling does. The fee bounds grow with it, so they refuse at once.
+		if paid+fee > ceiling*(size+own) {
+			if n < len(r.Inputs) {
+				continue
+			}
+			return nil, fmt.Errorf("%w: a child fee of %d for %d virtual bytes with the claim, above %d shors a vB with every input named", tx.ErrFeeTooHigh, fee, size+own, ceiling)
+		}
+		if (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {
 			return nil, fmt.Errorf("%w: a child fee of %d for %d virtual bytes with the claim", tx.ErrFeeTooHigh, fee, size+own)
 		}
 		value := total - fee

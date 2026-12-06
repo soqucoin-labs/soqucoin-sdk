@@ -217,6 +217,53 @@ func TestARaiseAtNoRatePaysAtMostTheContractAmount(t *testing.T) {
 	}
 }
 
+// The second raise of the review: a claim of MinAmount whose child took one
+// more output at 800,000 shors a vB with Bulk, raised to BulkFeeRate with the
+// same outputs named. A child of the claim's output alone owes the first
+// child's fee and the relay increment, above the ceiling for its size; one
+// with the other output again is within it. Raise tries the further input
+// before it refuses at the ceiling.
+func TestARaiseTriesMoreInputsBeforeTheCeiling(t *testing.T) {
+	ctx := context.Background()
+	b := newBench(t)
+	b.terms.Amount, b.node.out.Value, b.funded.Value = MinAmount, MinAmount, MinAmount
+	claim := b.claim(t)
+	paid := MinAmount - claim.Outputs[0].Value
+	b.waiting(claim, paid)
+	other := func(n byte) types.UTXO {
+		return types.UTXO{TxID: strings.Repeat(string("0123456789abcdef"[n]), 64), Vout: 2, Value: 60 * types.ShorsPerSOQ, Address: b.payee.addr}
+	}
+	ins := []types.UTXO{other(1), other(2)}
+	first, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: 800_000, Bulk: true, Inputs: ins}, b.keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Inputs) != 2 {
+		t.Fatalf("the first child has %d inputs, want the claim's output and one other", len(first.Inputs))
+	}
+	firstFee := claim.Outputs[0].Value + ins[0].Value - first.Outputs[0].Value
+	e := b.node.entries[claim.TxID()]
+	e.DescendantCount, e.DescendantSize, e.DescendantFees = 2, e.Size+first.VSize(), paid+firstFee
+
+	if _, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: BulkFeeRate, Bulk: true}, b.keep); !errors.Is(err, tx.ErrFeeTooHigh) {
+		t.Errorf("a second raise to BulkFeeRate with no other output named: got %v, want tx.ErrFeeTooHigh at the ceiling", err)
+	}
+	second, err := Raise(ctx, b.node, b.party(b.payee), b.terms, claim, Raising{FeeRate: BulkFeeRate, Bulk: true, Inputs: ins}, b.keep)
+	if err != nil {
+		t.Fatalf("a second raise to BulkFeeRate with the same outputs: %v", err)
+	}
+	if len(second.Inputs) != 2 || !spends(second, 1, ins[0].TxID, 2) {
+		t.Fatalf("the second child has %d inputs, want the claim's output and the first other", len(second.Inputs))
+	}
+	fee := claim.Outputs[0].Value + ins[0].Value - second.Outputs[0].Value
+	if size := largestForm(claim).VSize() + tx.FeeMarginVBytes + second.VSize() + tx.FeeMarginVBytes; paid+fee > BulkFeeRate*size {
+		t.Errorf("the claim and the second child pay %d for %d virtual bytes, above BulkFeeRate", paid+fee, size)
+	}
+	if fee < firstFee+incrementalRelayRate*(second.VSize()+tx.FeeMarginVBytes) {
+		t.Errorf("the second child pays %d, less than the first's %d and the relay increment", fee, firstFee)
+	}
+}
+
 // A child the mempool holds is replaced by the next raise: the new child pays
 // the fees it replaces and the relay increment for its own size, at a higher
 // rate. Asked at the rate the two already pay, Raise sends nothing.

@@ -5109,10 +5109,19 @@
       "id": "htlc-raise-child-ceiling-unbounded",
       "file": "htlc/raise.go",
       "package": "./htlc",
+      "test": "TestARaiseTriesMoreInputsBeforeTheCeiling",
+      "find": "\t\tif paid+fee > ceiling*(size+own) {",
+      "replace": "\t\tif paid+fee > 10*ceiling*(size+own) {",
+      "why": "A child and its claim are held to the ceiling rate."
+    },
+    {
+      "id": "htlc-raise-child-fee-bound-unbounded",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
       "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
-      "find": "if paid+fee > ceiling*(size+own) || (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {",
-      "replace": "if paid+fee > 10*ceiling*(size+own) || (!r.Bulk && fee > 10*tx.MaxFeeShors) || fee > nodeMaxTxFee {",
-      "why": "A child and its claim are held to the ceiling rate, and to tx.MaxFeeShors without Bulk."
+      "find": "if (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {",
+      "replace": "if (!r.Bulk && fee > 10*tx.MaxFeeShors) || fee > nodeMaxTxFee {",
+      "why": "A child without Bulk is held to tx.MaxFeeShors."
     },
     {
       "id": "htlc-raise-child-sequence-final",
@@ -5626,6 +5635,15 @@
       "find": "\t\tif claim && !o.set[\"depth\"] && !o.set[\"line-30-shors\"] && !o.set[\"line-120-shors\"] {",
       "replace": "\t\tif false && claim {",
       "why": "A claim's record written before the terms were kept, raised with no depth or line, waits 288 and pays the bulk rate that many blocks early."
+    },
+    {
+      "id": "htlc-raise-ceiling-before-more-inputs",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseTriesMoreInputsBeforeTheCeiling",
+      "find": "\t\t\tif n < len(r.Inputs) {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: a child fee of %d for %d virtual bytes with the claim, above",
+      "replace": "\t\t\tif false {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: a child fee of %d for %d virtual bytes with the claim, above",
+      "why": "A raise in the last blocks is refused at the ceiling where a child of one more named input is within it."
     }
   ]
 }
