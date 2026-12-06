@@ -321,8 +321,8 @@ func outpointID(txid string) error {
 	return nil
 }
 
-// output returns what the node holds at the outpoint, its mempool counted,
-// and refuses an id that is not 64 hexadecimal digits before the node is
+// output returns what the node holds at the outpoint, its mempool counted
+// when mempool is set and the blocks alone when it is not, and refuses an id that is not 64 hexadecimal digits before the node is
 // asked for the output (ErrOutpoint), an absent or spent output
 // (ErrNotFunded) and one whose script is not want, the contract's 34 bytes
 // (ErrFundedOutput).

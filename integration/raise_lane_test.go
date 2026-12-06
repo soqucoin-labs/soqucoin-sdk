@@ -157,7 +157,7 @@ func TestARefundHeldByAFullLaneIsMinedAfterItsReplacement(t *testing.T) {
 	secret := sha256.Sum256([]byte("a refund held by a full lane"))
 	lock := s.sender.height() + 100
 	// A contract of 1 SOQ: a refund has one input, and a refund of
-	// htlc.MinAmount can be replaced up to 1,005 shors a vB only.
+	// htlc.MinAmount can be replaced up to 2,010 shors a vB only.
 	terms := s.terms(secret, lock)
 	terms.Amount = types.ShorsPerSOQ
 	terms.Line30 = terms.Amount

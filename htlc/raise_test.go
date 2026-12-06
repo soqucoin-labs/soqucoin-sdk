@@ -264,6 +264,39 @@ func TestARaiseTriesMoreInputsBeforeTheCeiling(t *testing.T) {
 	}
 }
 
+// A refund of MinAmount waiting at the recommended rate is replaced from
+// 1,010 shors a vB, the fees it replaces and the relay increment, up to 2,010,
+// the most that keeps its output at tx.SoftDustLimit: (4,352,000 - 1,000,000)
+// / 1,667, rounded down. The figures SECURITY states.
+func TestARefundOfMinAmountIsRaisedFrom1010To2010(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		asked, pays int64
+		want        error
+	}{
+		{1_001, 1_010, nil},
+		{2_010, 2_010, nil},
+		{2_011, 0, tx.ErrBelowDust},
+	} {
+		b := newBench(t)
+		b.terms.Amount, b.node.out.Value, b.funded.Value = MinAmount, MinAmount, MinAmount
+		b.node.info.Blocks, b.node.info.Headers = testLockHeight, testLockHeight
+		refund := b.refund(t)
+		paid := MinAmount - refund.Outputs[0].Value
+		if paid != 1_667_000 {
+			t.Fatalf("a refund of MinAmount at the recommended rate pays %d, want 1,667,000", paid)
+		}
+		b.waiting(refund, paid)
+		got, err := Raise(ctx, b.node, b.party(b.payer), b.terms, refund, Raising{FeeRate: c.asked}, b.keep)
+		if !errors.Is(err, c.want) {
+			t.Fatalf("a raise at %d: got %v, want %v", c.asked, err, c.want)
+		}
+		if c.want == nil && MinAmount-got.Outputs[0].Value != c.pays*1_667 {
+			t.Errorf("a raise at %d pays %d, want %d shors a vB for 1,667", c.asked, MinAmount-got.Outputs[0].Value, c.pays)
+		}
+	}
+}
+
 // A child the mempool holds is replaced by the next raise: the new child pays
 // the fees it replaces and the relay increment for its own size, at a higher
 // rate. Asked at the rate the two already pay, Raise sends nothing.

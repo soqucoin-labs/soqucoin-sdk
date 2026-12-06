@@ -115,11 +115,10 @@ type Raising struct {
 // claim in the mempool has shown its secret, so Raise has no margin. A refund
 // at no rate is raised at the estimate. At no rate the spend and any child
 // pay at most the contract amount together, Terms.Amount or the output's
-// value if that is less: a payee whose
-// claim is never mined loses that much. A raise that would pay more pays the
-// amount, and one whose amount is below what the node takes as the child or
-// the refund it replaces is refused with ErrRaiseCap. A rate the caller gives
-// is not capped.
+// value if that is less: a payee whose claim is never mined loses that much.
+// A raise that would pay more pays the amount, and one whose amount is below
+// what the node takes as the child or the refund it replaces is refused with
+// ErrRaiseCap. A rate the caller gives is not capped.
 //
 // A claim does not signal replacement, so Raise does not sign it again. It
 // sends a child: a payment that spends the claim's one output, with
