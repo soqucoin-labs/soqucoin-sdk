@@ -1698,8 +1698,8 @@
       "file": "htlc/spend.go",
       "package": "./htlc",
       "test": "TestBuildersRefuseBeforeTheSignerIsAsked",
-      "find": "\tif sha256.Sum256(preimage[:]) != p.Hash {\n\t\treturn nil, ErrPreimage\n\t}\n\treturn buildSpend(",
-      "replace": "\treturn buildSpend(",
+      "find": "\tif preimage != nil && sha256.Sum256(preimage[:]) != p.Hash {\n\t\treturn nil, ErrPreimage\n\t}\n",
+      "replace": "",
       "why": "A claim is refused before a signature exists for it. A signed claim with a wrong preimage is a transaction that can leave the process by another path, and the builder's contract is that nothing is signed for a spend the script refuses."
     },
     {
@@ -1959,8 +1959,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAuditReturnsTheOutputAsTheNodeHoldsIt",
-      "find": "\tout, err := node.GetTxOut(ctx, txid, vout, true)",
-      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, false)",
+      "find": "vout, blocksToLock, true)",
+      "replace": "vout, blocksToLock, false)",
       "why": "With the mempool left out, an output that a transaction in the mempool already spends passes the audit, and a claim built on it shows the secret for an output that is being taken."
     },
     {
@@ -2049,8 +2049,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimRefusesBeforeTheSignerIsAsked",
-      "find": "txid, vout, depth+inclusion)",
-      "replace": "txid, vout, inclusion)",
+      "find": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true)",
+      "replace": "funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, inclusion, true)",
       "why": "A claim shows the secret. It must lie the depth below the lock height, or the refund, valid from that height, can take the output after the secret is public."
     },
     {
@@ -2076,8 +2076,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimBuildsOnTheNodesValue",
-      "find": "\tt, err := BuildClaim(terms.Params, funded.Output, preimage,",
-      "replace": "\tt, err := BuildClaim(terms.Params, types.UTXO{TxID: funded.Output.TxID, Vout: funded.Output.Vout, Value: terms.Amount}, preimage,",
+      "find": "funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
+      "replace": "types.UTXO{TxID: funded.Output.TxID, Vout: funded.Output.Vout, Value: terms.Amount}, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
       "why": "The signature commits to the value of the output spent. An output funded above the amount is claimed on the value the node holds, or the node refuses the signature after the secret was sent."
     },
     {
@@ -2133,24 +2133,6 @@
       "find": "\tif id, err := hex.DecodeString(txid); err != nil || len(id) != sha256.Size {",
       "replace": "\tif _, err := hex.DecodeString(txid); err != nil {",
       "why": "A coinbase input prints no id and no index, which read as the empty id and index 0. The empty id then finds the coinbase of the first block and reports it as a refund."
-    },
-    {
-      "id": "htlc-min-depth-line-at-100",
-      "file": "htlc/funding.go",
-      "package": "./htlc",
-      "test": "TestMinDepthAtTheAmountLines",
-      "find": "\tcase amount <= 100*types.ShorsPerSOQ:",
-      "replace": "\tcase amount < 100*types.ShorsPerSOQ:",
-      "why": "The lines are 30 up to and including 100 SOQ and 120 up to and including 10,000 SOQ."
-    },
-    {
-      "id": "htlc-min-depth-line-at-10000",
-      "file": "htlc/funding.go",
-      "package": "./htlc",
-      "test": "TestMinDepthAtTheAmountLines",
-      "find": "\tcase amount <= 10_000*types.ShorsPerSOQ:",
-      "replace": "\tcase amount <= 100_000*types.ShorsPerSOQ:",
-      "why": "Above 10,000 SOQ the depth is the chain's reorganisation depth limit, 288."
     },
     {
       "id": "htlc-funding-pays-the-change-first",
@@ -2400,8 +2382,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
-      "find": "\t\treturn htlc.Terms{}, fmt.Errorf(\"-amount: want a decimal number of SOQ: %w\", types.ErrAmountFormat)",
-      "replace": "\t\treturn htlc.Terms{}, fmt.Errorf(\"-amount: %w\", err)",
+      "find": "\t\treturn 0, fmt.Errorf(\"-amount: want a decimal number of SOQ: %w\", types.ErrAmountFormat)",
+      "replace": "\t\treturn 0, fmt.Errorf(\"-amount: %w\", err)",
       "why": "The amount parser's error holds the text it refused. A secret passed as -amount by mistake is not printed back."
     },
     {
@@ -2706,8 +2688,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record",
-      "replace": "\tif left := int64(terms.Params.LockHeight) - info.Blocks; false && left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record",
+      "find": "vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "replace": "vout, depth+inclusion, true); false && err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
       "why": "The signer and the record are not bounded in time. A claim sent on the tip read before them can reach the network at or past the lock height, where the refund is valid and the secret is public."
     },
     {
@@ -2715,8 +2697,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "- info.Blocks; left < depth+inclusion {\n\t\treturn t,",
-      "replace": "- info.Blocks; left < depth+inclusion-1 {\n\t\treturn t,",
+      "find": "vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
+      "replace": "vout, depth+inclusion-1, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {",
       "why": "The second read holds the claim to the same margin as the first. One block late, a claim goes out with one block fewer than the depth between it and the lock height."
     },
     {
@@ -2724,25 +2706,16 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n",
-      "replace": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n",
+      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
+      "replace": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif err := keep(t, record); err != nil {\n\t\treturn t, err\n\t}\n",
       "why": "The record is the last step that takes time. A second read made before it does not see a tip that moves while the record is written."
-    },
-    {
-      "id": "htlc-claim-second-read-of-a-node-that-is-behind",
-      "file": "htlc/node.go",
-      "package": "./htlc",
-      "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t,",
-      "replace": "\tinfo, err := node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn t,",
-      "why": "A node behind its headers, or on another chain, reports a tip below the real one, which reads as a margin that holds. The second read refuses such a node as the first does."
     },
     {
       "id": "htlc-claim-failed-second-read-is-not-the-margin-error",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)",
+      "find": "\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)",
       "replace": "\t\treturn t, err",
       "why": "After a read that failed the margin is not known to hold. The caller tells a claim that was held back from a broadcast that failed by ErrLockTooNear, and sends the recorded bytes again only after the latter."
     },
@@ -2769,8 +2742,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAnOutpointIdIsSixtyFourHexadecimalDigitsWhereverAnOutputIsRead",
-      "find": "\tif err := outpointID(txid); err != nil {\n\t\treturn nil, err\n\t}\n\tout, err := node.GetTxOut(ctx, txid, vout, true)",
-      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, true)",
+      "find": "\tif err := outpointID(txid); err != nil {\n\t\treturn nil, err\n\t}\n\tout, err := node.GetTxOut(ctx, txid, vout, mempool)",
+      "replace": "\tout, err := node.GetTxOut(ctx, txid, vout, mempool)",
       "why": "A node reads 0x before an id and characters after it as the id alone. Audit then passes and returns an id the builders and FindSecret refuse."
     },
     {
@@ -2787,17 +2760,17 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 2_676_000",
-      "replace": "const MinAmount = 2_675_999",
-      "why": "MinAmount is the least value BuildClaim takes at the recommended fee rate. One shor lower, the terms pass an amount whose claim the builder refuses at a lock height from 32,768."
+      "find": "const MinAmount = LargestClaimVSize*MinAmountFeeRate + tx.SoftDustLimit",
+      "replace": "const MinAmount = LargestClaimVSize*MinAmountFeeRate + tx.SoftDustLimit - 1",
+      "why": "MinAmount is the least value BuildClaim takes at MinAmountFeeRate. One shor lower, the terms pass an amount whose claim the builder refuses at that rate from a lock height of 32,768."
     },
     {
       "id": "htlc-min-amount-one-shor-high",
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestTermsRefuseAnAmountNoClaimCanSpend",
-      "find": "const MinAmount = 2_676_000",
-      "replace": "const MinAmount = 2_676_001",
+      "find": "const MinAmount = LargestClaimVSize*MinAmountFeeRate + tx.SoftDustLimit",
+      "replace": "const MinAmount = LargestClaimVSize*MinAmountFeeRate + tx.SoftDustLimit + 1",
       "why": "The constant is pinned from both sides: one shor higher, the terms refuse an amount a claim can spend."
     },
     {
@@ -2877,8 +2850,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimRefusesBeforeTheSignerIsAsked",
-      "find": "\tfunded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion)",
-      "replace": "\tfunded, err := audit(ctx, node, party.Network, terms, MinDepth(terms.Amount), script, txid, vout, depth+inclusion)",
+      "find": "\tfunded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true)",
+      "replace": "\tfunded, err := audit(ctx, node, party.Network, terms, MinDepth(terms.Amount, terms.Line30, terms.Line120), script, txid, vout, depth+inclusion, true)",
       "why": "A party that agreed a depth above the floor shows the secret only on a funding that deep. Audited at the floor, the claim goes out on a shallower one."
     },
     {
@@ -2886,8 +2859,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestEveryCommandPassesOnARefusal",
-      "find": "\tt, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,",
-      "replace": "\tterms.Depth = 0\n\tt, err := htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret,",
+      "find": "\t\tt, err = htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret, spend, o.inclusion, record)",
+      "replace": "\t\tterms.Depth = 0\n\t\tt, err = htlc.Claim(ctx, e.node(network), party, terms, txid, vout, secret, spend, o.inclusion, record)",
       "why": "-depth is the caller's own floor for the claim. Dropped, the claim is sent on a funding below it."
     },
     {
@@ -2904,17 +2877,17 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate}, o.inclusion, record)",
-      "why": "A claim does not signal replacement, so the fee it starts with is the fee it has. The rate the caller named for the blocks left is the one that is paid."
+      "find": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}",
+      "replace": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate, Bulk: o.bulk}",
+      "why": "The claim pays the rate the caller named."
     },
     {
       "id": "cmd-refund-drops-the-fee-rate",
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestTheRecordedTransactionsCarryTheNodesValueAndTheFeeRateAsked",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate}, record)",
+      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: types.RecommendedFeeRate, Bulk: o.bulk}, record)",
       "why": "The refund pays the rate the caller named."
     },
     {
@@ -2949,8 +2922,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestAnUnknownOutcomeNamesTheRecord",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, o.inclusion, record)\n\tif err != nil {\n\t\treturn err",
+      "find": "\tif err != nil {\n\t\treturn recorded(err, t, path)\n\t}\n\treturn e.result(t, path, \"claim %s sent\\n\"",
+      "replace": "\tif err != nil {\n\t\treturn err\n\t}\n\treturn e.result(t, path, \"claim %s sent\\n\"",
       "why": "After an unknown outcome the record holds the one copy of a claim the node may have. The error names it."
     },
     {
@@ -2958,8 +2931,8 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestAnUnknownOutcomeNamesTheRecord",
-      "find": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
-      "replace": "\t\thtlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)\n\tif err != nil {\n\t\treturn err",
+      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)\n\tif err != nil {\n\t\treturn recorded(err, t, path)",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)\n\tif err != nil {\n\t\treturn err",
       "why": "After an unknown outcome the record holds the one copy of a refund the node may have. The error names it."
     },
     {
@@ -3102,8 +3075,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestClaimReadsTheTipAgainBeforeItSends",
-      "find": "\tinfo, err := chain(ctx, node, party.Network)\n\tif err != nil {\n\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t}\n",
-      "replace": "\tif record != nil {\n\t\tinfo, err := chain(ctx, node, party.Network)\n\t\tif err != nil {\n\t\t\treturn t, fmt.Errorf(\"%w: the tip could not be read again after the record, and nothing was sent: %w\", ErrLockTooNear, err)\n\t\t}\n\t\tif left := int64(terms.Params.LockHeight) - info.Blocks; left < depth+inclusion {\n\t\t\treturn t, fmt.Errorf(\"%w: %d blocks from the tip at %d after the record, want %d; nothing was sent\", ErrLockTooNear, left, info.Blocks, depth+inclusion)\n\t\t}\n\t}\n",
+      "find": "\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t}\n\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t}\n",
+      "replace": "\tif record != nil {\n\t\tif _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {\n\t\t\tif errors.Is(err, ErrLockTooNear) {\n\t\t\t\treturn t, fmt.Errorf(\"%w, at the second audit after the record; nothing was sent\", err)\n\t\t\t}\n\t\t\treturn t, fmt.Errorf(\"%w: the second audit after the record refused, and nothing was sent: %w\", ErrLockTooNear, err)\n\t\t}\n\t}\n",
       "why": "The signer is not bounded in time either. A caller that sets no record gets the second read all the same."
     },
     {
@@ -3210,9 +3183,9 @@
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",
       "test": "TestClaimHeldBackAfterTheRecordSaysNothingWasSent",
-      "find": ". If the other chain already shows the secret, there is nothing to keep private: send those bytes at once with the node's sendrawtransaction\", err, t.TxID(), path)",
+      "find": ". If the other chain already shows the secret, there is nothing to keep private: run claim again at once with -secret-public under a new record; it pays what replaces a refund that waits in the mempool, which those bytes do not\", err, t.TxID(), path)",
       "replace": "\", err, t.TxID(), path)",
-      "why": "A payee whose secret the other chain already shows loses the output when it leaves the recorded claim unsent. The text for a claim held back says what that party does."
+      "why": "A payee whose secret the other chain already shows loses the output when its claim is not mined before the refund. The text for a claim held back says what that party does: claim -secret-public, which replaces a waiting refund."
     },
     {
       "id": "tx-send-payee-held-to-the-per-byte-floor",
@@ -4870,6 +4843,843 @@
       "find": "n := (tx.MaxTxLaneWeight - 3 - tx.TxOverheadWeight - outputs) / tx.EstimatedInputWeight",
       "replace": "n := (tx.MaxTxLaneWeight - 3 - tx.TxOverheadWeight) / tx.EstimatedInputWeight",
       "why": "The payees take most of a large batch's weight: 500 of them leave room for 3 inputs, not 25."
+    },
+    {
+      "id": "htlc-min-depth-first-line-exclusive",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "\tcase line30 > 0 && amount <= line30:",
+      "replace": "\tcase line30 > 0 && amount < line30:",
+      "why": "An amount at the first line waits 30; a line that excludes its own value sends it to 120 or 288."
+    },
+    {
+      "id": "htlc-min-depth-second-line-exclusive",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "\tcase line120 > 0 && amount <= line120:",
+      "replace": "\tcase line120 > 0 && amount < line120:",
+      "why": "An amount at the second line waits 120, not 288."
+    },
+    {
+      "id": "htlc-min-depth-default-at-30",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestTermsWithNoLinesWait288ConfirmationsForEveryAmount",
+      "find": "\tdefault:\n\t\treturn types.MaxReorgDepth",
+      "replace": "\tdefault:\n\t\treturn 30",
+      "why": "Terms with no lines, and amounts above the lines, wait 288: the one depth the node enforces."
+    },
+    {
+      "id": "htlc-min-depth-takes-lines-out-of-order",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestMinDepthAtTheAmountLines",
+      "find": "return line30 < 0 || line120 < 0 || (line120 > 0 && line30 > line120)",
+      "replace": "return line30 < 0 || line120 < 0",
+      "why": "A first line above the second would give 30 to amounts the second line puts at 120."
+    },
+    {
+      "id": "htlc-terms-take-lines-minDepth-refuses",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestTermsWaitTheCountOfTheirValueLine",
+      "find": "\tif linesInvalid(t.Line30, t.Line120) {\n\t\treturn 0, nil, fmt.Errorf(",
+      "replace": "\tif false && linesInvalid(t.Line30, t.Line120) {\n\t\treturn 0, nil, fmt.Errorf(",
+      "why": "Lines the party set wrong are refused before the node is asked, so a typo is seen and not taken as 288 in silence."
+    },
+    {
+      "id": "soq-htlc-value-lines-not-passed",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestTheValueLineFlagsSetTheDepth",
+      "find": "Depth: o.depth, Line30: o.line30, Line120: o.line120}",
+      "replace": "Depth: o.depth, Line30: o.line30}",
+      "why": "The flag -line-120-shors must reach the terms."
+    },
+    {
+      "id": "htlc-fee-rate-zero-is-not-the-estimate",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestASpendAskedAtNoRatePaysTheNodesEstimate",
+      "find": "\tif given != 0 {\n\t\treturn given, nil",
+      "replace": "\tif given >= 0 {\n\t\treturn given, nil",
+      "why": "A step asked at no rate pays the node's estimate; a fixed rate is held out by a lane bid one step above it."
+    },
+    {
+      "id": "htlc-estimate-below-the-floor",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestASpendAskedAtNoRatePaysTheNodesEstimate",
+      "find": "return min(max(est.NodeRate, types.RecommendedFeeRate), ceiling), nil",
+      "replace": "return min(est.NodeRate, ceiling), nil",
+      "why": "An estimate below the default block floor, or none, would build a spend a default producer leaves out."
+    },
+    {
+      "id": "htlc-estimate-past-the-ceiling",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "return min(max(est.NodeRate, types.RecommendedFeeRate), ceiling), nil",
+      "replace": "return min(max(est.NodeRate, types.RecommendedFeeRate), 10*ceiling), nil",
+      "why": "An estimate above the ceiling in force is held to it, so the builder does not refuse the spend for the node's answer."
+    },
+    {
+      "id": "htlc-estimate-ceiling-ignores-bulk",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "\tif bulk {\n\t\tceiling = BulkFeeRate",
+      "replace": "\tif !bulk {\n\t\tceiling = BulkFeeRate",
+      "why": "With Bulk an estimate up to the bulk rate is paid; without it the limits of package tx hold."
+    },
+    {
+      "id": "htlc-estimate-target",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "const estimateTarget = 2",
+      "replace": "const estimateTarget = 6",
+      "why": "A claim and a refund have a deadline; the estimate is asked for the next two blocks."
+    },
+    {
+      "id": "htlc-bulk-ceiling-unbounded",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "\t\tif feeRate > BulkFeeRate {",
+      "replace": "\t\tif feeRate > 10*BulkFeeRate {",
+      "why": "The bulk ceiling holds a claim to 16.76 SOQ; past it a typo burns the output."
+    },
+    {
+      "id": "htlc-exported-builders-take-the-bulk-ceiling",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestEveryOtherBuilderKeepsThePackageCaps",
+      "find": "\treturn buildSpend(p, funded, &preimage, payToAddress, feeRate, false, signer, signerAddress)",
+      "replace": "\treturn buildSpend(p, funded, &preimage, payToAddress, feeRate, true, signer, signerAddress)",
+      "why": "BuildClaim keeps the limits of package tx; the bulk ceiling is taken only when asked."
+    },
+    {
+      "id": "htlc-claim-ignores-bulk",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "funded.Output, &preimage, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
+      "replace": "funded.Output, &preimage, s.PayToAddress, rate, false, party.Signer, party.Address)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := keep(t, record)",
+      "why": "A claim asked with Bulk may pay the bulk rate and leave the lane."
+    },
+    {
+      "id": "htlc-refund-ignores-bulk",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestSwapSpendsMayPayTheBulkRateOnlyWhenAsked",
+      "find": "nil, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)",
+      "replace": "nil, s.PayToAddress, rate, false, party.Signer, party.Address)",
+      "why": "A refund asked with Bulk may pay the bulk rate."
+    },
+    {
+      "id": "htlc-fund-skips-the-estimate",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestASpendAskedAtNoRatePaysTheNodesEstimate",
+      "find": "\trate, err := feeRate(ctx, node, f.FeeRate, false)",
+      "replace": "\trate, err := f.FeeRate, error(nil)",
+      "why": "A funding asked at no rate pays the estimate."
+    },
+    {
+      "id": "htlc-fund-takes-the-bulk-ceiling",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestEveryOtherBuilderKeepsThePackageCaps",
+      "find": "\trate, err := feeRate(ctx, node, f.FeeRate, false)",
+      "replace": "\trate, err := feeRate(ctx, node, f.FeeRate, true)",
+      "why": "The funding is a payment and keeps the limits of package tx; an estimate above them is held to them."
+    },
+    {
+      "id": "soq-htlc-fee-rate-default-fixed",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestWithNoFeeRateTheStepsPayTheNodesEstimate",
+      "find": "fs.Int64Var(&o.feeRate, name, 0, ",
+      "replace": "fs.Int64Var(&o.feeRate, name, types.RecommendedFeeRate, ",
+      "why": "The command's default rate is the node's estimate."
+    },
+    {
+      "id": "soq-htlc-claim-drops-bulk",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestBulkLetsASwapSpendPayTheBulkRate",
+      "find": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}",
+      "replace": "spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}",
+      "why": "-bulk reaches the claim."
+    },
+    {
+      "id": "soq-htlc-refund-drops-bulk",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestBulkLetsASwapSpendPayTheBulkRate",
+      "find": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)",
+      "why": "-bulk reaches the refund."
+    },
+    {
+      "id": "htlc-raise-takes-a-spend-of-two-outputs",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "len(waiting.Inputs) != 1 || len(waiting.Outputs) != 1",
+      "replace": "len(waiting.Inputs) != 1 || len(waiting.Outputs) < 1",
+      "why": "Raise refuses a spend that is not one input and one output."
+    },
+    {
+      "id": "htlc-raise-skips-the-key-check",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if (claim && own != terms.Params.PayeeKeyHash) || (!claim && own != terms.Params.PayerKeyHash) {",
+      "replace": "if claim && own != terms.Params.PayeeKeyHash && own != terms.Params.PayerKeyHash {",
+      "why": "Raise refuses a claim raised by the payer: the claim branch's key is the payee's."
+    },
+    {
+      "id": "htlc-raise-skips-the-script-check",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if out.ScriptPubKey.Hex != hex.EncodeToString(script) {",
+      "replace": "if false {",
+      "why": "Raise refuses an output whose script is not the contract's."
+    },
+    {
+      "id": "htlc-raise-skips-verify-spend",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if err := VerifySpend(&spend, terms.Params, out.Value); err != nil {",
+      "replace": "if err := VerifySpend(&spend, terms.Params, out.Value); false && err != nil {",
+      "why": "Raise verifies the waiting spend against the output the chain holds."
+    },
+    {
+      "id": "htlc-raise-spent-output-not-refused",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif out == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s:%d\", ErrSpent",
+      "replace": "\tif out == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s:%d\", ErrNotWaiting",
+      "why": "A contract output a block spends is ErrSpent."
+    },
+    {
+      "id": "htlc-raise-spend-not-held-not-named",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif entry == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s\", ErrNotWaiting, spend.TxID())\n\t}",
+      "replace": "\tif entry == nil {\n\t\treturn nil, fmt.Errorf(\"%w: %s\", ErrRaised, spend.TxID())\n\t}",
+      "why": "A spend the mempool does not hold is ErrNotWaiting: the caller learns Raise sent nothing because nothing waits."
+    },
+    {
+      "id": "htlc-raise-child-skips-the-destination-key",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif own {\n\t\tif err := signsFor(party.Signer, addr, script[2:])",
+      "replace": "\tif false {\n\t\tif err := signsFor(party.Signer, addr, script[2:])",
+      "why": "A claim is raised only when the signer holds the key of its destination, refused before the signer signs."
+    },
+    {
+      "id": "htlc-raise-claim-at-the-rate-raised-again",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if paid+children >= rate*(size+childrenSize) {",
+      "replace": "if paid+children > rate*(size+childrenSize) {",
+      "why": "A claim that pays exactly the rate asked is ErrRaised."
+    },
+    {
+      "id": "htlc-raise-child-bulk-ceiling",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\t\tceiling = BulkFeeRate\n",
+      "replace": "\t\tceiling = tx.MaxFeeRateShorsPerVB\n",
+      "why": "A child with Bulk may pay up to BulkFeeRate."
+    },
+    {
+      "id": "htlc-raise-child-ceiling-unbounded",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseTriesMoreInputsBeforeTheCeiling",
+      "find": "\t\tif paid+fee > ceiling*(size+own) {",
+      "replace": "\t\tif paid+fee > 10*ceiling*(size+own) {",
+      "why": "A child and its claim are held to the ceiling rate."
+    },
+    {
+      "id": "htlc-raise-child-fee-bound-unbounded",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if (!r.Bulk && fee > tx.MaxFeeShors) || fee > nodeMaxTxFee {",
+      "replace": "if (!r.Bulk && fee > 10*tx.MaxFeeShors) || fee > nodeMaxTxFee {",
+      "why": "A child without Bulk is held to tx.MaxFeeShors."
+    },
+    {
+      "id": "htlc-raise-child-sequence-final",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingClaimIsRaisedByAChildThatPaysForBoth",
+      "find": "const childSequence uint32 = 0xfffffffd",
+      "replace": "const childSequence uint32 = 0xfffffffe",
+      "why": "A child signals replacement, so a later raise replaces it."
+    },
+    {
+      "id": "htlc-raise-child-pays-for-itself-alone",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingClaimIsRaisedByAChildThatPaysForBoth",
+      "find": "fee := rate*(size+own) - paid",
+      "replace": "fee := rate * own",
+      "why": "A child pays the rate for both sizes less what the claim pays."
+    },
+    {
+      "id": "htlc-raise-child-takes-no-other-input",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAChildOfTheSmallestClaimTakesAnotherInputOfThePayee",
+      "find": "\t\t\tif n < len(r.Inputs) {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: the claim's output and",
+      "replace": "\t\t\tif false {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: the claim's output and",
+      "why": "A child that cannot pay from the claim's output takes the next input of the party."
+    },
+    {
+      "id": "htlc-raise-replacement-skips-the-increment",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestASecondRaiseReplacesTheChild",
+      "find": "least = max(children+incrementalRelayRate*own, children*own/childrenSize+1)",
+      "replace": "least = max(children, children*own/childrenSize+1)",
+      "why": "A replacing child pays the fees it replaces and the relay increment for its size."
+    },
+    {
+      "id": "htlc-raise-replacement-skips-the-rate-floor",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestASecondRaiseReplacesTheChild",
+      "find": "least = max(children+incrementalRelayRate*own, children*own/childrenSize+1)",
+      "replace": "least = max(children+incrementalRelayRate*own, 0)",
+      "why": "A replacing child pays a higher rate than the child it replaces."
+    },
+    {
+      "id": "htlc-raise-replacement-ignores-children",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestASecondRaiseReplacesTheChild",
+      "find": "\t\tif childrenSize > 0 {\n",
+      "replace": "\t\tif childrenSize < 0 {\n",
+      "why": "A child the mempool holds sets the floor of the next."
+    },
+    {
+      "id": "htlc-raise-refund-at-the-rate-replaced",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingRefundIsReplacedAtAHigherRate",
+      "find": "if paid >= rate*size {",
+      "replace": "if paid > rate*size {",
+      "why": "A refund that pays exactly the rate asked is ErrRaised."
+    },
+    {
+      "id": "htlc-raise-refund-skips-the-floor",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestAWaitingRefundIsReplacedAtAHigherRate",
+      "find": "floor := (conflicting+priced-1)/priced + incrementalRelayRate",
+      "replace": "floor := (conflicting+priced-1) / priced",
+      "why": "A replacing refund pays the relay increment above the fees it replaces."
+    },
+    {
+      "id": "htlc-raise-refund-ignores-bulk",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "buildSpend(p, funded, nil, destination, rate, bulk, party.Signer",
+      "replace": "buildSpend(p, funded, nil, destination, rate, true, party.Signer",
+      "why": "A replacing refund without Bulk keeps the package caps."
+    },
+    {
+      "id": "htlc-claim-takes-a-destination-no-child-can-spend",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesADestinationItsSignerCannotSpend",
+      "find": "if err := signsFor(party.Signer, s.PayToAddress, destination[2:]); err != nil {",
+      "replace": "if err := signsFor(party.Signer, s.PayToAddress, destination[2:]); false && err != nil {",
+      "why": "Claim refuses a destination its signer holds no key for."
+    },
+    {
+      "id": "rpc-mempool-entry-not-held-is-an-error",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetMempoolEntryOfATransactionNotHeld",
+      "find": "if errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {\n\t\treturn nil, nil\n\t}\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"getmempoolentry",
+      "replace": "if errors.As(err, &rpcErr) && rpcErr.Code == -6 {\n\t\treturn nil, nil\n\t}\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"getmempoolentry",
+      "why": "Code -5 from getmempoolentry is a spend the mempool does not hold."
+    },
+    {
+      "id": "rpc-mempool-entry-missing-field",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetMempoolEntryOfATransactionNotHeld",
+      "find": "if raw.Size == nil || raw.DescendantCount == nil || raw.DescendantSize == nil || raw.DescendantFees == nil {",
+      "replace": "if raw.DescendantCount == nil || raw.DescendantSize == nil {",
+      "why": "A reply without the size or the descendant fees is refused."
+    },
+    {
+      "id": "tx-deserialize-any-witness-flag",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if r.b[1] != WitnessFlag {",
+      "replace": "if false {",
+      "why": "A witness flag other than 1 is refused."
+    },
+    {
+      "id": "tx-deserialize-takes-an-input-script",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if script := r.count(); script != 0 && r.err == nil {\n\t\t\tr.err = fmt.Errorf(\"%w: input %d has a script of %d bytes\", ErrMalformed, i, script)\n\t\t}",
+      "replace": "if script := r.count(); script != 0 && r.err == nil {\n\t\t\tr.take(int(script))\n\t\t}",
+      "why": "An input script is refused, not read and dropped."
+    },
+    {
+      "id": "tx-deserialize-marker-with-no-witness",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if !carried && r.err == nil {",
+      "replace": "if false {",
+      "why": "The witness marker with no witness is refused."
+    },
+    {
+      "id": "tx-deserialize-takes-trailing-bytes",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if len(r.b) != 0 {",
+      "replace": "if len(r.b) > 1 {",
+      "why": "A byte after the lock time is refused."
+    },
+    {
+      "id": "tx-deserialize-long-three-byte-count",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if v < 0xfd {",
+      "replace": "if v < 1 {",
+      "why": "A count below 0xfd in three bytes is refused."
+    },
+    {
+      "id": "tx-deserialize-long-five-byte-count",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if v <= 0xffff {",
+      "replace": "if v < 1 {",
+      "why": "A count up to 0xffff in five bytes is refused."
+    },
+    {
+      "id": "tx-deserialize-long-nine-byte-count",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if v <= 0xffffffff {",
+      "replace": "if v < 1 {",
+      "why": "A count up to 0xffffffff in nine bytes is refused."
+    },
+    {
+      "id": "soq-htlc-raise-takes-another-step",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseRaisesTheSpendOfARecord",
+      "find": "if rec.Step != \"claim\" && rec.Step != \"refund\" && rec.Step != \"raise\" {",
+      "replace": "if false {",
+      "why": "-waiting names a record of a claim, a refund or a raise."
+    },
+    {
+      "id": "soq-htlc-raise-skips-the-id-check",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseRaisesTheSpendOfARecord",
+      "find": "if t.TxID() != rec.TxID {",
+      "replace": "if false {",
+      "why": "The record's bytes are the transaction it names."
+    },
+    {
+      "id": "htlc-default-inclusion-not-30",
+      "file": "htlc/node.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin",
+      "find": "const DefaultInclusion int64 = 30",
+      "replace": "const DefaultInclusion int64 = 29",
+      "why": "The claim command allows 30 blocks when -inclusion is not given."
+    },
+    {
+      "id": "soq-htlc-inclusion-default-not-the-library-s",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin",
+      "find": "fs.Int64Var(&o.inclusion, name, htlc.DefaultInclusion,",
+      "replace": "fs.Int64Var(&o.inclusion, name, 6,",
+      "why": "-inclusion defaults to htlc.DefaultInclusion."
+    },
+    {
+      "id": "soq-htlc-secret-public-ignored",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestClaimWaitsThirtyBlocksAndAPublicSecretSendsInsideTheMargin",
+      "find": "\tif o.secretPublic {\n",
+      "replace": "\tif false {\n",
+      "why": "-secret-public calls ClaimPublicSecret."
+    },
+    {
+      "id": "htlc-bulk-blocks-not-10",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "const BulkBlocks int64 = 10",
+      "replace": "const BulkBlocks int64 = 9",
+      "why": "A raise at no rate pays the bulk rate in the last 10 blocks."
+    },
+    {
+      "id": "htlc-raise-bulk-edge-exclusive",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "-info.Blocks-depth <= BulkBlocks {",
+      "replace": "-info.Blocks-depth < BulkBlocks {",
+      "why": "The tip at depth + BulkBlocks before the lock height is the first of the last blocks."
+    },
+    {
+      "id": "htlc-raise-bulk-for-a-refund",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "if claim && r.FeeRate == 0 && int64(",
+      "replace": "if r.FeeRate == 0 && int64(",
+      "why": "A refund at no rate is raised at the estimate."
+    },
+    {
+      "id": "htlc-raise-bulk-over-a-given-rate",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "if claim && r.FeeRate == 0 && int64(",
+      "replace": "if claim && int64(",
+      "why": "A rate the caller gives is paid as given in the last blocks."
+    },
+    {
+      "id": "htlc-raise-bulk-rate-under-package-ceiling",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysTheBulkRateInTheLastBlocks",
+      "find": "r.FeeRate, r.Bulk = BulkFeeRate, true",
+      "replace": "r.FeeRate, r.Bulk = BulkFeeRate, false",
+      "why": "The bulk rate in the last blocks takes the bulk ceiling."
+    },
+    {
+      "id": "htlc-claim-second-read-tip-alone",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimReadsTheTipAgainBeforeItSends",
+      "find": "if _, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth+inclusion, true); err != nil {",
+      "replace": "if info, err := chain(ctx, node, party.Network); err != nil || int64(terms.Params.LockHeight)-info.Blocks < depth+inclusion {",
+      "why": "The second read reads the output again, beside the tip."
+    },
+    {
+      "id": "htlc-claim-public-secret-keeps-the-margin",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsInsideTheMargin",
+      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)",
+      "replace": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, depth, false)",
+      "why": "ClaimPublicSecret has no margin."
+    },
+    {
+      "id": "htlc-claim-public-secret-skips-the-depth",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestClaimPublicSecretRefusesBeforeTheSignerIsAsked",
+      "find": "audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)",
+      "replace": "audit(ctx, node, party.Network, terms, min(depth, 1), script, txid, vout, math.MinInt64, false)",
+      "why": "ClaimPublicSecret keeps the depth of the terms."
+    },
+    {
+      "id": "htlc-claim-public-secret-reads-the-mempool",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsOverAWaitingRefund",
+      "find": "vout, math.MinInt64, false)",
+      "replace": "vout, math.MinInt64, true)",
+      "why": "ClaimPublicSecret reads the output from the blocks alone, so a refund waiting in the mempool does not stop it."
+    },
+    {
+      "id": "htlc-raise-takes-a-negative-rate",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif rate <= 0 {\n",
+      "replace": "\tif rate < -1 {\n",
+      "why": "A rate of zero or below is refused before any fee is computed."
+    },
+    {
+      "id": "htlc-raise-rate-checked-after-the-arithmetic",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "\tif rate > ceiling {\n\t\treturn nil, fmt.Errorf(\"%w: fee rate %d shors/vB exceeds the ceiling %d\", tx.ErrFeeTooHigh, rate, ceiling)",
+      "replace": "\tif false {\n\t\treturn nil, fmt.Errorf(\"%w: fee rate %d shors/vB exceeds the ceiling %d\", tx.ErrFeeTooHigh, rate, ceiling)",
+      "why": "A rate above the ceiling is refused before the products that it can overflow."
+    },
+    {
+      "id": "soq-htlc-raise-inputs-read-with-the-mempool",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseNamesAgainAnInputTheWaitingChildSpends",
+      "find": "ownInputs(ctx, node, network, o.address, o.inputs, false)",
+      "replace": "ownInputs(ctx, node, network, o.address, o.inputs, true)",
+      "why": "raise names again an output the child it replaces spends."
+    },
+    {
+      "id": "soq-htlc-fund-inputs-read-without-the-mempool",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseNamesAgainAnInputTheWaitingChildSpends",
+      "find": "ownInputs(ctx, node, network, o.address, o.inputs, true)",
+      "replace": "ownInputs(ctx, node, network, o.address, o.inputs, false)",
+      "why": "fund refuses an input a mempool transaction spends."
+    },
+    {
+      "id": "raise-takes-a-claim-with-a-grandchild",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if claim && entry.DescendantCount > 2 {",
+      "replace": "if claim && entry.DescendantCount > 3 {",
+      "why": "a child priced against the descendants together can sit below a grandchild's rate and be refused by the node."
+    },
+    {
+      "id": "raise-child-passes-the-node-max-fee",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "|| fee > nodeMaxTxFee {",
+      "replace": "|| fee > 2*nodeMaxTxFee {",
+      "why": "the node's sendrawtransaction refuses a fee above 100 SOQ after the signer was asked."
+    },
+    {
+      "id": "raise-child-input-value-unchecked",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if u.Value <= 0 || u.Value > tx.MaxMoney-total {",
+      "replace": "if u.Value < 0 && u.Value > tx.MaxMoney-total {",
+      "why": "an input total past tx.MaxMoney overflows the child's value."
+    },
+    {
+      "id": "raise-child-input-zero-taken",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestRaiseRefusesBeforeTheSignerIsAsked",
+      "find": "if u.Value <= 0 || u.Value > tx.MaxMoney-total {",
+      "replace": "if u.Value < 0 || u.Value > tx.MaxMoney-total {",
+      "why": "an input worth nothing is a misstated output."
+    },
+    {
+      "id": "mempool-entry-modified-fee-unsigned",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestGetMempoolEntryReadsTheNodesFields",
+      "find": "\tif negative {\n\t\tmodified = -modified\n\t}",
+      "replace": "\t_ = negative",
+      "why": "a prioritisetransaction delta below the fee gives a negative modified fee."
+    },
+    {
+      "id": "deserialize-count-past-the-bytes",
+      "file": "tx/deserialize.go",
+      "package": "./tx",
+      "test": "TestDeserializeRefusesWhatSerializeDoesNotWrite",
+      "find": "if r.err == nil && v > uint64(len(r.b)) {",
+      "replace": "if r.err == nil && v > uint64(len(r.b)) && v>>33 != 0 {",
+      "why": "a count past the bytes left reaches the conversion to int, which a 32-bit platform truncates."
+    },
+    {
+      "id": "htlc-public-secret-claim-skips-the-replacement-floor",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsOverAWaitingRefund",
+      "find": "priced, t.VSize()); floor > rate {",
+      "replace": "priced, t.VSize()); false && floor > rate {",
+      "why": "A claim of a public secret at the estimate does not replace a refund waiting at the same rate: the node refuses it (-26, insufficient fee) and the refund is mined."
+    },
+    {
+      "id": "htlc-public-secret-claim-over-a-waiting-claim",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimRefusesWhatItCannotReplace",
+      "find": "\tif !signals {\n",
+      "replace": "\tif false {\n",
+      "why": "A waiting claim does not signal replacement; a claim built to replace it is refused by the node and shows nothing new. The party raises its own claim with Raise."
+    },
+    {
+      "id": "htlc-public-secret-claim-trusts-the-spender-named",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimRefusesWhatItCannotReplace",
+      "find": "if !spends || w.Entry.Size <= 0 {",
+      "replace": "if w.Entry.Size <= 0 {",
+      "why": "A floor priced over a transaction that does not spend the output says nothing of what the node asks of the claim."
+    },
+    {
+      "id": "htlc-destination-takes-any-key-the-signer-gives",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestClaimRefusesADestinationItsSignerCannotSpend",
+      "find": "if !bytes.Equal(hash[:], program) {",
+      "replace": "if !bytes.Equal(hash[:], program) && len(program) == 0 {",
+      "why": "A signer that gives its key for any address passes the lookup; only the hash of the key against the address's program shows the claim pays a key no child can sign for."
+    },
+    {
+      "id": "htlc-raise-child-below-the-relay-floor",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "least = max(least, types.MinRelayFeeRate*own)",
+      "replace": "least = max(least, 0*own)",
+      "why": "A cap that leaves the child less than the relay floor for its size signs and records a child no node relays."
+    },
+    {
+      "id": "htlc-raise-signs-a-child-of-a-negative-fee",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseSignsNoChildOfANegativeFee",
+      "find": "if fee < 1 {",
+      "replace": "if fee < -tx.MaxMoney {",
+      "why": "A child of a fee below one shor pays nothing the claim does not: a waiting child lowered by a negative delta leaves the claim alone paying the rate."
+    },
+    {
+      "id": "soq-htlc-waiting-read-error-prints-the-path",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestNoRefusalOfTheArgumentsPrintsAValue",
+      "find": "fmt.Errorf(\"-waiting: %w\", withoutPath(err))",
+      "replace": "fmt.Errorf(\"-waiting: %w\", err)",
+      "why": "A value given as the -waiting path, a secret named by mistake, is printed in the error of the read."
+    },
+    {
+      "id": "htlc-public-secret-claim-reads-no-least-size",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPayeeWithAPublicSecretSendsOverAWaitingRefund",
+      "find": "node.MempoolSpender(ctx, txid, vout, leastSpendVSize)",
+      "replace": "node.MempoolSpender(ctx, txid, vout, 0)",
+      "why": "The least size passes over the entries too small to spend the contract output: every entry read costs a getrawtransaction."
+    },
+    {
+      "id": "htlc-replacement-floor-drops-the-rate-term",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestTheReplacementFloorIsTheLeastRateTheNodeTakes",
+      "find": "return max(floor, (byRate+priced-1)/priced)",
+      "replace": "return max(floor, byRate*0)",
+      "why": "A claim larger than the refund it replaces must also pay a higher rate than the refund's; past about 1,700 shors a vB the fee term alone is below it."
+    },
+    {
+      "id": "htlc-replacement-floor-unbounded-rate",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestTheReplacementFloorIsTheLeastRateTheNodeTakes",
+      "find": "conflicting > tx.MaxMoney || fee/size > BulkFeeRate {",
+      "replace": "conflicting > tx.MaxMoney {",
+      "why": "A waiting rate above every ceiling has no floor a spend can pay, and its product with the size can leave int64."
+    },
+    {
+      "id": "rpc-mempool-spender-reads-entries-below-the-least-size",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestMempoolSpenderReadsOnlyTheEntriesThatCanSpendTheOutput",
+      "find": "if entry.Size < minSize {",
+      "replace": "if entry.Size < 0 {",
+      "why": "An entry smaller than any spend of the output cannot be its spend; asking for it costs a call per entry."
+    },
+    {
+      "id": "rpc-mempool-spender-stops-at-a-departed-entry",
+      "file": "rpc/client.go",
+      "package": "./rpc",
+      "test": "TestMempoolSpenderReadsOnlyTheEntriesThatCanSpendTheOutput",
+      "find": "\t\tif errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {\n\t\t\tcontinue\n\t\t}",
+      "replace": "\t\t_ = rpcErr",
+      "why": "An entry that left the mempool between the two reads is no error: the spend may be the next entry."
+    },
+    {
+      "id": "htlc-raise-at-no-rate-uncapped",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "\tif r.FeeRate == 0 {\n\t\tlimit = min(terms.Amount, out.Value)\n\t}",
+      "replace": "\tif r.FeeRate < 0 {\n\t\tlimit = min(terms.Amount, out.Value)\n\t}",
+      "why": "A raise at no rate in the last blocks takes the bulk rate: a child of a MinAmount claim pays 36.81 SOQ, and a payer that produces blocks can hold the claim out and collect it."
+    },
+    {
+      "id": "htlc-raise-cap-pays-below-the-replacement",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "\t\t\tif limit-paid < least {",
+      "replace": "\t\t\tif limit-paid < 0 {",
+      "why": "A capped child below what the node takes over the child it replaces is signed and refused at the node."
+    },
+    {
+      "id": "htlc-raise-refund-uncapped",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "\tif top := limit / size; rate > top {",
+      "replace": "\tif top := limit / size; false && rate > top {",
+      "why": "A refund replacement at no rate pays the estimate past the contract amount on an output funded above it."
+    },
+    {
+      "id": "htlc-raise-cap-trusts-the-terms-amount",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseAtNoRatePaysAtMostTheContractAmount",
+      "find": "limit = min(terms.Amount, out.Value)",
+      "replace": "limit = terms.Amount",
+      "why": "Terms that name more than the output holds lift the cap past the output: soq-htlc raise -amount 2 on a 1 SOQ contract paid a child of 1.98 SOQ."
+    },
+    {
+      "id": "cmd-raise-takes-flags-over-the-record",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseTakesTheClaimsTermsFromItsRecord",
+      "find": "ok && o.set[name] && v[0] != v[1] {",
+      "replace": "ok && o.set[name] && v[0] != v[1] && false {",
+      "why": "A raise under other terms than the claim's sets the bulk switch from another depth: without the claim's lines the depth is 288, and the raise pays the bulk rate 258 blocks early."
+    },
+    {
+      "id": "cmd-raise-claim-record-without-terms",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRaiseTakesTheClaimsTermsFromItsRecord",
+      "find": "\t\tif claim && !o.set[\"depth\"] && !o.set[\"line-30-shors\"] && !o.set[\"line-120-shors\"] {",
+      "replace": "\t\tif false && claim {",
+      "why": "A claim's record written before the terms were kept, raised with no depth or line, waits 288 and pays the bulk rate that many blocks early."
+    },
+    {
+      "id": "htlc-raise-ceiling-before-more-inputs",
+      "file": "htlc/raise.go",
+      "package": "./htlc",
+      "test": "TestARaiseTriesMoreInputsBeforeTheCeiling",
+      "find": "\t\t\tif n < len(r.Inputs) {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: a child fee of %d for %d virtual bytes with the claim, above",
+      "replace": "\t\t\tif false {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: a child fee of %d for %d virtual bytes with the claim, above",
+      "why": "A raise in the last blocks is refused at the ceiling where a child of one more named input is within it."
     }
   ]
 }

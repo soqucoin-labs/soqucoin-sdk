@@ -38,6 +38,9 @@ import (
 const (
 	htlcFeeRate = types.RecommendedFeeRate
 	htlcAmount  = 10 * types.ShorsPerSOQ
+	// htlcLine30 is the value line of the cases: htlcAmount waits 30
+	// confirmations under it.
+	htlcLine30 = 100 * types.ShorsPerSOQ
 )
 
 // signers routes a signing request to the manager that holds the address.

@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -417,6 +418,141 @@ func (c *Client) KnowsTransaction(ctx context.Context, txid string) (bool, error
 		return false, err
 	}
 	return out != nil, nil
+}
+
+// MempoolEntry is what the node's mempool holds of one transaction: its
+// virtual size and fees, and the same counted with its descendants in the
+// mempool (getmempoolentry, src/rpc/blockchain.cpp entryToJSON). Sizes are
+// virtual bytes and fees shors. ModifiedFee and DescendantFees include a
+// prioritisetransaction delta; the node compares them when it decides a
+// replacement.
+type MempoolEntry struct {
+	Size            int64
+	Fee             int64
+	ModifiedFee     int64
+	DescendantCount int64
+	DescendantSize  int64
+	DescendantFees  int64
+}
+
+// GetMempoolEntry returns the mempool's entry for txid, or nil when the
+// mempool does not hold the transaction (the node's code -5). A nil entry
+// says nothing about the chain: a mined transaction is not in the mempool.
+func (c *Client) GetMempoolEntry(ctx context.Context, txid string) (*MempoolEntry, error) {
+	result, err := c.Call(ctx, "getmempoolentry", txid)
+	var rpcErr *Error
+	if errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("getmempoolentry: %w", err)
+	}
+	e, err := parseMempoolEntry(result)
+	if err != nil {
+		return nil, fmt.Errorf("parse getmempoolentry: %w", err)
+	}
+	return e, nil
+}
+
+// parseMempoolEntry reads one entry as getmempoolentry and getrawmempool
+// print it.
+func parseMempoolEntry(result json.RawMessage) (*MempoolEntry, error) {
+	var raw struct {
+		Size            *int64      `json:"size"`
+		Fee             json.Number `json:"fee"`
+		ModifiedFee     json.Number `json:"modifiedfee"`
+		DescendantCount *int64      `json:"descendantcount"`
+		DescendantSize  *int64      `json:"descendantsize"`
+		DescendantFees  *int64      `json:"descendantfees"`
+	}
+	if err := json.Unmarshal(result, &raw); err != nil {
+		return nil, err
+	}
+	if raw.Size == nil || raw.DescendantCount == nil || raw.DescendantSize == nil || raw.DescendantFees == nil {
+		return nil, fmt.Errorf("%w: a size, count or fee is missing", types.ErrAmountFormat)
+	}
+	fee, err := types.ParseSOQ(raw.Fee.String())
+	if err != nil {
+		return nil, fmt.Errorf("fee: %w", err)
+	}
+	// prioritisetransaction can take a delta below zero, and the node prints
+	// fee + delta without a floor.
+	modifiedText, negative := strings.CutPrefix(raw.ModifiedFee.String(), "-")
+	modified, err := types.ParseSOQ(modifiedText)
+	if negative {
+		modified = -modified
+	}
+	if err != nil {
+		return nil, fmt.Errorf("modifiedfee: %w", err)
+	}
+	return &MempoolEntry{Size: *raw.Size, Fee: fee, ModifiedFee: modified,
+		DescendantCount: *raw.DescendantCount, DescendantSize: *raw.DescendantSize, DescendantFees: *raw.DescendantFees}, nil
+}
+
+// MempoolSpend is a transaction of the node's mempool that spends an output:
+// its id, its bytes in hexadecimal and its mempool entry.
+type MempoolSpend struct {
+	TxID  string
+	Hex   string
+	Entry MempoolEntry
+}
+
+// MempoolSpender returns the transaction of the node's mempool that spends
+// txid:vout, an output a block holds, or nil when no transaction it reads
+// spends it. The node keeps no index of the outputs its mempool spends, so
+// MempoolSpender reads every entry of getrawmempool and asks
+// getrawtransaction for each of a virtual size of minSize or more, in the
+// order of their ids. A spend may hold further inputs, or spend an output of
+// a parent in the mempool as well, so no size above it and no parent passes
+// an entry over. An entry that leaves the mempool between the two reads is
+// passed over.
+func (c *Client) MempoolSpender(ctx context.Context, txid string, vout uint32, minSize int64) (*MempoolSpend, error) {
+	result, err := c.Call(ctx, "getrawmempool", true)
+	if err != nil {
+		return nil, fmt.Errorf("getrawmempool: %w", err)
+	}
+	var pool map[string]json.RawMessage
+	if err := json.Unmarshal(result, &pool); err != nil {
+		return nil, fmt.Errorf("parse getrawmempool: %w", err)
+	}
+	ids := make([]string, 0, len(pool))
+	for id := range pool {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		entry, err := parseMempoolEntry(pool[id])
+		if err != nil {
+			return nil, fmt.Errorf("parse getrawmempool entry %s: %w", id, err)
+		}
+		if entry.Size < minSize {
+			continue
+		}
+		raw, err := c.Call(ctx, "getrawtransaction", id, 1)
+		var rpcErr *Error
+		if errors.As(err, &rpcErr) && rpcErr.Code == CodeInvalidAddressOrKey {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("getrawtransaction %s: %w", id, err)
+		}
+		var decoded struct {
+			Hex string `json:"hex"`
+			Vin []struct {
+				TxID string `json:"txid"`
+				Vout uint32 `json:"vout"`
+			} `json:"vin"`
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return nil, fmt.Errorf("parse getrawtransaction %s: %w", id, err)
+		}
+		for _, in := range decoded.Vin {
+			if strings.EqualFold(in.TxID, txid) && in.Vout == vout {
+				return &MempoolSpend{TxID: id, Hex: decoded.Hex, Entry: *entry}, nil
+			}
+		}
+	}
+	return nil, nil
 }
 
 // GetTxOut queries the UTXO set for a specific output.

@@ -94,11 +94,11 @@ func TestFundRefusesUntilTheContractHasBeenActiveForTheDepth(t *testing.T) {
 	}
 
 	const depth = 30
-	if got := htlc.MinDepth(htlcAmount); got != depth {
-		t.Errorf("MinDepth of %d shors is %d, want %d", htlcAmount, got, depth)
+	if got := htlc.MinDepth(htlcAmount, htlcLine30, 0); got != depth {
+		t.Errorf("MinDepth of %d shors under a line of %d is %d, want %d", htlcAmount, htlcLine30, got, depth)
 	}
 	first := int64(activation) + depth
-	terms := htlc.Terms{Params: b.contract(make([]byte, 32), htlc.Height(first+100)), Amount: htlcAmount}
+	terms := htlc.Terms{Params: b.contract(make([]byte, 32), htlc.Height(first+100)), Amount: htlcAmount, Line30: htlcLine30}
 	payer, signer := b.party(b.payer)
 	records := 0
 	record := func(string, string) error { records++; return nil }
@@ -188,7 +188,7 @@ func TestAuditAgainstTheNode(t *testing.T) {
 	b := newSwapBench(t)
 	ctx := context.Background()
 	secret := sha256.Sum256([]byte("audit"))
-	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(b.n.height()+200)), Amount: htlcAmount}
+	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(b.n.height()+200)), Amount: htlcAmount, Line30: htlcLine30}
 	funded := b.fundThrough(terms)
 	payee, signer := b.party(b.payee)
 	audit := func(tm htlc.Terms, blocksToLock int64) (htlc.Funded, error) {
@@ -264,9 +264,9 @@ func TestClaimAndFindSecretAgainstTheNode(t *testing.T) {
 	spend := htlc.Spend{PayToAddress: b.stranger, FeeRate: htlcFeeRate}
 
 	// A lock height that leaves one block too few once the funding has its depth.
-	near := htlc.Terms{Params: b.contract(secret[:], htlc.Height(b.n.height()+30+30+inclusion-1)), Amount: htlcAmount}
+	near := htlc.Terms{Params: b.contract(secret[:], htlc.Height(b.n.height()+30+30+inclusion-1)), Amount: htlcAmount, Line30: htlcLine30}
 	nearFunded := b.fundThrough(near)
-	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(b.n.height()+200)), Amount: htlcAmount}
+	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(b.n.height()+200)), Amount: htlcAmount, Line30: htlcLine30}
 	funded := b.fundThrough(terms)
 
 	b.n.mine(b.stranger, 29)
@@ -318,7 +318,7 @@ func TestClaimIsHeldBackWhenTheTipMovesDuringTheRecord(t *testing.T) {
 	payee, signer := b.party(b.payee)
 	spend := htlc.Spend{PayToAddress: b.stranger, FeeRate: htlcFeeRate}
 	lock := b.n.height() + 100
-	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(lock)), Amount: htlcAmount}
+	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(lock)), Amount: htlcAmount, Line30: htlcLine30}
 	funded := b.fundThrough(terms)
 	b.n.mine(b.stranger, 30)
 
@@ -344,7 +344,7 @@ func TestClaimIsHeldBackWhenTheTipMovesDuringTheRecord(t *testing.T) {
 	// A record during which the tip reaches the last block of the margin, on
 	// a second contract: the claim is sent.
 	lock = b.n.height() + 100
-	terms = htlc.Terms{Params: b.contract(secret[:], htlc.Height(lock)), Amount: htlcAmount}
+	terms = htlc.Terms{Params: b.contract(secret[:], htlc.Height(lock)), Amount: htlcAmount, Line30: htlcLine30}
 	funded = b.fundThrough(terms)
 	b.n.mine(b.stranger, 30)
 	claim, err = htlc.Claim(ctx, b.n.rpc, payee, terms, funded.TxID, funded.Vout, secret, spend, inclusion, slow(lock-30-inclusion))
@@ -361,7 +361,7 @@ func TestRefundAgainstTheNode(t *testing.T) {
 	ctx := context.Background()
 	secret := sha256.Sum256([]byte("refund"))
 	lock := b.n.height() + 40
-	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(lock)), Amount: htlcAmount}
+	terms := htlc.Terms{Params: b.contract(secret[:], htlc.Height(lock)), Amount: htlcAmount, Line30: htlcLine30}
 	funded := b.fundThrough(terms)
 	fundedAt := b.n.height() + 1
 	payer, signer := b.party(b.payer)
