@@ -18,7 +18,9 @@ import (
 // the claim and the refund are each handed to the sender by the functions of
 // package htlc. Each must reach the peer's mempool and be in the next block
 // the peer mines, and the peer mines with a default miner's settings. The
-// spends pay types.RecommendedFeeRate, the rate MinAmount is defined at.
+// spends pay types.RecommendedFeeRate, the rate a default miner takes into
+// its blocks; htlc.MinAmount is defined at htlc.MinAmountFeeRate, twice that
+// rate.
 
 // swapPair is a relay pair with the two parties of a contract. The payer
 // funds from the pair's wallet key.

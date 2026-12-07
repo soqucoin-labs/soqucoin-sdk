@@ -1197,18 +1197,17 @@ func TestAnOutpointIdIsSixtyFourHexadecimalDigitsWhereverAnOutputIsRead(t *testi
 }
 
 // The terms refuse an amount below MinAmount before the node is asked.
-// MinAmount is the least value BuildClaim takes at types.RecommendedFeeRate,
-// the rate a default miner takes into its blocks, at every lock height the
-// terms allow: the fee of the largest claim, at MaxLockHeight, and
-// tx.SoftDustLimit for its one output. A refund is the smaller transaction
-// and takes it too.
+// MinAmount is the least value BuildClaim takes at MinAmountFeeRate, twice
+// types.RecommendedFeeRate, at every lock height the terms allow: the fee of
+// the largest claim, LargestClaimVSize at MaxLockHeight, and tx.SoftDustLimit
+// for its one output. A refund is the smaller transaction and takes it too.
 func TestTermsRefuseAnAmountNoClaimCanSpend(t *testing.T) {
 	b := newBench(t)
 	at := func(amount int64) types.UTXO { u := b.funded; u.Value = amount; return u }
 	p := b.p
 	p.LockHeight = MaxLockHeight
 	if MinAmount != 4_352_000 || MinAmountFeeRate != 2*types.RecommendedFeeRate {
-		t.Fatalf("MinAmount %d at MinAmountFeeRate %d, want 4,352,000 at 2,000 (ruled 2026-12-06)", int64(MinAmount), MinAmountFeeRate)
+		t.Fatalf("MinAmount %d at MinAmountFeeRate %d, want 4,352,000 at 2,000", int64(MinAmount), MinAmountFeeRate)
 	}
 	if one, err := BuildClaim(p, at(MinAmount), b.preimage, b.payee.addr, 1, b.m, b.payee.addr); err != nil || MinAmount-one.Outputs[0].Value != LargestClaimVSize {
 		t.Fatalf("a claim at 1 shor a vB and MaxLockHeight: %v; want a fee of LargestClaimVSize, %d", err, LargestClaimVSize)

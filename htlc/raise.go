@@ -117,9 +117,15 @@ type Raising struct {
 // at no rate is raised at the estimate. At no rate the spend and any child
 // pay at most the contract amount together, Terms.Amount or the output's
 // value if that is less: a payee whose claim is never mined loses that much.
-// A raise that would pay more pays the amount, and one whose amount is below
-// what the node takes as the child or the refund it replaces is refused with
-// ErrRaiseCap. A rate the caller gives is not capped.
+// For a claim, a child that would pay more pays the amount less the claim's
+// fee, and one whose share is below what the node takes as a child is refused
+// with ErrRaiseCap. A refund pays its fee out of its one output: a rate that
+// leaves less than tx.MinPaymentValue there is refused with tx.ErrBelowDust
+// (tx.ErrInsufficientFunds when it leaves nothing), and a refund held at an
+// amount equal to the output's value leaves less, so such a raise is refused
+// that way. A refund whose amount is below what the node takes as the
+// replacement is refused with ErrRaiseCap. Nothing is sent on a refusal. A
+// rate the caller gives is not capped.
 //
 // A claim does not signal replacement, so Raise does not sign it again. It
 // sends a child: a payment that spends the claim's one output, with
