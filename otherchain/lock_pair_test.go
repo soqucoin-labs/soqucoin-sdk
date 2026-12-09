@@ -89,3 +89,24 @@ func TestLockPairDepthFloorIsMinDepth(t *testing.T) {
 		}
 	}
 }
+
+// The node's wallet is not bounded in time, so the pair is checked again
+// once the funding is signed. The initiator's tip was read so that one second
+// of the margin is left; a wallet that takes two seconds to sign leaves the
+// funding unsent.
+func TestParticipateChecksThePairAgainAfterTheWalletSigned(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	c := f.lock.Contract
+	n := walletAt(t, f, int64(c.LockTime)-200)
+	sign := n.answers["signrawtransactionwithwallet"]
+	n.answers["signrawtransactionwithwallet"] = func(p []interface{}) (interface{}, error) {
+		time.Sleep(2 * time.Second)
+		return sign(p)
+	}
+	// SOQ 5,000 blocks against Bitcoin 200 leaves 980 seconds (see above).
+	initiator := soqInitiator(5_000, time.Now().Add(-978*time.Second))
+	_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, initiator)
+	if !errors.Is(err, lockpair.ErrPair) || !called(n, "signrawtransactionwithwallet") || called(n, "sendrawtransaction") {
+		t.Errorf("got %v after %v, want lockpair.ErrPair after the wallet signed and nothing sent", err, n.calls)
+	}
+}

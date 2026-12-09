@@ -5779,6 +5779,33 @@
       "find": "if since%time.Second != 0 {",
       "replace": "if false {",
       "why": "A part of a second since the initiator's tip was read is dropped, and a pair less than a second short of the rule passes."
+    },
+    {
+      "id": "htlc-fund-checks-the-pair-after-the-record",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundSecondChecksThePairAgainAfterTheRecord",
+      "find": "\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {\n\t\t\treturn types.UTXO{}, t, fmt.Errorf(",
+      "replace": "\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil && false {\n\t\t\treturn types.UTXO{}, t, fmt.Errorf(",
+      "why": "A record that takes longer than the pair's margin is followed by the broadcast of a funding whose lock no longer ends early enough."
+    },
+    {
+      "id": "otherchain-participate-checks-the-pair-after-signing",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestParticipateChecksThePairAgainAfterTheWalletSigned",
+      "find": "\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil {\n\t\t\treturn Lock{}, fmt.Errorf(",
+      "replace": "\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil && false {\n\t\t\treturn Lock{}, fmt.Errorf(",
+      "why": "A wallet that signs slower than the pair's margin is followed by the broadcast of a funding whose lock no longer ends early enough."
+    },
+    {
+      "id": "soq-htlc-refused-pair-is-not-sent-again",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestARefusedPairAfterTheRecordSaysNothingWasSent",
+      "find": "\tif errors.Is(err, lockpair.ErrPair) {",
+      "replace": "\tif false {",
+      "why": "A funding the second check held back is reported as an unknown outcome, and the caller is told to send the recorded bytes of a lock that ends too late."
     }
   ]
 }

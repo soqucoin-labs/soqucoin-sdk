@@ -94,6 +94,16 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 // and it only spends fees. Participate refuses it with ErrLockTooNear before
 // anything is signed.
 //
+// initiator is the lock the initiator funded first, as the caller read it:
+// for a Soqucoin lock, the lock height, the depth of the terms, the tip of
+// htlc.Audit and the time of that audit, and the inclusion the caller will
+// claim with. With the node's tip, Participate refuses with lockpair.ErrPair,
+// before anything is signed, a lock height that does not end early enough
+// before the initiator's (lockpair.Check): the initiator could then claim
+// this contract late and still refund its own. The node's wallet is not
+// bounded in time, so the pair is checked again once the funding is signed,
+// just before it is sent; when it no longer holds, nothing is sent.
+//
 // The returned Lock names the funding's identifier, computed before it is
 // sent. When sendrawtransaction fails the Lock is returned with the error:
 // the node may have taken the funding all the same, so Audit that outpoint
@@ -124,8 +134,8 @@ func fund(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHa
 	if left, depth := int64(lockHeight)-tip.height, MinDepth(p.chain); left <= depth {
 		return Lock{}, fmt.Errorf("%w: %d blocks from the tip at %d, want %d for a counterparty to audit at the depth", ErrLockTooNear, left, tip.height, depth+1)
 	}
+	own := lockpair.Lock{Chain: lockpair.Chain(p.chain), LockHeight: int64(lockHeight), Tip: tip.height}
 	if initiator != nil {
-		own := lockpair.Lock{Chain: lockpair.Chain(p.chain), LockHeight: int64(lockHeight), Tip: tip.height}
 		if err := lockpair.Check(*initiator, own, time.Now()); err != nil {
 			return Lock{}, err
 		}
@@ -175,6 +185,11 @@ func fund(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHa
 	legacy, err := tx.Bytes()
 	if err != nil {
 		return Lock{}, err
+	}
+	if initiator != nil {
+		if err := lockpair.Check(*initiator, own, time.Now()); err != nil {
+			return Lock{}, fmt.Errorf("%w, at the second check after the wallet signed; nothing was sent", err)
+		}
 	}
 	l := Lock{Contract: c, OutPoint: OutPoint{TxID: idOf(legacy), Index: uint32(vout)}, Value: amount}
 	return l, broadcast(ctx, n, l.OutPoint.TxID, signed.Hex)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/soqucoin-labs/soqucoin-sdk/htlc"
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
+	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 )
 
 // lockAt moves the bench's contract to a lock height left blocks above the
@@ -136,5 +137,15 @@ func TestAuditChecksTheParticipantsLock(t *testing.T) {
 	}
 	if err := audit(b, line30, participant[:4]...); err == nil || !strings.Contains(err.Error(), "-participant-tip") || len(b.dialed) != 2 {
 		t.Errorf("no participant's tip: got %v after %d dials, want a refusal naming -participant-tip before the node is dialled", err, len(b.dialed))
+	}
+}
+
+// A funding the second check of htlc.Fund held back was not sent, and its
+// recorded bytes are never sent: the text says so, and does not tell the
+// caller to send them again.
+func TestARefusedPairAfterTheRecordSaysNothingWasSent(t *testing.T) {
+	err := recorded(fmt.Errorf("%w, at the second check after the record; nothing was sent", lockpair.ErrPair), &tx.Transaction{Version: 2}, "fund.json")
+	if !errors.Is(err, lockpair.ErrPair) || !strings.Contains(err.Error(), "do not send those bytes") || strings.Contains(err.Error(), "send those bytes again") {
+		t.Errorf("got %q", err)
 	}
 }

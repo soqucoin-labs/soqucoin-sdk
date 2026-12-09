@@ -401,7 +401,11 @@ func send(ctx context.Context, node Node, t *tx.Transaction, record Record) erro
 // the tip (ErrLockTooNear), and, for a party that funds second, a lock height
 // that does not end early enough before the initiator's (lockpair.ErrPair):
 // the initiator could then claim this contract late and still refund its
-// own. Then BuildFunding, and every input is signed and verified.
+// own. Then BuildFunding, and every input is signed and verified. The signer
+// and the record are not bounded in time, so a party that funds second has
+// the pair checked again after the record, just before the broadcast; when
+// it no longer holds, Fund returns lockpair.ErrPair beside the signed
+// funding, and nothing was sent.
 //
 // record, when set, receives the signed transaction before it is sent. The
 // transaction is returned whenever one was signed and verified, also beside
@@ -436,9 +440,9 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 	if left := int64(terms.Params.LockHeight) - info.Blocks; left < max(f.LockMargin, 1) {
 		return types.UTXO{}, nil, fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, info.Blocks, max(f.LockMargin, 1))
 	}
+	ours := lockpair.Lock{Chain: lockpair.Soqucoin, LockHeight: int64(terms.Params.LockHeight), Tip: info.Blocks}
 	if f.Initiator != nil {
-		own := lockpair.Lock{Chain: lockpair.Soqucoin, LockHeight: int64(terms.Params.LockHeight), Tip: info.Blocks}
-		if err := lockpair.Check(*f.Initiator, own, time.Now()); err != nil {
+		if err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {
 			return types.UTXO{}, nil, err
 		}
 	}
@@ -456,7 +460,15 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 	if err := t.VerifyAll(); err != nil {
 		return types.UTXO{}, nil, err
 	}
-	if err := send(ctx, node, t, record); err != nil {
+	if err := keep(t, record); err != nil {
+		return types.UTXO{}, t, err
+	}
+	if f.Initiator != nil {
+		if err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {
+			return types.UTXO{}, t, fmt.Errorf("%w, at the second check after the record; nothing was sent", err)
+		}
+	}
+	if _, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID()); err != nil {
 		return types.UTXO{}, t, err
 	}
 	return types.UTXO{TxID: t.TxID(), Vout: 0, Value: terms.Amount}, t, nil

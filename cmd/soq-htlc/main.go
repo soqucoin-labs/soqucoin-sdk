@@ -535,7 +535,9 @@ func recorder(path, step string, terms *keptTerms) (htlc.Record, error) {
 
 // recorded adds, to an error that came after a transaction was recorded,
 // where its bytes are and what to do with them. htlc.ErrLockTooNear beside a
-// transaction is the second audit of htlc.Claim: the claim was not sent. Its
+// transaction is the second audit of htlc.Claim: the claim was not sent.
+// lockpair.ErrPair beside a transaction is the second check of htlc.Fund:
+// the funding was not sent, and its bytes are never sent. A claim's
 // bytes show the secret at a tip from which the refund can win, so a claim
 // that shows the secret for the first time stays unsent; a payee whose secret
 // the other chain already shows runs claim -secret-public, which pays what
@@ -544,6 +546,9 @@ func recorder(path, step string, terms *keptTerms) (htlc.Record, error) {
 func recorded(err error, t *tx.Transaction, path string) error {
 	if t == nil || errors.Is(err, htlc.ErrRecord) {
 		return err
+	}
+	if errors.Is(err, lockpair.ErrPair) {
+		return fmt.Errorf("%w\nnothing was sent. transaction %s is in %s: do not send those bytes, now or later. The lock pair no longer holds; fund only under a lock height that passes the check, under a new record", err, t.TxID(), path)
 	}
 	if errors.Is(err, htlc.ErrLockTooNear) {
 		return fmt.Errorf("%w\nnothing was sent. transaction %s is in %s, which holds the secret. If this claim would show the secret for the first time, do not send those bytes, now or later: run the step again under a new record; it refuses before it signs once the margin is gone. If the other chain already shows the secret, there is nothing to keep private: run claim again at once with -secret-public under a new record; it pays what replaces a refund that waits in the mempool, which those bytes do not", err, t.TxID(), path)

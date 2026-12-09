@@ -64,3 +64,23 @@ func TestFundSecondRefusesALockThatEndsAfterTheInitiators(t *testing.T) {
 		}
 	}
 }
+
+// The record is not bounded in time, so the pair is checked again after it.
+// The pair at 506 Litecoin blocks has 60 seconds to spare; a record that
+// takes two minutes, shown by moving the initiator's read time back, leaves
+// the signed funding unsent beside lockpair.ErrPair.
+func TestFundSecondChecksThePairAgainAfterTheRecord(t *testing.T) {
+	b := newBench(t)
+	f := b.funding()
+	f.First, f.Initiator = false, litecoinLock(506)
+	terms := b.terms
+	terms.Params.LockHeight = testTip + 600
+	slow := func(txid, rawHex string) error {
+		f.Initiator.ReadAt = f.Initiator.ReadAt.Add(-2 * time.Minute)
+		return b.keep(txid, rawHex)
+	}
+	_, signed, err := Fund(context.Background(), b.node, b.party(b.payer), terms, f, slow)
+	if !errors.Is(err, lockpair.ErrPair) || signed == nil || len(b.record) != 1 || len(b.node.sent) != 0 {
+		t.Errorf("got %v with %d records and %d sent, want lockpair.ErrPair beside the recorded funding and nothing sent", err, len(b.record), len(b.node.sent))
+	}
+}
