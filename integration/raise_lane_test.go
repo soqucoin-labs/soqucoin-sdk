@@ -162,7 +162,7 @@ func TestARefundHeldByAFullLaneIsMinedAfterItsReplacement(t *testing.T) {
 	terms.Amount = types.ShorsPerSOQ
 	terms.Line30 = terms.Amount
 	funded, funding, err := htlc.Fund(ctx, s.sender.rpc, s.party(s.payer), terms,
-		htlc.Funding{Inputs: []types.UTXO{s.coins[1]}, ChangeAddress: s.hot, FeeRate: types.RecommendedFeeRate}, nil)
+		htlc.Funding{Inputs: []types.UTXO{s.coins[1]}, ChangeAddress: s.hot, FeeRate: types.RecommendedFeeRate, First: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

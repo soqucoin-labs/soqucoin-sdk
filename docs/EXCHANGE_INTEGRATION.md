@@ -1250,9 +1250,9 @@ integration.
 Every package carries unit tests. The figures below are one run of `go test -cover ./...` on the
 commit this document ships with, library packages only: the `examples/` programs, `cmd/soq-htlc` and
 the `internal/` packages are in that run too and are not part of the API you integrate against.
-Re-run the command to check any row. Eleven of the twelve reproduce exactly. The `electrumx`
-figure moved between 91.9 and 92.4 across fourteen runs on this commit, because several of its tests drive
-the reader goroutine, the ping loop and the refresher at once, and which branches run
+Re-run the command to check any row. Twelve of the thirteen reproduce exactly. The `electrumx`
+figure varies by up to a point from run to run (91.9 to 92.7 in the runs made on this commit),
+because several of its tests drive the reader goroutine, the ping loop and the refresher at once, and which branches run
 depends on how those are scheduled.
 
 | Package | Coverage | What is covered |
@@ -1262,9 +1262,10 @@ depends on how those are scheduled.
 | `rpc` | **89.0%** | Error kinds, outcome-resolving broadcast, synced-node gate, stale-UTXO filtering, loopback guard, fee estimate conversion and clamp, exact output values, the chain tips, their work and the hashrate |
 | `deposit` | **97.2%** | Node cross-check before credit, pause conditions, per-address staleness, vanished-credit alarm, the three tiers with their ceiling, the unsettled chain, a branch with more work, the tip of the reading and the hold on the final mark |
 | `electrumx` | **92.2%** | Id-matched replies, notification routing, merge, refresh failures, a pass ending on a reply timeout, reply validation, per-address freshness, network inference, genesis check, TLS and the plaintext refusal |
-| `tx` | **92.0%** | Serialized weight, output floor, amount checks, fee caps, one-output sweep, txid byte order, BIP143 sighash, witness format, consensus format vectors |
-| `htlc` | **99.1%** | Swap contract template against the node's vector, lock height encoding, parser refusals, claim and refund, spend verification, two spends a node mined, the funding builder, the activation rule and each refusal of the functions that ask a node |
+| `tx` | **94.1%** | Serialized weight, output floor, amount checks, fee caps, one-output sweep, txid byte order, BIP143 sighash, witness format, consensus format vectors |
+| `htlc` | **96.3%** | Swap contract template against the node's vector, lock height encoding, parser refusals, claim and refund, spend verification, two spends a node mined, the funding builder, the activation rule and each refusal of the functions that ask a node |
 | `otherchain` | **99.5%** | The contract script against the Decred atomic swap tools' bytes, the lock height and time encoding and their refusals, P2SH and P2WSH output scripts and addresses on the nine chain and network pairs, the Dogecoin witness refusal, the secret read from a claim's scriptSig or witness under re-encoding, the legacy serialisation and digest against Bitcoin Core's vectors, low-S signatures, the claim and refund and their refusals, and the six node operations against a fake node |
+| `lockpair` | **100.0%** | The rule relating the two lock heights of a swap in time, at the boundary in both directions against each of the three other chains, the time since the initiator's tip was read, a participant's lock already reached, each floor and each range refusal |
 | `keys` | **89.3%** | Keypair generation with the 0xFF guard, record consistency, keystore encryption under a passphrase and under an external key, the version 2 header's floor and tamper-evidence, a version 1 file read and rewritten, network-bound derivation, fail-closed load, node-derived vectors |
 | `withdraw` | **88.6%** | Idempotency, reservation, same-bytes retry, recovery, persist-before-broadcast, transient selector deferral, orphan-reservation release, store state after a failed write |
 | `types` | **85.7%** | Amount parsing and formatting exact at every value the node prints, network records, asset constants |

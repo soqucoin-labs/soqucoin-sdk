@@ -2094,8 +2094,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestFundRecordsThenSends",
-      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn err\n\t}\n\t_, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\treturn err",
-      "replace": "\t_, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\tif rerr := keep(t, record); rerr != nil {\n\t\treturn rerr\n\t}\n\treturn err",
+      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn types.UTXO{}, t, err\n\t}\n\tif f.Initiator != nil {",
+      "replace": "\t_, _ = node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\tif err := keep(t, record); err != nil {\n\t\treturn types.UTXO{}, t, err\n\t}\n\tif f.Initiator != nil {",
       "why": "The record comes first so that a process that dies after the broadcast leaves the bytes behind: a second run then sends the same transaction and does not build a second funding."
     },
     {
@@ -4669,8 +4669,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestInitiateSendsOnlyAFundingWhoseSecretTheCallerHolds",
-      "find": "return Participate(ctx, n, p, sha256.Sum256(secret[:]),",
-      "replace": "return Participate(ctx, n, p, sha256.Sum256(func() []byte { s := NewSecret(); return s[:] }()),",
+      "find": "return fund(ctx, n, p, sha256.Sum256(secret[:]),",
+      "replace": "return fund(ctx, n, p, sha256.Sum256(func() []byte { s := NewSecret(); return s[:] }()),",
       "why": "Initiate funds on the hash of a secret it drew itself; a process that stops after the send cannot rebuild the script, and the refund is lost with the claim."
     },
     {
@@ -5680,6 +5680,159 @@
       "find": "\t\t\tif n < len(r.Inputs) {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: a child fee of %d for %d virtual bytes with the claim, above",
       "replace": "\t\t\tif false {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn nil, fmt.Errorf(\"%w: a child fee of %d for %d virtual bytes with the claim, above",
       "why": "A raise in the last blocks is refused at the ceiling where a child of one more named input is within it."
+    },
+    {
+      "id": "lockpair-pair-boundary",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckPassesAPairWithTheMargin",
+      "find": "if left < right {",
+      "replace": "if left+60*scale < right {",
+      "why": "A pair a minute short of the rule passes: the participant's lock ends with less than its claim margin, the chain allowances and its own reaction time before the initiator's refund."
+    },
+    {
+      "id": "lockpair-counts-time-since-the-read",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckCountsTheTimeSinceTheInitiatorsTipWasRead",
+      "find": "- elapsed*scale",
+      "replace": "- 0*elapsed*scale",
+      "why": "A tip of the initiator's chain read hours before the funding counts as read now, while that chain may have moved toward its lock height."
+    },
+    {
+      "id": "lockpair-refuses-a-read-time-after-now",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckCountsTheTimeSinceTheInitiatorsTipWasRead",
+      "find": "if initiator.ReadAt.IsZero() || initiator.ReadAt.After(now) {",
+      "replace": "if initiator.ReadAt.IsZero() {",
+      "why": "A read time after now gives a negative elapsed time, which adds room the participant does not have."
+    },
+    {
+      "id": "lockpair-refuses-below-the-floor",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckFloors",
+      "find": "if v < floor || v >= limit {",
+      "replace": "if v < 0 || v >= limit {",
+      "why": "A claim depth or an inclusion below the chain's floor shortens the margin the rule keeps for a reorganisation or for fee pressure."
+    },
+    {
+      "id": "lockpair-refuses-a-figure-of-2-32",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckFloors",
+      "find": "if v < floor || v >= limit {",
+      "replace": "if v < floor {",
+      "why": "A participant's inclusion near 2^62 wraps the right side of the rule down to the reaction time, and a participant's lock that ends long after the initiator's passes."
+    },
+    {
+      "id": "lockpair-refuses-an-initiators-height-out-of-range",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckFloors",
+      "find": "if err := heights(\"initiator\", initiator); err != nil {",
+      "replace": "if err := heights(\"initiator\", initiator); false && err != nil {",
+      "why": "A negative tip or a lock height past 2^32 on the initiator's lock counts blocks the initiator's chain never has, and a pair that leaves the participant no time passes."
+    },
+    {
+      "id": "lockpair-refuses-a-participants-height-out-of-range",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckFloors",
+      "find": "if err := heights(\"participant\", participant); err != nil {",
+      "replace": "if err := heights(\"participant\", participant); false && err != nil {",
+      "why": "A negative lock height on the participant's lock counts as a lock already reached, and a participant's lock that ends long after the initiator's passes."
+    },
+    {
+      "id": "lockpair-reached-participant-lock-is-zero",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckCountsAReachedParticipantLockAsZero",
+      "find": "max(participant.LockHeight-participant.Tip, 0)",
+      "replace": "(participant.LockHeight-participant.Tip)",
+      "why": "A participant's lock height already passed counts negative time, and the initiator's lock then needs less than the participant's inclusion and reaction time."
+    },
+    {
+      "id": "otherchain-participate-checks-the-pair",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestParticipateRefusesALockThatEndsAfterTheInitiators",
+      "find": "\tif initiator != nil {\n\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil {\n\t\t\treturn Lock{}, err\n",
+      "replace": "\tif initiator != nil && false {\n\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil {\n\t\t\treturn Lock{}, err\n",
+      "why": "Participate funds a lock that ends after the initiator's: the initiator claims it late and refunds its own."
+    },
+    {
+      "id": "htlc-fund-checks-the-pair",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundSecondRefusesALockThatEndsAfterTheInitiators",
+      "find": "\tif f.Initiator != nil {\n\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {\n\t\t\treturn types.UTXO{}, nil, err\n",
+      "replace": "\tif f.Initiator != nil && false {\n\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {\n\t\t\treturn types.UTXO{}, nil, err\n",
+      "why": "A second funder's SOQ lock that ends after the initiator's lock is funded: the initiator claims it late and refunds its own."
+    },
+    {
+      "id": "htlc-fund-requires-a-role",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundRequiresTheRole",
+      "find": "if f.First == (f.Initiator != nil) {",
+      "replace": "if f.First && f.Initiator != nil {",
+      "why": "A funding that names no role skips the pair check, so a second funder that forgets the initiator's lock is not protected."
+    },
+    {
+      "id": "soq-htlc-audit-checks-the-pair",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestAuditChecksTheParticipantsLock",
+      "find": "\tif paired {\n\t\tdepth := terms.Depth",
+      "replace": "\tif false {\n\t\tdepth := terms.Depth",
+      "why": "audit passes a participant's lock that ends after the audited initiator's lock."
+    },
+    {
+      "id": "soq-htlc-fund-requires-a-role",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestFundRequiresTheCallersRole",
+      "find": "if o.first == second {",
+      "replace": "if o.first && second {",
+      "why": "fund with no role runs with no pair check, so a second funder that forgets the initiator's flags is not protected."
+    },
+    {
+      "id": "lockpair-rounds-elapsed-up",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckCountsTheTimeSinceTheInitiatorsTipWasRead",
+      "find": "if since%time.Second != 0 {",
+      "replace": "if false {",
+      "why": "A part of a second since the initiator's tip was read is dropped, and a pair less than a second short of the rule passes."
+    },
+    {
+      "id": "htlc-fund-checks-the-pair-after-the-record",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFundSecondChecksThePairAgainAfterTheRecord",
+      "find": "\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {\n\t\t\treturn types.UTXO{}, t, fmt.Errorf(",
+      "replace": "\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil && false {\n\t\t\treturn types.UTXO{}, t, fmt.Errorf(",
+      "why": "A record that takes longer than the pair's margin is followed by the broadcast of a funding whose lock no longer ends early enough."
+    },
+    {
+      "id": "otherchain-participate-checks-the-pair-after-signing",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestParticipateChecksThePairAgainAfterTheWalletSigned",
+      "find": "\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil {\n\t\t\treturn Lock{}, fmt.Errorf(",
+      "replace": "\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil && false {\n\t\t\treturn Lock{}, fmt.Errorf(",
+      "why": "A wallet that signs slower than the pair's margin is followed by the broadcast of a funding whose lock no longer ends early enough."
+    },
+    {
+      "id": "soq-htlc-refused-pair-is-not-sent-again",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestARefusedPairAfterTheRecordSaysNothingWasSent",
+      "find": "\tif errors.Is(err, lockpair.ErrPair) {",
+      "replace": "\tif false {",
+      "why": "A funding the second check held back is reported as an unknown outcome, and the caller is told to send the recorded bytes of a lock that ends too late."
     }
   ]
 }

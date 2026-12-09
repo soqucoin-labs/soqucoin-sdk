@@ -32,7 +32,7 @@ func TestFundingsRefuseALockInsideTheAuditDepth(t *testing.T) {
 				return err
 			},
 			"Participate": func(n Node) error {
-				_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+				_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator())
 				return err
 			},
 		} {

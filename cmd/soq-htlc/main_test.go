@@ -314,7 +314,7 @@ func TestScriptAndKeyHashPrintWhatTheLibraryDerives(t *testing.T) {
 func TestFundRecordsThenSendsAndRefusesASecondRun(t *testing.T) {
 	b := newBench(t)
 	rec := filepath.Join(b.dir, "fund.json")
-	fund := args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", rec})
+	fund := args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", rec})
 	if err := b.run(fund...); err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestFundRecordsThenSendsAndRefusesASecondRun(t *testing.T) {
 // lock margin and the depth.
 func TestFundPassesItsFlagsOn(t *testing.T) {
 	fund := func(b *bench, more ...string) error {
-		return b.run(args([]string{"fund"}, b.contract(), b.as(b.payer),
+		return b.run(args([]string{"fund", "-first"}, b.contract(), b.as(b.payer),
 			[]string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")}, more)...)
 	}
 	b := newBench(t)
@@ -607,7 +607,7 @@ func TestFundRefusesAnInputThatIsNotTheCallersOwn(t *testing.T) {
 		b := newBench(t)
 		rec := filepath.Join(b.dir, "fund.json")
 		input := change(b)
-		err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", input, "-record", rec})...)
+		err := b.run(args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", input, "-record", rec})...)
 		if err == nil || !strings.Contains(err.Error(), "-inputs") || len(b.node.sent) != 0 {
 			t.Errorf("%s: got %v and %d broadcasts, want a refusal of -inputs and none", name, err, len(b.node.sent))
 		}
@@ -640,7 +640,7 @@ func TestFundRefusesAnInputNamedTwiceOrACoinbaseBelowMaturity(t *testing.T) {
 			c.change(b)
 		}
 		rec := filepath.Join(b.dir, "fund.json")
-		err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", c.inputs, "-record", rec})...)
+		err := b.run(args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", c.inputs, "-record", rec})...)
 		if err == nil || !strings.Contains(err.Error(), "-inputs") || !strings.Contains(err.Error(), c.want) || len(b.node.sent) != 0 {
 			t.Errorf("%s: got %v and %d broadcasts, want a refusal of -inputs that says %q and none", name, err, len(b.node.sent), c.want)
 		}
@@ -651,7 +651,7 @@ func TestFundRefusesAnInputNamedTwiceOrACoinbaseBelowMaturity(t *testing.T) {
 
 	b := newBench(t)
 	b.node.outs[coin].Coinbase, b.node.outs[coin].Confirmations = true, types.Regtest.CoinbaseMaturity
-	if err := b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")})...); err != nil {
+	if err := b.run(args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")})...); err != nil {
 		t.Errorf("a coinbase at maturity: got %v, want the funding sent", err)
 	}
 }
@@ -681,7 +681,7 @@ func TestNoRefusalOfTheArgumentsPrintsAValue(t *testing.T) {
 		"as the depth":          {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-depth", value, "-outpoint", contract}), "-depth"},
 		"as the amount":         {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", value, "-outpoint", contract}), "-amount"},
 		"as the outpoint":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", value}), "-outpoint"},
-		"as an input":           {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", value, "-record", filepath.Join(b.dir, "r.json")}), "-inputs"},
+		"as an input":           {args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", value, "-record", filepath.Join(b.dir, "r.json")}), "-inputs"},
 		"as an argument":        {args([]string{"script"}, b.contract(), []string{value}), "unexpected argument"},
 		"as the name of a flag": {args([]string{"script"}, b.contract(), []string{"-" + value}), "flag provided but not defined"},
 		"as the secret file": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
@@ -711,7 +711,7 @@ func TestNoRefusalOfTheArgumentsPrintsAValue(t *testing.T) {
 // steps runs each step that sends a transaction, under the record rec.
 var steps = map[string]func(b *bench, rec string, more ...string) error{
 	"fund": func(b *bench, rec string, more ...string) error {
-		return b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", rec}, more)...)
+		return b.run(args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", rec}, more)...)
 	},
 	"claim": func(b *bench, rec string, more ...string) error {
 		return b.run(args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
@@ -1017,8 +1017,8 @@ func TestArgumentsAreRefusedBeforeAnythingIsOpened(t *testing.T) {
 		"a depth past the range":       {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-depth", "9223372036854775808", "-outpoint", contract}), "-depth: want a whole number in range"},
 		"an amount that is no decimal": {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "one", "-outpoint", contract}), "-amount"},
 		"an outpoint without an index": {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", "7a7a"}), "outpoint"},
-		"no record for a fund":         {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin}), "-record: name a new file"},
-		"an empty record for a fund":   {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", ""}), "-record: name a new file"},
+		"no record for a fund":         {args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin}), "-record: name a new file"},
+		"an empty record for a fund":   {args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30, "-inputs", coin, "-record", ""}), "-record: name a new file"},
 		"no record for a claim": {args([]string{"claim"}, b.contract(), b.as(b.payee), []string{"-amount", "1", "-line-30-shors", benchLine30, "-outpoint", contract, "-to", b.payer,
 			"-inclusion", "6", "-secret-file", b.file("held-secret", hex.EncodeToString(b.secret[:]), 0o600)}), "-record: name a new file"},
 		"no record for a refund": {args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-outpoint", contract, "-to", b.payee}), "-record: name a new file"},
@@ -1080,11 +1080,11 @@ func TestEveryCommandPassesOnARefusal(t *testing.T) {
 	}{
 		"script, a contract that is none":                 {args([]string{"script"}, bad), nil},
 		"key-hash, an address the keystore does not hold": {[]string{"key-hash", "-keystore", b.keystore, "-address", "sq1pnone"}, keys.ErrNoKey},
-		"fund, a contract that is none":                   {args([]string{"fund"}, bad, b.as(b.payer), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
-		"fund, no amount":                                 {args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-inputs", coin, "-record", fresh()}), nil},
-		"fund, no keystore":                               {args([]string{"fund"}, b.contract(), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
-		"fund, the payee asks":                            {args([]string{"fund"}, b.contract(), b.as(b.payee), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
-		"fund, an input that is no outpoint":              {args([]string{"fund"}, b.contract(), b.as(b.payer), terms, []string{"-inputs", "7a7a", "-record", fresh()}), nil},
+		"fund, a contract that is none":                   {args([]string{"fund", "-first"}, bad, b.as(b.payer), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
+		"fund, no amount":                                 {args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-inputs", coin, "-record", fresh()}), nil},
+		"fund, no keystore":                               {args([]string{"fund", "-first"}, b.contract(), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
+		"fund, the payee asks":                            {args([]string{"fund", "-first"}, b.contract(), b.as(b.payee), terms, []string{"-inputs", coin, "-record", fresh()}), nil},
+		"fund, an input that is no outpoint":              {args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), terms, []string{"-inputs", "7a7a", "-record", fresh()}), nil},
 		"audit, a contract that is none":                  {args([]string{"audit", "-blocks-to-lock", "1"}, bad, b.as(b.payee), terms, at), nil},
 		"audit, no amount":                                {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), b.as(b.payee), at), nil},
 		"audit, no keystore":                              {args([]string{"audit", "-blocks-to-lock", "1"}, b.contract(), terms, at), nil},
@@ -1465,7 +1465,7 @@ func TestRaiseNamesAgainAnInputTheWaitingChildSpends(t *testing.T) {
 		t.Fatalf("a raise that names the output the waiting child spends: %v", err)
 	}
 
-	err = b.run(args([]string{"fund"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30,
+	err = b.run(args([]string{"fund", "-first"}, b.contract(), b.as(b.payer), []string{"-amount", "1", "-line-30-shors", benchLine30,
 		"-inputs", coin, "-record", filepath.Join(b.dir, "fund.json")})...)
 	if err == nil || !strings.Contains(err.Error(), "-inputs") {
 		t.Errorf("fund with an input a mempool transaction spends: got %v, want a refusal of -inputs", err)

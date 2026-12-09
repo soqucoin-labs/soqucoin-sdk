@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
+	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
 	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
@@ -71,6 +73,14 @@ type Funding struct {
 	// LockMargin is the least number of blocks between the node's tip and
 	// the lock height. Below 1 it is read as 1.
 	LockMargin int64
+	// First states that the party funds first: it holds the secret and no
+	// other lock of the swap exists yet. Initiator is the lock the initiator
+	// funded first on the other chain, as the party read it, when the party
+	// funds second: the lock height, that chain's tip and the time it was
+	// read, and the inclusion the party will claim with (lockpair.Lock). A
+	// funding sets exactly one of the two.
+	First     bool
+	Initiator *lockpair.Lock
 }
 
 // Spend is the destination and the fee rate of a claim or a refund.
@@ -193,6 +203,10 @@ var (
 
 	// ErrNoSpend marks a range of blocks in which nothing spends the output.
 	ErrNoSpend = errors.New("htlc: no block in the range spends the output")
+
+	// ErrRole marks a Funding that sets both First and Initiator, or
+	// neither.
+	ErrRole = errors.New("htlc: the funding states neither that the party funds first nor the initiator's lock, or states both")
 
 	// ErrNoWitness marks a spend of the output that the node prints with no
 	// witness items. A node started with -witnessprune discards the witness
@@ -380,11 +394,18 @@ func send(ctx context.Context, node Node, t *tx.Transaction, record Record) erro
 // with parameters Validate refuses, an amount outside the node's range or
 // below MinAmount (tx.ErrBelowDust), which no claim at MinAmountFeeRate
 // could spend, or a depth below MinDepth; a change
-// address of another network. Refused on the
+// address of another network; a Funding that sets both First and Initiator,
+// or neither (ErrRole). Refused on the
 // node's reply: another chain, a node that is not synchronised, the
-// activation rule above, and a lock height fewer than LockMargin blocks above
-// the tip (ErrLockTooNear). Then BuildFunding, and every input is signed and
-// verified.
+// activation rule above, a lock height fewer than LockMargin blocks above
+// the tip (ErrLockTooNear), and, for a party that funds second, a lock height
+// that does not end early enough before the initiator's (lockpair.ErrPair):
+// the initiator could then claim this contract late and still refund its
+// own. Then BuildFunding, and every input is signed and verified. The signer
+// and the record are not bounded in time, so a party that funds second has
+// the pair checked again after the record, just before the broadcast; when
+// it no longer holds, Fund returns lockpair.ErrPair beside the signed
+// funding, and nothing was sent.
 //
 // record, when set, receives the signed transaction before it is sent. The
 // transaction is returned whenever one was signed and verified, also beside
@@ -406,6 +427,9 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 	if err := sameNetwork(f.ChangeAddress, party.Address); err != nil {
 		return types.UTXO{}, nil, fmt.Errorf("change address: %w", err)
 	}
+	if f.First == (f.Initiator != nil) {
+		return types.UTXO{}, nil, ErrRole
+	}
 	info, err := chain(ctx, node, party.Network)
 	if err != nil {
 		return types.UTXO{}, nil, err
@@ -415,6 +439,12 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 	}
 	if left := int64(terms.Params.LockHeight) - info.Blocks; left < max(f.LockMargin, 1) {
 		return types.UTXO{}, nil, fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, info.Blocks, max(f.LockMargin, 1))
+	}
+	ours := lockpair.Lock{Chain: lockpair.Soqucoin, LockHeight: int64(terms.Params.LockHeight), Tip: info.Blocks}
+	if f.Initiator != nil {
+		if err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {
+			return types.UTXO{}, nil, err
+		}
 	}
 	rate, err := feeRate(ctx, node, f.FeeRate, false)
 	if err != nil {
@@ -430,7 +460,15 @@ func Fund(ctx context.Context, node Node, party Party, terms Terms, f Funding, r
 	if err := t.VerifyAll(); err != nil {
 		return types.UTXO{}, nil, err
 	}
-	if err := send(ctx, node, t, record); err != nil {
+	if err := keep(t, record); err != nil {
+		return types.UTXO{}, t, err
+	}
+	if f.Initiator != nil {
+		if err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {
+			return types.UTXO{}, t, fmt.Errorf("%w, at the second check after the record; nothing was sent", err)
+		}
+	}
+	if _, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID()); err != nil {
 		return types.UTXO{}, t, err
 	}
 	return types.UTXO{TxID: t.TxID(), Vout: 0, Value: terms.Amount}, t, nil

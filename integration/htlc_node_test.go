@@ -103,7 +103,7 @@ func TestFundRefusesUntilTheContractHasBeenActiveForTheDepth(t *testing.T) {
 	records := 0
 	record := func(string, string) error { records++; return nil }
 	funding := func() htlc.Funding {
-		return htlc.Funding{Inputs: []types.UTXO{b.coin()}, ChangeAddress: b.hot, FeeRate: htlcFeeRate}
+		return htlc.Funding{Inputs: []types.UTXO{b.coin()}, ChangeAddress: b.hot, FeeRate: htlcFeeRate, First: true}
 	}
 
 	for _, tip := range []int64{b.n.height(), activation - 1, activation, first - 1} {
@@ -173,7 +173,7 @@ func (b *swapBench) fundThrough(terms htlc.Terms) types.UTXO {
 	b.t.Helper()
 	payer, _ := b.party(b.payer)
 	funded, _, err := htlc.Fund(context.Background(), b.n.rpc, payer, terms,
-		htlc.Funding{Inputs: []types.UTXO{b.coin()}, ChangeAddress: b.hot, FeeRate: htlcFeeRate}, nil)
+		htlc.Funding{Inputs: []types.UTXO{b.coin()}, ChangeAddress: b.hot, FeeRate: htlcFeeRate, First: true}, nil)
 	if err != nil {
 		b.t.Fatalf("Fund: %v", err)
 	}

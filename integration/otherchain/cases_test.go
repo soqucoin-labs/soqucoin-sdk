@@ -288,7 +288,7 @@ func spendRaw(t *testing.T, lock otherchain.Lock, k otherchain.Key, prefix, bran
 // the tip.
 func (c *caseRun) fund(r *regtest, hash [32]byte, amount, blocks int64) otherchain.Lock {
 	r.t.Helper()
-	l, err := otherchain.Participate(c.ctx, r.rpc, r.p, hash, c.claimKey.KeyHash(), c.refundKey.KeyHash(), amount, uint32(r.height()+blocks))
+	l, err := otherchain.Participate(c.ctx, r.rpc, r.p, hash, c.claimKey.KeyHash(), c.refundKey.KeyHash(), amount, uint32(r.height()+blocks), farInitiator())
 	if err != nil {
 		r.t.Fatalf("fund: %v", err)
 	}
@@ -670,7 +670,7 @@ func (c *caseRun) audit(t *testing.T) {
 		LockTime: uint32(r.height() + 400), LockUnit: otherchain.Height}
 	third := key(t, 3)
 	fund := func(k otherchain.Contract, amount int64) otherchain.OutPoint {
-		l, err := otherchain.Participate(c.ctx, r.rpc, r.p, k.SecretHash, k.ClaimKeyHash, k.RefundKeyHash, amount, k.LockTime)
+		l, err := otherchain.Participate(c.ctx, r.rpc, r.p, k.SecretHash, k.ClaimKeyHash, k.RefundKeyHash, amount, k.LockTime, farInitiator())
 		if err != nil {
 			t.Fatalf("fund: %v", err)
 		}
@@ -834,7 +834,7 @@ func (c *caseRun) lostAnswer(t *testing.T) {
 		r := c.r.on(t)
 		lost := &lossy{Node: r.rpc, method: "sendrawtransaction", forward: true}
 		s, hash := newSecret()
-		lock, err := otherchain.Participate(c.ctx, lost, r.p, hash, c.claimKey.KeyHash(), c.refundKey.KeyHash(), caseAmount, uint32(r.height()+2*c.depth+20))
+		lock, err := otherchain.Participate(c.ctx, lost, r.p, hash, c.claimKey.KeyHash(), c.refundKey.KeyHash(), caseAmount, uint32(r.height()+2*c.depth+20), farInitiator())
 		if err == nil || lock.OutPoint.TxID == "" || !r.inMempool(lock.OutPoint.TxID) {
 			t.Fatalf("Participate with the answer lost: %v, outpoint %q", err, lock.OutPoint.TxID)
 		}
