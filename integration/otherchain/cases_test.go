@@ -496,7 +496,8 @@ func (c *caseRun) reorganisations(t *testing.T) {
 	// The claim is mined, its block alone is invalidated, and a branch
 	// without it reaches the lock height while the claim waits in the
 	// mempool. The claim does not signal replacement (BIP 125). Bitcoin Core
-	// 32.1 replaces it all the same; Dogecoin Core 1.14.9 replaces only a
+	// 32.1 replaces it all the same, so the SDK's Refund refuses there and a
+	// refund built by hand replaces it; Dogecoin Core 1.14.9 replaces only a
 	// transaction that signals; Litecoin Core 0.21.5.8 replaces nothing
 	// (DEFAULT_ENABLE_REPLACEMENT false, src/validation.h:80).
 	t.Run("a branch past the lock height without the claim", func(t *testing.T) {
@@ -530,8 +531,20 @@ func (c *caseRun) reorganisations(t *testing.T) {
 		}
 		rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, lock, c.refundKey, payTo(t, c.refundKey), 4*c.rate)
 		if c.chain == otherchain.Bitcoin {
-			if err != nil || r.inMempool(cid) || !r.inMempool(rid) {
-				t.Fatalf("the refund on the second branch: %q, %v; the claim still waits: %v", rid, err, r.inMempool(cid))
+			// The SDK's Refund refuses over the waiting claim; a refund
+			// built by hand shows the node's own rule.
+			if !errors.Is(err, otherchain.ErrClaimWaiting) || !r.inMempool(cid) {
+				t.Fatalf("Refund on the second branch while the claim waits: %q, %v; want ErrClaimWaiting and the claim waiting", rid, err)
+			}
+			refund, err := otherchain.BuildRefund(r.p, lock, c.refundKey, payTo(t, c.refundKey), 4*c.rate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rid, err = refund.ID(); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.send(refund); err != nil || r.inMempool(cid) || !r.inMempool(rid) {
+				t.Fatalf("the refund built by hand on the second branch: %v; the claim still waits: %v", err, r.inMempool(cid))
 			}
 			r.mine(1)
 			if r.confs(rid) != 1 || r.confs(cid) > 0 || r.paid(rid, payTo(t, c.refundKey)) <= 0 {
