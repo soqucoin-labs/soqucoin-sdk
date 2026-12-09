@@ -6,8 +6,8 @@
 //
 //	soq-htlc key-hash -keystore F -address A
 //	soq-htlc script   CONTRACT
-//	soq-htlc fund     CONTRACT PARTY -amount SOQ -inputs txid:vout,... -record FILE
-//	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout -blocks-to-lock N
+//	soq-htlc fund     CONTRACT PARTY -amount SOQ -inputs txid:vout,... (-first | INITIATOR) -record FILE
+//	soq-htlc audit    CONTRACT PARTY -amount SOQ -outpoint txid:vout -blocks-to-lock N [PARTICIPANT]
 //	soq-htlc claim    CONTRACT PARTY -amount SOQ -outpoint txid:vout -secret-file FILE -to A [-inclusion N | -secret-public] -record FILE
 //	soq-htlc refund   CONTRACT PARTY -outpoint txid:vout -to A -record FILE
 //	soq-htlc raise    CONTRACT PARTY -waiting FILE [-amount SOQ] -record FILE
@@ -16,6 +16,20 @@
 // CONTRACT is -network, -hash, -payee-key-hash, -payer-key-hash and
 // -lock-height, the values both parties agreed. PARTY is -keystore and
 // -address, the caller's own key. Run a command with -h for the rest.
+//
+// A swap has a lock on each chain, and the participant's has to end early
+// enough before the initiator's (package lockpair). fund states the caller's
+// role: -first when it holds the secret and funds before any other lock
+// exists, or INITIATOR when it funds second: -initiator-chain,
+// -initiator-lock-height and -initiator-tip, the initiator's lock on the
+// other chain and that chain's tip, read from the caller's own node just
+// before, and -initiator-inclusion, the blocks it allows its claim there
+// (the chain's floor when not given). fund refuses a lock height that does
+// not end early enough before the initiator's. A participant whose swap
+// starts on Soqucoin names the lock it will fund on the other chain to audit,
+// as PARTICIPANT: -participant-chain, -participant-lock-height and
+// -participant-tip; audit then refuses a pair that breaks the rule, at the
+// depth of the terms and the claim's default inclusion.
 //
 // Each step is one function of package htlc, which makes every check of the
 // contract before anything is signed; Claim audits once more after the
@@ -84,11 +98,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
 	"github.com/soqucoin-labs/soqucoin-sdk/htlc"
 	"github.com/soqucoin-labs/soqucoin-sdk/internal/atomicfile"
 	"github.com/soqucoin-labs/soqucoin-sdk/keys"
+	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
 	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
@@ -143,6 +159,12 @@ type options struct {
 	lockHeight                                     uint64
 	depth, feeRate, lockMargin, blocksToLock       int64
 	inclusion, fromHeight, line30, line120         int64
+	// first and the pair flags state the caller's role in the swap: the
+	// other chain's lock, the initiator's to fund, the participant's to
+	// audit.
+	first                                  bool
+	pairChain                              string
+	pairLockHeight, pairTip, pairInclusion int64
 	// set names the flags the command line gave.
 	set map[string]bool
 }
@@ -153,6 +175,10 @@ var (
 	partyFlags    = []string{"keystore", "address"}
 	termsFlags    = []string{"amount", "depth", "line-30-shors", "line-120-shors"}
 	spendFlags    = []string{"outpoint", "to", "fee-rate", "bulk", "record"}
+	// The other chain's lock: the initiator's, which a second funder names
+	// to fund, and the participant's, which a payee names to audit.
+	initiatorFlags   = []string{"first", "initiator-chain", "initiator-lock-height", "initiator-tip", "initiator-inclusion"}
+	participantFlags = []string{"participant-chain", "participant-lock-height", "participant-tip"}
 )
 
 // register declares the named flags on fs.
@@ -210,6 +236,22 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 				fs.StringVar(&o.waiting, name, "", "record of the waiting spend: the claim's own, or the refund the node holds now")
 			case "from-height":
 				fs.Int64Var(&o.fromHeight, name, 0, "first block to read, the funding's or below")
+			case "first":
+				fs.BoolVar(&o.first, name, false, "the caller holds the secret and funds first: no other lock of the swap exists yet")
+			case "initiator-chain":
+				fs.StringVar(&o.pairChain, name, "", "chain of the initiator's lock when the caller funds second: bitcoin, litecoin or dogecoin")
+			case "initiator-lock-height":
+				fs.Int64Var(&o.pairLockHeight, name, 0, "lock height of the initiator's lock on that chain")
+			case "initiator-tip":
+				fs.Int64Var(&o.pairTip, name, 0, "that chain's tip, read from your own node just before")
+			case "initiator-inclusion":
+				fs.Int64Var(&o.pairInclusion, name, 0, "blocks you allow your claim of the initiator's lock to get into a block; 0 is the chain's floor, and less is refused")
+			case "participant-chain":
+				fs.StringVar(&o.pairChain, name, "", "chain of the lock you will fund when this contract is the initiator's: bitcoin, litecoin or dogecoin")
+			case "participant-lock-height":
+				fs.Int64Var(&o.pairLockHeight, name, 0, "lock height of the lock you will fund on that chain")
+			case "participant-tip":
+				fs.Int64Var(&o.pairTip, name, 0, "that chain's tip, read from your own node just before")
 			}
 		}
 	}
@@ -234,10 +276,10 @@ func (e env) run(ctx context.Context, args []string) error {
 		o.register(fs, contractFlags)
 		step = e.script
 	case "fund":
-		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"inputs", "change", "fee-rate", "lock-margin", "record"})
+		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"inputs", "change", "fee-rate", "lock-margin", "record"}, initiatorFlags)
 		step = e.fund
 	case "audit":
-		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"outpoint", "blocks-to-lock"})
+		o.register(fs, contractFlags, partyFlags, termsFlags, []string{"outpoint", "blocks-to-lock"}, participantFlags)
 		step = e.audit
 	case "claim":
 		o.register(fs, contractFlags, partyFlags, termsFlags, spendFlags, []string{"secret-file", "inclusion", "secret-public"})
@@ -323,6 +365,29 @@ func (o *options) contract() (types.Network, htlc.Params, error) {
 	}
 	p.LockHeight = htlc.Height(o.lockHeight)
 	return network, p, p.Validate()
+}
+
+// pair returns the other chain's lock that the flags of role name, the
+// initiator's or the participant's, read at now, and whether any of them was
+// given. A chain, a lock height and a tip are all required once one is.
+func (o *options) pair(role string, now time.Time) (lockpair.Lock, bool, error) {
+	given := false
+	for _, f := range []string{"chain", "lock-height", "tip", "inclusion"} {
+		given = given || o.set[role+"-"+f]
+	}
+	if !given {
+		return lockpair.Lock{}, false, nil
+	}
+	for _, f := range []string{"chain", "lock-height", "tip"} {
+		if !o.set[role+"-"+f] {
+			return lockpair.Lock{}, true, fmt.Errorf("-%s-%s: name the %s's chain, lock height and tip together", role, f, role)
+		}
+	}
+	switch c := lockpair.Chain(o.pairChain); c {
+	case lockpair.Bitcoin, lockpair.Litecoin, lockpair.Dogecoin:
+		return lockpair.Lock{Chain: c, LockHeight: o.pairLockHeight, Tip: o.pairTip, ReadAt: now, Inclusion: o.pairInclusion}, true, nil
+	}
+	return lockpair.Lock{}, true, fmt.Errorf("-%s-chain: want bitcoin, litecoin or dogecoin", role)
 }
 
 // terms returns the contract with the amount, the depth and the value lines
@@ -579,6 +644,17 @@ func ownInputs(ctx context.Context, node htlc.Node, network types.Network, addr,
 }
 
 func (e env) fund(ctx context.Context, o *options) error {
+	initiator, second, err := o.pair("initiator", time.Now())
+	if err != nil {
+		return err
+	}
+	if o.first == second {
+		return fmt.Errorf("fund: name -first when you hold the secret and fund first, or the initiator's lock with -initiator-chain, -initiator-lock-height and -initiator-tip when you fund second: %w", htlc.ErrRole)
+	}
+	funding := htlc.Funding{First: o.first}
+	if second {
+		funding.Initiator = &initiator
+	}
 	network, p, err := o.contract()
 	if err != nil {
 		return err
@@ -605,8 +681,8 @@ func (e env) fund(ctx context.Context, o *options) error {
 	if change == "" {
 		change = o.address
 	}
-	funded, t, err := htlc.Fund(ctx, node, party, terms,
-		htlc.Funding{Inputs: inputs, ChangeAddress: change, FeeRate: o.feeRate, LockMargin: o.lockMargin}, record)
+	funding.Inputs, funding.ChangeAddress, funding.FeeRate, funding.LockMargin = inputs, change, o.feeRate, o.lockMargin
+	funded, t, err := htlc.Fund(ctx, node, party, terms, funding, record)
 	if err != nil {
 		return recorded(err, t, path)
 	}
@@ -629,16 +705,35 @@ func (e env) audit(ctx context.Context, o *options) error {
 	if err != nil {
 		return err
 	}
+	participant, paired, err := o.pair("participant", time.Now())
+	if err != nil {
+		return err
+	}
 	party, err := e.party(o, network)
 	if err != nil {
 		return err
 	}
+	readAt := time.Now()
 	funded, err := htlc.Audit(ctx, e.node(network), party, terms, txid, vout, o.blocksToLock)
 	if err != nil {
 		return err
 	}
+	if paired {
+		depth := terms.Depth
+		if depth == 0 {
+			depth = htlc.MinDepth(terms.Amount, terms.Line30, terms.Line120)
+		}
+		own := lockpair.Lock{Chain: lockpair.Soqucoin, LockHeight: int64(p.LockHeight), Tip: funded.Tip, ReadAt: readAt, Depth: depth, Inclusion: htlc.DefaultInclusion}
+		if err := lockpair.Check(own, participant, time.Now()); err != nil {
+			return err
+		}
+	}
 	_, err = fmt.Fprintf(e.stdout, "%s:%d holds %d shors with %d confirmations at tip %d, %d blocks below the lock height\n",
 		txid, vout, funded.Output.Value, funded.Confirmations, funded.Tip, int64(p.LockHeight)-funded.Tip)
+	if err == nil && paired {
+		_, err = fmt.Fprintf(e.stdout, "a %s lock at height %d, with that chain's tip at %d, ends early enough before this one\n",
+			participant.Chain, participant.LockHeight, participant.Tip)
+	}
 	return err
 }
 

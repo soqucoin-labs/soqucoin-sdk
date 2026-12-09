@@ -220,6 +220,7 @@ func (b *bench) funding() Funding {
 		Inputs:        []types.UTXO{{TxID: strings.Repeat("3c", 32), Vout: 0, Value: 2 * testFundedValue, Address: b.payer.addr}},
 		ChangeAddress: b.payer.addr,
 		FeeRate:       testFeeRate,
+		First:         true,
 	}
 }
 

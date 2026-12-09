@@ -432,7 +432,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 	// refuses the claim that opens it.
 	t.Run("a secret of another length is refused", func(t *testing.T) {
 		long := secretOf(0x33, 33)
-		l, err := otherchain.Participate(ctx, r.rpc, r.p, sha256.Sum256(long), claimKey.KeyHash(), refundKey.KeyHash(), amount, uint32(r.height()+depth+40))
+		l, err := otherchain.Participate(ctx, r.rpc, r.p, sha256.Sum256(long), claimKey.KeyHash(), refundKey.KeyHash(), amount, uint32(r.height()+depth+40), farInitiator())
 		if err != nil {
 			t.Fatalf("participate: %v", err)
 		}
@@ -447,7 +447,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		var s [32]byte
 		copy(s[:], secretOf(0x44, 32))
 		mine := uint32(r.height() + depth + 5)
-		l, err := otherchain.Participate(ctx, r.rpc, r.p, sha256.Sum256(s[:]), claimKey.KeyHash(), refundKey.KeyHash(), amount, mine)
+		l, err := otherchain.Participate(ctx, r.rpc, r.p, sha256.Sum256(s[:]), claimKey.KeyHash(), refundKey.KeyHash(), amount, mine, farInitiator())
 		if err != nil {
 			t.Fatalf("participate: %v", err)
 		}

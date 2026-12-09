@@ -167,7 +167,7 @@ func TestEveryNodeCallChecksTheChainFirst(t *testing.T) {
 			return err
 		},
 		"Participate": func(n Node) error {
-			_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+			_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator())
 			return err
 		},
 		"Audit": func(n Node) error { _, err := Audit(ctx, n, f.p, c, 1, f.lock.OutPoint, 1); return err },

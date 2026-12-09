@@ -102,7 +102,7 @@ func (s *swapPair) reachesAndIsMined(name string, tr *tx.Transaction, wait time.
 func (s *swapPair) fund(terms htlc.Terms, coin types.UTXO, wait time.Duration) types.UTXO {
 	s.t.Helper()
 	funded, funding, err := htlc.Fund(context.Background(), s.sender.rpc, s.party(s.payer), terms,
-		htlc.Funding{Inputs: []types.UTXO{coin}, ChangeAddress: s.hot, FeeRate: types.RecommendedFeeRate}, nil)
+		htlc.Funding{Inputs: []types.UTXO{coin}, ChangeAddress: s.hot, FeeRate: types.RecommendedFeeRate, First: true}, nil)
 	if err != nil {
 		s.t.Fatalf("Fund of a contract of htlc.MinAmount: %v", err)
 	}

@@ -606,6 +606,37 @@ The node refuses a public key whose first byte is `0xff`. One ML-DSA-44 key in 2
 
 `Audit` also takes the number of blocks the tip must leave before the lock height. Pass the blocks you need to finish your next step. From the lock height on, the payer's refund is valid in the next block. `Audit` refuses when fewer blocks are left. It refuses a number below 1 before it asks the node. `soq-htlc audit` requires the number as `-blocks-to-lock`.
 
+### Pair the two locks
+
+A swap has a lock on each chain. The initiator holds the secret and funds first. The participant funds second, and its lock has to end first. The initiator claims the participant's lock and so shows the secret. The participant then claims the initiator's lock with it. Suppose the initiator's refund becomes valid too soon after the participant's lock height. The initiator can then claim late, refund its own lock, and keep both.
+
+The chains make blocks at different rates, so compare the two lock heights in time. Soqucoin and Dogecoin target one block a minute, Litecoin one every 2.5 minutes, Bitcoin one every 10. `lockpair.Check` refuses a pair unless this holds:
+
+```text
+(T_I - tip_I - depth_I - incl_I) * spacing_I / fast_I - elapsed
+    >= (max(T_R - tip_R, 0) + incl_R) * spacing_R * slow_R + 1 hour
+```
+
+`I` is the initiator's lock and `R` the participant's. `T` is a lock height and `tip` the chain's tip. `elapsed` is the time since the initiator's tip was read. The left side is the least time the participant has. In it the participant sees the secret and broadcasts its claim. The claim gets into a block within `incl_I` blocks and lies `depth_I` deep before the initiator's refund is valid. The right side is the most time the initiator can hold the secret back. That lasts until the participant's lock height and `incl_R` blocks more, when the participant's refund or a claim is in a block. The hour is the participant's own time to notice and act.
+
+| Chain | Target spacing | Fast | Slow | Inclusion floor | Depth floor |
+|---|---|---|---|---|---|
+| Soqucoin | 60 s | 1.5 | 1.5 | 10 | 30 |
+| Bitcoin | 600 s | 1.5 | 1.5 | 3 | 6 |
+| Litecoin | 150 s | 1.25 | 1.5 | 6 | 12 |
+| Dogecoin | 60 s | 1.25 | 1.5 | 10 | 60 |
+
+A chain can run faster than its target, so the initiator's lock height arrives early. It can also run slower, so the secret appears late. Soqucoin has produced 1.40 times its target blocks over a day. A depth or inclusion of zero selects the floor. `Check` refuses one below the floor.
+
+Where the SDK checks the pair:
+
+- **A swap that starts on Soqucoin.** `otherchain.Participate` takes the initiator's lock as a `lockpair.Lock`. Give it the lock height, the depth of the terms, the tip from `htlc.Audit` and the time of that audit. Add the inclusion you will claim with. It refuses with `lockpair.ErrPair` before anything is signed. `soq-htlc audit` checks the same pair when you name your lock with `-participant-chain`, `-participant-lock-height` and `-participant-tip`.
+- **A swap that starts on the other chain.** `htlc.Fund` takes the initiator's lock in `Funding.Initiator`. It refuses a SOQ lock height that ends too late. A funder that holds the secret and funds first sets `Funding.First` instead. `Fund` refuses a funding that sets neither or both with `htlc.ErrRole`. `soq-htlc fund` requires `-first`, or `-initiator-chain`, `-initiator-lock-height` and `-initiator-tip`.
+
+Every second since the initiator's tip was read counts against you. Read the tips just before you fund. `soq-htlc` takes the other chain's tip as a flag and can't check it. Read it from your own node.
+
+An example. An initiator's SOQ lock leaves 400 blocks once your 288 confirmations are in. You plan to lock Litecoin for 200 blocks, about 500 minutes. The left side is (400 − 288 − 30) × 60 / 1.5 = 3,280 seconds. The right side is (200 + 6) × 150 × 1.5 + 3,600 = 49,950 seconds. `Check` refuses the pair. Against that Litecoin lock, the SOQ lock has to leave 1,567 blocks or more.
+
 ### The fee rate
 
 `Fund`, `Claim` and `Refund` take the node's estimate when you pass a rate of zero. They ask `estimatesmartfee` for two blocks. They never pay less than 1,000 shors a virtual byte. From node 2.7.0 the estimate covers the rate the next block's standard lane asks of a claim. A lane bid one step above a fixed rate keeps a claim out of a default producer's blocks. The estimate is therefore the default of `soq-htlc` as well.

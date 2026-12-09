@@ -94,7 +94,7 @@ func TestParticipateFundsTheContractAndReadsItsPosition(t *testing.T) {
 		f := newFixture(t, chain)
 		n := fundingNode(t, f, sign, []TxOut{{Value: 5, Script: f.payTo}, contractOutput(t, f, 250_000_000)})
 		c := f.lock.Contract
-		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 250_000_000, c.LockTime)
+		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 250_000_000, c.LockTime, farInitiator())
 		if err != nil {
 			t.Fatalf("%s: %v", chain, err)
 		}
@@ -162,7 +162,7 @@ func TestParticipateRefusesAFundingItCannotUse(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	c := f.lock.Contract
 	run := func(n *fakeNode, amount int64) error {
-		_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, amount, c.LockTime)
+		_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, amount, c.LockTime, farInitiator())
 		return err
 	}
 	good := contractOutput(t, f, 1_000)
@@ -202,10 +202,10 @@ func TestParticipateRefusesAFundingItCannotUse(t *testing.T) {
 	if err := run(n, 0); err == nil || len(n.calls) != 0 {
 		t.Errorf("an amount of 0: %v after %d calls", err, len(n.calls))
 	}
-	if _, err := Participate(context.Background(), n, Params{}, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime); err == nil {
+	if _, err := Participate(context.Background(), n, Params{}, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator()); err == nil {
 		t.Error("zero Params: no error")
 	}
-	if _, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, 0); err == nil {
+	if _, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, 0, farInitiator()); err == nil {
 		t.Error("a lock height of 0: no error")
 	}
 }
@@ -406,7 +406,7 @@ func TestSendsKeepTheIdentifierOnAnError(t *testing.T) {
 	for name, answer := range map[string]func([]interface{}) (interface{}, error){"lost": lost, "another id": other} {
 		n := fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{contractOutput(t, f, 1_000)})
 		n.answers["sendrawtransaction"] = answer
-		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator())
 		want, _ := echoID(n.params["sendrawtransaction"])
 		if err == nil || l.OutPoint.TxID != want || l.OutPoint.Index != 0 || l.Value != 1_000 {
 			t.Errorf("funding, %s: %+v, %v", name, l, err)
