@@ -37,10 +37,12 @@
 // handles itself: the inputs of a funding (an outpoint named twice, spent,
 // unconfirmed, paying another script, or a coinbase output below maturity),
 // the mode of the secret file, and a record file that exists. It reads the
-// flags, opens the keystore and the node, and writes the record. One flag
-// decides a check: with -first, fund checks no lock pair, since a party that
-// holds the secret and funds first has no lock to pair with. No other flag
-// skips a check.
+// flags, opens the keystore and the node, and writes the record. Two flags
+// skip checks. With -first, fund checks no lock pair, since a party that
+// holds the secret and funds first has no lock to pair with. With
+// -secret-public, claim sends inside the margin, replaces a refund waiting in
+// the mempool, and audits no second time, since the other chain already shows
+// the secret (htlc.ClaimPublicSecret). No other flag skips a check.
 //
 // fund, claim and refund pay the node's estimate (estimatesmartfee for two
 // blocks, never below 1,000 shors a virtual byte) unless -fee-rate names a

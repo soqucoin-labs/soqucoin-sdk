@@ -172,7 +172,7 @@ func TestCheckFloors(t *testing.T) {
 		{"inclusion below the floor", func(i, _ *Lock) { i.Inclusion = 9 }, floorOrRange},
 		{"participant's inclusion below floor", func(_, r *Lock) { r.Inclusion = 5 }, floorOrRange},
 		{"depth of 2^32", func(i, _ *Lock) { i.Depth = limit }, floorOrRange},
-		{"participant's inclusion of 2^62 - 600, passes the rule by wrapping", func(_, r *Lock) { r.Inclusion = 1<<62 - 600 }, floorOrRange},
+		{"participant's inclusion of 2^62 - 200, passes the rule by wrapping", func(_, r *Lock) { r.Inclusion = 1<<62 - 200 }, floorOrRange},
 		{"unknown initiator chain", func(i, _ *Lock) { i.Chain = "ethereum" }, unknown},
 		{"unknown participant chain", func(_, r *Lock) { r.Chain = "" }, unknown},
 		{"initiator's negative lock height", func(i, _ *Lock) { i.LockHeight = -1 }, outOfRange},

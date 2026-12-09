@@ -1251,8 +1251,8 @@ Every package carries unit tests. The figures below are one run of `go test -cov
 commit this document ships with, library packages only: the `examples/` programs, `cmd/soq-htlc` and
 the `internal/` packages are in that run too and are not part of the API you integrate against.
 Re-run the command to check any row. Twelve of the thirteen reproduce exactly. The `electrumx`
-figure moved between 91.9 and 92.4 across fourteen runs on this commit, because several of its tests drive
-the reader goroutine, the ping loop and the refresher at once, and which branches run
+figure varies by up to a point from run to run (91.9 to 92.7 in the runs made on this commit),
+because several of its tests drive the reader goroutine, the ping loop and the refresher at once, and which branches run
 depends on how those are scheduled.
 
 | Package | Coverage | What is covered |
