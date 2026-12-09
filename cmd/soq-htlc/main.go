@@ -37,7 +37,9 @@
 // handles itself: the inputs of a funding (an outpoint named twice, spent,
 // unconfirmed, paying another script, or a coinbase output below maturity),
 // the mode of the secret file, and a record file that exists. It reads the
-// flags, opens the keystore and the node, and writes the record. No flag
+// flags, opens the keystore and the node, and writes the record. One flag
+// decides a check: with -first, fund checks no lock pair, since a party that
+// holds the secret and funds first has no lock to pair with. No other flag
 // skips a check.
 //
 // fund, claim and refund pay the node's estimate (estimatesmartfee for two

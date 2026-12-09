@@ -117,11 +117,16 @@ type Lock struct {
 	Tip int64
 	// ReadAt is when Tip was read. Check reads it on the initiator's lock
 	// only; a participant's tip read earlier only makes the check stricter.
+	// Pass the value time.Now returned, unaltered: a time stored and read
+	// back, or passed through UTC or Round, loses its monotonic reading, and
+	// a wall clock set back then shortens the elapsed time.
 	ReadAt time.Time
 	// Depth is the confirmations the participant's claim of the initiator's
 	// lock is to lie below its lock height: the depth of the terms on
 	// Soqucoin, otherchain.MinDepth on the other chains. Check reads it on
-	// the initiator's lock only.
+	// the initiator's lock only. Zero selects the chain's floor, 30 on
+	// Soqucoin, where terms with a zero depth wait htlc.MinDepth, 288 with no
+	// lines: resolve the terms' depth before you pass it.
 	Depth int64
 	// Inclusion is the blocks allowed for a spend to get into a block on
 	// the lock's chain: on the initiator's lock, the inclusion the

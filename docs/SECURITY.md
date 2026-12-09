@@ -630,10 +630,11 @@ A chain can run faster than its target, so the initiator's lock height arrives e
 
 Where the SDK checks the pair:
 
-- **A swap that starts on Soqucoin.** `otherchain.Participate` takes the initiator's lock as a `lockpair.Lock`. Give it the lock height, the depth of the terms, the tip from `htlc.Audit` and the time of that audit. Add the inclusion you will claim with. It refuses with `lockpair.ErrPair` before anything is signed. `soq-htlc audit` checks the same pair when you name your lock with `-participant-chain`, `-participant-lock-height` and `-participant-tip`.
-- **A swap that starts on the other chain.** `htlc.Fund` takes the initiator's lock in `Funding.Initiator`. It refuses a SOQ lock height that ends too late. A funder that holds the secret and funds first sets `Funding.First` instead. `Fund` refuses a funding that sets neither or both with `htlc.ErrRole`. `soq-htlc fund` requires `-first`, or `-initiator-chain`, `-initiator-lock-height` and `-initiator-tip`.
+- **A swap that starts on Soqucoin.** `otherchain.Participate` takes the initiator's lock as a `lockpair.Lock`. Give it the lock height, the depth of the terms, the tip from `htlc.Audit` and the time of that audit. Pass the depth as `htlc.MinDepth` resolves it: a zero in the terms means 288 with no lines, and a zero in `lockpair.Lock` selects 30. Pass the time `time.Now` returned, unaltered. Add the inclusion you will claim with. It refuses with `lockpair.ErrPair` before anything is signed. `soq-htlc audit` checks the same pair when you name your lock with `-participant-chain`, `-participant-lock-height` and `-participant-tip`.
+- **A swap that starts on the other chain.** `htlc.Fund` takes the initiator's lock in `Funding.Initiator`. It refuses a SOQ lock height that ends too late. A funder that holds the secret and funds first sets `Funding.First` instead. `Fund` refuses a funding that sets neither or both with `htlc.ErrRole`. `soq-htlc fund` requires `-first`, or `-initiator-chain`, `-initiator-lock-height` and `-initiator-tip`. `otherchain.Audit` returns no tip, so read the initiator's tip from your own node of that chain.
+- **A funding you build yourself.** `htlc.BuildFunding` checks no pair. Call `lockpair.Check` just before you broadcast what it built.
 
-Every second since the initiator's tip was read counts against you. Read the tips just before you fund. Signing and recording take time, so `Fund` checks the pair again after your `Record` function returns, and `Participate` after the wallet signs. When it no longer holds, nothing is sent. `Fund` then hands you the signed funding with `lockpair.ErrPair`. Never send those bytes. `soq-htlc` takes the other chain's tip as a flag and can't check it. Read it from your own node.
+Every second since the initiator's tip was read counts against you. Read the tips just before you fund. Signing and recording take time, so `Fund` checks the pair again after your `Record` function returns, and `Participate` after the wallet signs. When it no longer holds, nothing is sent. `Fund` then hands you the signed funding with `lockpair.ErrPair`. Never send those bytes. `soq-htlc` takes the other chain's tip as a flag and can't check it. Read it from your own node. `soq-htlc fund` counts the time from its own start, so the age of `-initiator-tip` before that is not counted: run the command at once.
 
 An example. An initiator's SOQ lock leaves 400 blocks once your 288 confirmations are in. You plan to lock Litecoin for 200 blocks, about 500 minutes. The left side is (400 − 288 − 30) × 60 / 1.5 = 3,280 seconds. The right side is (200 + 6) × 150 × 1.5 + 3,600 = 49,950 seconds. `Check` refuses the pair. Against that Litecoin lock, the SOQ lock has to leave 1,567 blocks or more.
 
@@ -681,7 +682,7 @@ A node started with `-witnessprune` discards the witness data of old blocks. It 
 
 ### Swap errors and the circuit breaker
 
-`resilience.CircuitBreaker` doesn't list the errors of `htlc`. It counts a refusal like `htlc.ErrShallow` as a system failure. That refusal is about one contract. Add the `htlc` errors you expect to `PerRequestErrors` before you pass swap calls through a breaker.
+`resilience.CircuitBreaker` doesn't list the errors of `htlc`. It counts a refusal like `htlc.ErrShallow` as a system failure. That refusal is about one contract. Add the `htlc` errors you expect, and `lockpair.ErrPair`, to `PerRequestErrors` before you pass swap calls through a breaker.
 
 ---
 

@@ -152,24 +152,44 @@ func TestCheckFloors(t *testing.T) {
 	if err := Check(soq(1_567), wider, now); !errors.Is(err, ErrPair) {
 		t.Errorf("a participant's inclusion of 7 at the boundary of 6: got %v, want ErrPair", err)
 	}
-	for name, edit := range map[string]func(*Lock, *Lock){
-		"depth below the floor":                 func(i, _ *Lock) { i.Depth = 29 },
-		"negative depth":                        func(i, _ *Lock) { i.Depth = -1 },
-		"inclusion below the floor":             func(i, _ *Lock) { i.Inclusion = 9 },
-		"participant's inclusion below floor":   func(_, r *Lock) { r.Inclusion = 5 },
-		"depth of 2^32":                         func(i, _ *Lock) { i.Depth = limit },
-		"unknown initiator chain":               func(i, _ *Lock) { i.Chain = "ethereum" },
-		"unknown participant chain":             func(_, r *Lock) { r.Chain = "" },
-		"negative lock height":                  func(i, _ *Lock) { i.LockHeight = -1 },
-		"lock height of 2^32":                   func(_, r *Lock) { r.LockHeight = limit },
-		"negative tip":                          func(_, r *Lock) { r.Tip = -1 },
-		"initiator's tip of 2^32":               func(i, _ *Lock) { i.Tip = limit },
-		"initiator's lock height below the tip": func(i, _ *Lock) { i.LockHeight = i.Tip - 1 },
+	// Each case names the refusal it expects, since the rule's own
+	// comparison refuses many of these pairs whatever the range check does.
+	// The cases marked "passes the rule" are pairs the comparison alone
+	// would let through.
+	const (
+		floorOrRange = "or more and below 2^32"
+		outOfRange   = "is out of range"
+		unknown      = "is not known"
+		rule         = "leaves the participant"
+	)
+	for _, c := range []struct {
+		name string
+		edit func(i, r *Lock)
+		want string
+	}{
+		{"depth below the floor", func(i, _ *Lock) { i.Depth = 29 }, floorOrRange},
+		{"negative depth", func(i, _ *Lock) { i.Depth = -1 }, floorOrRange},
+		{"inclusion below the floor", func(i, _ *Lock) { i.Inclusion = 9 }, floorOrRange},
+		{"participant's inclusion below floor", func(_, r *Lock) { r.Inclusion = 5 }, floorOrRange},
+		{"depth of 2^32", func(i, _ *Lock) { i.Depth = limit }, floorOrRange},
+		{"participant's inclusion of 2^62 - 600, passes the rule by wrapping", func(_, r *Lock) { r.Inclusion = 1<<62 - 600 }, floorOrRange},
+		{"unknown initiator chain", func(i, _ *Lock) { i.Chain = "ethereum" }, unknown},
+		{"unknown participant chain", func(_, r *Lock) { r.Chain = "" }, unknown},
+		{"initiator's negative lock height", func(i, _ *Lock) { i.LockHeight = -1 }, outOfRange},
+		{"initiator's lock height of 2^40, passes the rule", func(i, _ *Lock) { i.LockHeight = 1 << 40 }, outOfRange},
+		{"initiator's negative tip, passes the rule", func(i, _ *Lock) { i.LockHeight, i.Tip = 100, -100_000 }, outOfRange},
+		{"initiator's tip of 2^32", func(i, _ *Lock) { i.Tip = limit }, outOfRange},
+		{"participant's negative lock height, passes the rule", func(_, r *Lock) { r.LockHeight = -1_000 }, outOfRange},
+		{"participant's lock height of 2^32", func(_, r *Lock) { r.LockHeight = limit }, outOfRange},
+		{"participant's negative tip, passes the rule", func(_, r *Lock) { r.LockHeight, r.Tip = 0, -1 }, outOfRange},
+		{"participant's tip of 2^32", func(_, r *Lock) { r.Tip = limit }, outOfRange},
+		{"initiator's lock height below the tip", func(i, _ *Lock) { i.LockHeight = i.Tip - 1 }, rule},
 	} {
 		i, r := soq(5_000), other(Litecoin, 200)
-		edit(&i, &r)
-		if err := Check(i, r, now); !errors.Is(err, ErrPair) {
-			t.Errorf("%s: got %v, want ErrPair", name, err)
+		c.edit(&i, &r)
+		err := Check(i, r, now)
+		if !errors.Is(err, ErrPair) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want ErrPair with %q", c.name, err, c.want)
 		}
 	}
 }
