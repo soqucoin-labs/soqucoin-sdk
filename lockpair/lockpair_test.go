@@ -110,6 +110,10 @@ func TestCheckCountsTheTimeSinceTheInitiatorsTipWasRead(t *testing.T) {
 	if err := Check(read, other(Litecoin, 200), now.Add(11*time.Second)); !errors.Is(err, ErrPair) {
 		t.Errorf("11 s after the read: got %v, want ErrPair", err)
 	}
+	// A part of a second counts as a whole one: 10.5 s leaves -0.5 s.
+	if err := Check(read, other(Litecoin, 200), now.Add(10*time.Second+time.Nanosecond)); !errors.Is(err, ErrPair) {
+		t.Errorf("10 s and 1 ns after the read: got %v, want ErrPair", err)
+	}
 	for name, at := range map[string]time.Time{"never set": {}, "after now": now.Add(time.Second)} {
 		l := soq(5_000)
 		l.ReadAt = at

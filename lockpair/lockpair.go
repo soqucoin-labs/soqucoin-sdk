@@ -183,7 +183,13 @@ func Check(initiator, participant Lock, now time.Time) error {
 	if initiator.ReadAt.IsZero() || initiator.ReadAt.After(now) {
 		return fmt.Errorf("%w: the initiator's tip was read at %v, want a time at or before %v", ErrPair, initiator.ReadAt, now)
 	}
-	elapsed := int64(now.Sub(initiator.ReadAt) / time.Second)
+	// A part of a second counts as a whole one, so the rule never takes
+	// more room than the participant has.
+	since := now.Sub(initiator.ReadAt)
+	elapsed := int64(since / time.Second)
+	if since%time.Second != 0 {
+		elapsed++
+	}
 
 	// Both sides are multiplied by fast_I.num * slow_R.den, which is
 	// positive, so the comparison is exact in integers.

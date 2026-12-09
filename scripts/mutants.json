@@ -5770,6 +5770,15 @@
       "find": "if o.first == second {",
       "replace": "if o.first && second {",
       "why": "fund with no role runs with no pair check, so a second funder that forgets the initiator's flags is not protected."
+    },
+    {
+      "id": "lockpair-rounds-elapsed-up",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestCheckCountsTheTimeSinceTheInitiatorsTipWasRead",
+      "find": "if since%time.Second != 0 {",
+      "replace": "if false {",
+      "why": "A part of a second since the initiator's tip was read is dropped, and a pair less than a second short of the rule passes."
     }
   ]
 }
