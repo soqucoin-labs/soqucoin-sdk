@@ -2094,8 +2094,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestFundRecordsThenSends",
-      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn err\n\t}\n\t_, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\treturn err",
-      "replace": "\t_, err := node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\tif rerr := keep(t, record); rerr != nil {\n\t\treturn rerr\n\t}\n\treturn err",
+      "find": "\tif err := keep(t, record); err != nil {\n\t\treturn types.UTXO{}, t, err\n\t}\n\tif f.Initiator != nil {",
+      "replace": "\t_, _ = node.Broadcast(ctx, t.SerializeHex(), t.TxID())\n\tif err := keep(t, record); err != nil {\n\t\treturn types.UTXO{}, t, err\n\t}\n\tif f.Initiator != nil {",
       "why": "The record comes first so that a process that dies after the broadcast leaves the bytes behind: a second run then sends the same transaction and does not build a second funding."
     },
     {
@@ -5731,8 +5731,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestParticipateRefusesALockThatEndsAfterTheInitiators",
-      "find": "\tif initiator != nil {\n\t\town := lockpair.Lock{",
-      "replace": "\tif initiator != nil && false {\n\t\town := lockpair.Lock{",
+      "find": "\tif initiator != nil {\n\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil {\n\t\t\treturn Lock{}, err\n",
+      "replace": "\tif initiator != nil && false {\n\t\tif err := lockpair.Check(*initiator, own, time.Now()); err != nil {\n\t\t\treturn Lock{}, err\n",
       "why": "Participate funds a lock that ends after the initiator's: the initiator claims it late and refunds its own."
     },
     {
@@ -5740,8 +5740,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestFundSecondRefusesALockThatEndsAfterTheInitiators",
-      "find": "\tif f.Initiator != nil {\n\t\town := lockpair.Lock{",
-      "replace": "\tif f.Initiator != nil && false {\n\t\town := lockpair.Lock{",
+      "find": "\tif f.Initiator != nil {\n\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {\n\t\t\treturn types.UTXO{}, nil, err\n",
+      "replace": "\tif f.Initiator != nil && false {\n\t\tif err := lockpair.Check(*f.Initiator, ours, time.Now()); err != nil {\n\t\t\treturn types.UTXO{}, nil, err\n",
       "why": "A second funder's SOQ lock that ends after the initiator's lock is funded: the initiator claims it late and refunds its own."
     },
     {
