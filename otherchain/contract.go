@@ -15,14 +15,16 @@
 // spend that claimed it. It builds and signs the two spends, the claim and
 // the refund, as legacy transactions with SIGHASH_ALL, and it drives the six
 // operations of the swap tools against a node's RPC: Initiate, Participate,
-// Audit, Redeem, Refund and ExtractSecret. Each asks the node first which
+// Audit, Redeem, Refund and ExtractSecret, and Raise, which raises a waiting
+// claim. Each asks the node first which
 // chain it is on, and refuses a node of another chain or network than its
 // Params and one that is not synchronised. Funding is from the wallet of the
 // caller's own node. The keys are the caller's; the package keeps none.
 //
 // Only the pay-to-script-hash form is spent in this release, on all three
-// chains. The witness form is not built, and a fee is raised only by a
-// second Refund at a higher rate, which a refund's sequence allows.
+// chains. The witness form is not built. A waiting claim is raised with
+// Raise, and a waiting refund by a second Refund at a higher rate, which a
+// refund's sequence allows.
 //
 // An address string does not name its chain: Bitcoin testnet and regtest,
 // Dogecoin testnet and regtest, and the two Litecoin test networks share

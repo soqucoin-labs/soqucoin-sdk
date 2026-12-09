@@ -631,7 +631,7 @@ A chain can run faster than its target, so the initiator's lock height arrives e
 Where the SDK checks the pair:
 
 - **A swap that starts on Soqucoin.** `otherchain.Participate` takes the initiator's lock as a `lockpair.Lock`. Give it the lock height, the depth of the terms, the tip from `htlc.Audit` and the time of that audit. Pass the depth of the terms, `Terms.Depth`. When that is zero, pass what `htlc.MinDepth` resolves for the amount and the lines: 288 with no lines. A zero in `lockpair.Lock` selects 30. Pass the time `time.Now` returned, unaltered. Add the inclusion you will claim with. It refuses with `lockpair.ErrPair` before anything is signed. `soq-htlc audit` checks the same pair when you name your lock with `-participant-chain`, `-participant-lock-height` and `-participant-tip`.
-- **A swap that starts on the other chain.** `htlc.Fund` takes the initiator's lock in `Funding.Initiator`. It refuses a SOQ lock height that ends too late. A funder that holds the secret and funds first sets `Funding.First` instead. `Fund` refuses a funding that sets neither or both with `htlc.ErrRole`. `soq-htlc fund` requires `-first`, or `-initiator-chain`, `-initiator-lock-height` and `-initiator-tip`. `otherchain.Audit` returns no tip, so read the initiator's tip from your own node of that chain.
+- **A swap that starts on the other chain.** `htlc.Fund` takes the initiator's lock in `Funding.Initiator`. It refuses a SOQ lock height that ends too late. A funder that holds the secret and funds first sets `Funding.First` instead. `Fund` refuses a funding that sets neither or both with `htlc.ErrRole`. `soq-htlc fund` requires `-first`, or `-initiator-chain`, `-initiator-lock-height` and `-initiator-tip`. Pass the `Tip` of the `otherchain.Lock` that `otherchain.Audit` returned, with the time `time.Now` gave when `Audit` returned.
 - **A funding you build yourself.** `htlc.BuildFunding` checks no pair. Call `lockpair.Check` just before you broadcast what it built.
 
 Every second since the initiator's tip was read counts against you. Read the tips just before you fund. Signing and recording take time, so `Fund` checks the pair again after your `Record` function returns, and `Participate` after the wallet signs. When it no longer holds, nothing is sent. `Fund` then hands you the signed funding with `lockpair.ErrPair`. Never send those bytes. `soq-htlc` takes the other chain's tip as a flag and can't check it. Read it from your own node. `soq-htlc fund` counts the time from its own start, so the age of `-initiator-tip` before that is not counted: run the command at once.
@@ -665,6 +665,28 @@ For a claim, `Raise` sends a child. The child spends the claim's output to the s
 For a refund, `Raise` signs a new refund to the same address at a higher rate. It pays at least the fees it replaces and 10 shors a virtual byte. A refund of `htlc.MinAmount` waiting at the recommended rate is raised from 1,010 shors a virtual byte up to 2,010. Above that its output falls below 0.01 SOQ.
 
 At no rate, `Raise` pays the node's estimate. For a claim it pays `htlc.BulkFeeRate` from 10 blocks before the claim would lie less than the depth below the lock height, `htlc.BulkBlocks`, and past the lock height. A default producer takes a spend at that rate outside the standard lane. To hold such a claim out, a sender has to fill the other 700,000 virtual bytes of each block at the bulk rate or above, about 7,000 SOQ a block. At no rate the claim and its child pay at most the contract amount together. A payee whose claim is never mined loses that amount, so the cap never costs more than the loss. A raise that would pay more pays the amount, or refuses with `htlc.ErrRaiseCap` when the node asks more of the child it replaces. A small contract can't reach the bulk rate that way: at it the largest claim alone pays 16.76 SOQ. Give the rate with `Raising.FeeRate` and `Raising.Bulk`, or `-fee-rate` and `-bulk`, to pay more than the contract; a rate you give isn't capped. `soq-htlc raise` takes the amount, the depth and the value lines from the claim's record, since the depth decides when the bulk rate starts, and refuses a terms flag that differs from them. Raise once a block while the claim waits. The node reads its estimate from its own mempool, so a raise at the estimate can find the claim already at it (`htlc.ErrRaised`).
+
+### Claim on the other chain, and raise it
+
+`otherchain.Redeem` claims a lock on Bitcoin, Litecoin or Dogecoin. The claim shows the secret. From the lock height on, the funder's refund is valid too. Bitcoin Core 32.1 then takes a refund that pays more in place of a waiting claim. The funder holds the secret and can claim your other lock as well. So your claim has to be in a block before the lock height.
+
+`Redeem` keeps a margin. It refuses when the tip leaves fewer blocks than the depth and the inclusion together. The inclusion is the blocks you allow the claim to get in. `Redeem` refuses one below `lockpair.MinInclusion`: 3 on Bitcoin, 6 on Litecoin and 10 on Dogecoin. That is the allowance the pair check counts.
+
+`otherchain.Raise` raises a claim that waits. Name the claim, or what the last `Raise` returned. Raise once a block while it waits, and before the lock height.
+
+| Chain | A waiting claim at the node | What `Raise` sends |
+|---|---|---|
+| Bitcoin Core 32.1 | A spend that pays more takes its place, signal or not | The claim signed again at the higher rate |
+| Litecoin Core 0.21.5.8 | No spend replaces it | A child that spends the claim's output |
+| Dogecoin Core 1.14.9 | Only a spend that signals is replaced, and a claim doesn't signal | A child that spends the claim's output |
+
+On Bitcoin the new claim pays at least the fees it replaces and the node's incremental rate for its size. It replaces every form of the old claim. On Litecoin and Dogecoin the child pays the rate for the claim, the earlier children and itself together. A producer of either chain takes them as a package. The next `Raise` spends the last child. The nodes hold 25 transactions in such a chain.
+
+The child is signed with the claim key. On Litecoin and Dogecoin `Redeem` therefore refuses a destination other than that key's key-hash script, with `otherchain.ErrDestination`.
+
+Anyone who relays a claim can re-encode one byte of it, the branch selector. The fee stays the same and the identifier changes. A producer that holds such a copy can't take a child of yours. On Litecoin and Dogecoin your defence is a rate that gets the claim in within its inclusion. Pay that rate the first time.
+
+`otherchain.Refund` on Bitcoin asks the node which spend of the output waits. When it's a claim, `Refund` refuses with `otherchain.ErrClaimWaiting` and sends nothing. The secret is public then. Read it with `otherchain.ExtractSecret` and claim the other lock. A waiting refund of yours is still replaced by the next `Refund`. On Litecoin and Dogecoin the node itself refuses a refund over a waiting claim. On Bitcoin `Refund` needs Bitcoin Core 24.0 or later, for `gettxspendingprevout`.
 
 ### Keep a record of each transaction
 

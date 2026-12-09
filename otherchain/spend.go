@@ -55,6 +55,11 @@ type Lock struct {
 	Contract Contract
 	OutPoint OutPoint
 	Value    int64
+	// Tip is the node's tip when Audit read the output, or when Initiate or
+	// Participate funded it. A spend does not read it. For the pair check of
+	// a swap that starts on this chain, pass it as lockpair.Lock.Tip with
+	// the time Audit returned.
+	Tip int64
 }
 
 // BuildClaim returns the claim of l, signed by k: version 2, lock time 0, the
@@ -80,7 +85,8 @@ type Lock struct {
 // 1.14.9 replaces only a spend that signals, and Litecoin Core 0.21.5.8
 // replaces no spend, so on those two chains a claim that waits is not
 // raised by sending it again at a higher rate, only by a spend of its
-// output. Bitcoin Core 32.1 replaces it all the same.
+// output; Raise sends one. Bitcoin Core 32.1 replaces it all the same, so
+// Raise signs it again there.
 func BuildClaim(p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (*Tx, error) {
 	if sha256.Sum256(secret[:]) != l.Contract.SecretHash {
 		return nil, errors.New("otherchain: the secret does not hash to the contract's secret hash")

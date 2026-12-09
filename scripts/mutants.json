@@ -4543,17 +4543,17 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemRefusesInsideTheLockMargin",
-      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
-      "replace": "if inclusion < 0 || inclusion > math.MaxInt64-depth {",
-      "why": "An inclusion of 0 assumes the claim is mined in the block the tip already is."
+      "find": "if inclusion < least || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < least-1 || inclusion > math.MaxInt64-depth {",
+      "why": "An inclusion below the chain's floor is less than the allowance the pair check of the swap counts for the claim."
     },
     {
       "id": "otherchain-redeem-inclusion-overflows",
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemRefusesInsideTheLockMargin",
-      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
-      "replace": "if inclusion < 1 || inclusion > math.MaxInt64 {",
+      "find": "if inclusion < least || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < least || inclusion > math.MaxInt64 {",
       "why": "A sum that leaves int64 turns negative and every margin passes."
     },
     {
@@ -4759,8 +4759,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemRefusesInsideTheLockMargin",
-      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
-      "replace": "if inclusion < 1 || inclusion >= math.MaxInt64-depth {",
+      "find": "if inclusion < least || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < least || inclusion >= math.MaxInt64-depth {",
       "why": "The largest inclusion whose sum with MinDepth int64 holds is refused before the node, unlike htlc.Claim's bound."
     },
     {
@@ -5833,6 +5833,78 @@
       "find": "\tif errors.Is(err, lockpair.ErrPair) {",
       "replace": "\tif false {",
       "why": "A funding the second check held back is reported as an unknown outcome, and the caller is told to send the recorded bytes of a lock that ends too late."
+    },
+    {
+      "id": "otherchain-refund-over-a-waiting-claim",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundOnBitcoinSendsNothingOverAWaitingClaim",
+      "find": "\tif p.chain == Bitcoin {\n\t\tif err := claimWaiting(ctx, n, l); err != nil {",
+      "replace": "\tif false {\n\t\tif err := claimWaiting(ctx, n, l); err != nil {",
+      "why": "On Bitcoin the refund replaces a claim that waits at the lock height, and the funder, who holds the secret, keeps both legs."
+    },
+    {
+      "id": "otherchain-redeem-any-destination-off-bitcoin",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemDestinationAndInclusionFloor",
+      "find": "if p.chain != Bitcoin && !bytes.Equal(payTo, keyHashScript(k.KeyHash())) {",
+      "replace": "if false && !bytes.Equal(payTo, keyHashScript(k.KeyHash())) {",
+      "why": "On Litecoin and Dogecoin a claim to another script cannot take the child that raises it."
+    },
+    {
+      "id": "otherchain-raise-not-waiting-read-as-an-error",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseReplacesAWaitingClaimOnBitcoin",
+      "find": "if errors.As(err, &rpcErr) && rpcErr.Code == rpc.CodeInvalidAddressOrKey {",
+      "replace": "if errors.As(err, &rpcErr) && rpcErr.Code == rpc.CodeInWarmup {",
+      "why": "A claim the mempool no longer holds is reported as a failure of the node, not as nothing to raise."
+    },
+    {
+      "id": "otherchain-raise-replacement-without-the-increment",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseReplacesAWaitingClaimOnBitcoin",
+      "find": "least := paid + max((incremental*priced+999)/1000, 1)",
+      "replace": "least := paid + max((incremental*0+999)/1000, 1)",
+      "why": "A replacement that does not pay the node's incremental rate for its size is refused, and the claim keeps waiting."
+    },
+    {
+      "id": "otherchain-raise-child-pays-for-itself-only",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseSendsAChildOnLitecoinAndDogecoin",
+      "find": "fee := max((size*feePerKB+999)/1000-paid, (own*feePerKB+999)/1000)",
+      "replace": "fee := (own*feePerKB+999)/1000",
+      "why": "A child that pays the rate for its own size alone leaves the claim and child below the rate as a package."
+    },
+    {
+      "id": "otherchain-raise-at-a-rate-already-paid",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseSendsAChildOnLitecoinAndDogecoin",
+      "find": "if paid >= ((size-own)*feePerKB+999)/1000 {",
+      "replace": "if false {",
+      "why": "A child is sent and paid for when the waiting chain already pays the rate."
+    },
+    {
+      "id": "otherchain-raise-child-to-any-script",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseSendsAChildOnLitecoinAndDogecoin",
+      "find": "if !bytes.Equal(chain[0].Outputs[0].Script, script) || !bytes.Equal(last.Outputs[0].Script, script) {",
+      "replace": "if !bytes.Equal(chain[0].Outputs[0].Script, chain[0].Outputs[0].Script) {",
+      "why": "The key signs a child of an output it cannot spend, and the node refuses it after the caller was told it was sent."
+    },
+    {
+      "id": "lockpair-min-inclusion-off-by-one",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestMinInclusionIsTheFloorCheckTakes",
+      "find": "\t\treturn r.incl\n\t}\n\treturn math.MaxInt64",
+      "replace": "\t\treturn r.incl - 1\n\t}\n\treturn math.MaxInt64",
+      "why": "Redeem would accept an inclusion the pair check refuses, so the claim deadline would count fewer blocks than the pair."
     }
   ]
 }

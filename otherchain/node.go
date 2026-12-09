@@ -191,12 +191,13 @@ func fund(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHa
 			return Lock{}, fmt.Errorf("%w, at the second check after the wallet signed; nothing was sent", err)
 		}
 	}
-	l := Lock{Contract: c, OutPoint: OutPoint{TxID: idOf(legacy), Index: uint32(vout)}, Value: amount}
+	l := Lock{Contract: c, OutPoint: OutPoint{TxID: idOf(legacy), Index: uint32(vout)}, Value: amount, Tip: tip.height}
 	return l, broadcast(ctx, n, l.OutPoint.TxID, signed.Hex)
 }
 
 // Audit reads the output at from the node (gettxout, the mempool included)
-// and returns the Lock it funds when it pays to want's pay-to-script-hash
+// and returns the Lock it funds, with the tip it was read at, when it pays to
+// want's pay-to-script-hash
 // output, holds at least amount base units, has at least MinDepth
 // confirmations, and the tip leaves at least blocksToLock blocks before the
 // lock height. It first refuses a node of another chain or network than p
@@ -259,7 +260,7 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	if out.Confirmations < MinDepth(p.chain) {
 		return Lock{}, 0, fmt.Errorf("%w: %d confirmations of %d", ErrShallow, out.Confirmations, MinDepth(p.chain))
 	}
-	return Lock{Contract: want, OutPoint: at, Value: value}, tip.height, nil
+	return Lock{Contract: want, OutPoint: at, Value: value, Tip: tip.height}, tip.height, nil
 }
 
 // Redeem audits l's output again, then builds the claim with BuildClaim on
@@ -272,22 +273,27 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 // Audit refuses for l's contract and value, and refuses with
 // ErrLockTooNear when the tip leaves fewer than MinDepth + inclusion blocks
 // before the lock height. inclusion is the number of blocks allowed for the
-// claim to get into a block, at least 1; the claim then lies at least
-// MinDepth deep when the refund becomes valid. An inclusion below 1, or whose
-// sum with MinDepth leaves int64, is refused with the same error before the
-// node is asked.
+// claim to get into a block, at least lockpair.MinInclusion for the chain (3
+// on Bitcoin, 6 on Litecoin, 10 on Dogecoin), the allowance the pair check
+// of the swap counts; the claim then lies at least MinDepth deep when the
+// refund becomes valid. A smaller inclusion, or one whose sum with MinDepth
+// leaves int64, is refused with the same error before the node is asked.
 //
 // inclusion counts on feePerKB getting the claim into a block. On Dogecoin
-// that is at least 1,000,000 base units per 1,000 bytes, and on Dogecoin and
-// Litecoin a claim that waits cannot be raised by sending it again; see
-// BuildClaim.
+// that is at least 1,000,000 base units per 1,000 bytes. A claim that waits
+// is raised with Raise, before the lock height: from it on, the funder's
+// refund is valid, and on Bitcoin it can take the claim's place. On Litecoin
+// and Dogecoin Raise spends the claim's output, so Redeem refuses there,
+// after signing and before sending, a payTo other than k's key-hash script
+// (ErrDestination).
 func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB, inclusion int64) (string, error) {
 	if _, ok := legs[p.chain]; !ok {
 		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
 	}
 	depth := MinDepth(p.chain)
-	if inclusion < 1 || inclusion > math.MaxInt64-depth {
-		return "", fmt.Errorf("%w: inclusion of %d blocks, want 1 or more and a sum with the depth that int64 holds", ErrLockTooNear, inclusion)
+	least := lockpair.MinInclusion(lockpair.Chain(p.chain))
+	if inclusion < least || inclusion > math.MaxInt64-depth {
+		return "", fmt.Errorf("%w: inclusion of %d blocks, want %d or more and a sum with the depth that int64 holds", ErrLockTooNear, inclusion, least)
 	}
 	funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint)
 	if err != nil {
@@ -299,6 +305,9 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 	tx, err := BuildClaim(p, funded, secret, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
+	}
+	if p.chain != Bitcoin && !bytes.Equal(payTo, keyHashScript(k.KeyHash())) {
+		return "", fmt.Errorf("%w: on %s only a claim to it can be raised", ErrDestination, p.chain)
 	}
 	return send(ctx, n, tx)
 }
@@ -313,11 +322,18 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 // in a block and with ErrShallow a funding not yet confirmed, and builds on
 // the value the node holds, not on l.Value.
 //
-// A spend of the output that waits in the mempool does not stop Refund. A
-// refund signals replacement (BIP 125), so a refund that waits at too low a
+// A refund signals replacement (BIP 125), so a refund that waits at too low a
 // rate is raised by a second Refund at a higher rate: Bitcoin Core 32.1 and
 // Dogecoin Core 1.14.9 take the second in place of the first. Litecoin Core
 // 0.21.5.8 replaces no spend and refuses the second while the first waits.
+//
+// Bitcoin Core 32.1 would also take a refund in place of a waiting claim,
+// whose secret is then public. On Bitcoin, Refund asks the node which spend
+// of the output waits (gettxspendingprevout, Bitcoin Core 24.0 and later) and
+// refuses with ErrClaimWaiting, sending nothing, when it is a claim: read the
+// secret from that claim with ExtractSecret and claim the other lock. On
+// Litecoin and Dogecoin the node refuses such a refund itself, since a claim
+// does not signal.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
 	if l.Contract.LockUnit != Height {
 		return "", ErrNotHeight
@@ -344,6 +360,11 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 	if err != nil {
 		return "", err
 	}
+	if p.chain == Bitcoin {
+		if err := claimWaiting(ctx, n, l); err != nil {
+			return "", err
+		}
+	}
 	value, err := baseUnits(out.Value)
 	if err != nil {
 		return "", err
@@ -354,6 +375,42 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 		return "", err
 	}
 	return send(ctx, n, tx)
+}
+
+// claimWaiting asks a Bitcoin node which transaction of its mempool spends
+// l's output (gettxspendingprevout, Bitcoin Core 24.0 and later) and refuses
+// with ErrClaimWaiting when that spend carries the secret.
+func claimWaiting(ctx context.Context, n Node, l Lock) error {
+	var spends []struct {
+		SpendingTxID string `json:"spendingtxid"`
+	}
+	at := []map[string]interface{}{{"txid": l.OutPoint.TxID, "vout": l.OutPoint.Index}}
+	if err := call(ctx, n, &spends, "gettxspendingprevout", at); err != nil {
+		return err
+	}
+	if len(spends) != 1 {
+		return fmt.Errorf("otherchain: the node gave %d answers to gettxspendingprevout for one output", len(spends))
+	}
+	id := spends[0].SpendingTxID
+	if id == "" {
+		return nil
+	}
+	var raw string
+	if err := call(ctx, n, &raw, "getrawtransaction", id); err != nil {
+		return err
+	}
+	tx, err := parseHex(raw)
+	if err != nil {
+		return err
+	}
+	for _, in := range tx.Inputs {
+		if strings.EqualFold(in.Prev.TxID, l.OutPoint.TxID) && in.Prev.Index == l.OutPoint.Index {
+			if _, err := SecretFromScriptSig(in.ScriptSig, l.Contract.SecretHash); err == nil {
+				return fmt.Errorf("%w: %s", ErrClaimWaiting, id)
+			}
+		}
+	}
+	return nil
 }
 
 // ExtractSecret reads the transaction spendTxID from the node

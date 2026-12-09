@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
 	"github.com/soqucoin-labs/soqucoin-sdk/otherchain"
 	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 )
@@ -291,6 +292,12 @@ func highS(t *testing.T, tx *otherchain.Tx) *otherchain.Tx {
 	return &out
 }
 
+// inclusion is the fewest blocks Redeem allows a claim on chain to get into
+// a block: lockpair's floor for the chain.
+func inclusion(chain otherchain.Chain) int64 {
+	return lockpair.MinInclusion(lockpair.Chain(chain))
+}
+
 func payTo(t *testing.T, k otherchain.Key) []byte {
 	t.Helper()
 	h := k.KeyHash()
@@ -315,7 +322,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 	// The initiator's lock, claimed in the end; every attack on the claim
 	// branch is sent against it first. It leaves room to claim after the
 	// audit: MinDepth + 10 blocks, against the MinDepth + 1 Redeem keeps.
-	lockAt := uint32(r.height() + 2*depth + 10)
+	lockAt := uint32(r.height() + 2*depth + 20)
 	secret := otherchain.NewSecret()
 	lock, err := otherchain.Initiate(ctx, r.rpc, r.p, secret, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt)
 	if err != nil {
@@ -414,7 +421,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 	})
 
 	t.Run("the claim, then the secret from it", func(t *testing.T) {
-		txid, err := otherchain.Redeem(ctx, r.rpc, r.p, audited, secret, claimKey, payTo(t, claimKey), feePerKB, 1)
+		txid, err := otherchain.Redeem(ctx, r.rpc, r.p, audited, secret, claimKey, payTo(t, claimKey), feePerKB, inclusion(chain))
 		if err != nil {
 			t.Fatalf("redeem: %v", err)
 		}
@@ -456,7 +463,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		if err != nil {
 			t.Fatalf("audit: %v", err)
 		}
-		if _, err := otherchain.Redeem(ctx, r.rpc, r.p, l, s, claimKey, payTo(t, claimKey), feePerKB, 1); !errors.Is(err, otherchain.ErrLockTooNear) {
+		if _, err := otherchain.Redeem(ctx, r.rpc, r.p, l, s, claimKey, payTo(t, claimKey), feePerKB, inclusion(chain)); !errors.Is(err, otherchain.ErrLockTooNear) {
 			t.Fatalf("a claim %d blocks before the lock height: got %v, want ErrLockTooNear", int64(mine)-r.height(), err)
 		}
 		if _, err := otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint, 1); err != nil {

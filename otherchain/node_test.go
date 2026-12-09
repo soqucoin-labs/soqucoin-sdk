@@ -99,7 +99,7 @@ func TestParticipateFundsTheContractAndReadsItsPosition(t *testing.T) {
 			t.Fatalf("%s: %v", chain, err)
 		}
 		sent, _ := echoID(n.params["sendrawtransaction"])
-		want := Lock{Contract: c, OutPoint: OutPoint{TxID: sent.(string), Index: 1}, Value: 250_000_000}
+		want := Lock{Contract: c, OutPoint: OutPoint{TxID: sent.(string), Index: 1}, Value: 250_000_000, Tip: 100}
 		if l != want {
 			t.Fatalf("%s: %+v, want %+v", chain, l, want)
 		}
@@ -226,7 +226,7 @@ func TestAuditAcceptsTheAgreedContractAtDepth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l != (Lock{Contract: f.lock.Contract, OutPoint: f.lock.OutPoint, Value: 100_000_001}) {
+	if l != (Lock{Contract: f.lock.Contract, OutPoint: f.lock.OutPoint, Value: 100_000_001, Tip: 100}) {
 		t.Fatalf("%+v", l)
 	}
 	p := n.params["gettxout"]
@@ -327,7 +327,7 @@ func TestRedeemSendsBuildClaim(t *testing.T) {
 		"gettxout":           txout(t, f, 12, "1.0", nil),
 		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return echoID(p) },
 	}}, regtestAt(f, 100))
-	if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 1); err != nil {
+	if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 6); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
@@ -335,7 +335,7 @@ func TestRedeemSendsBuildClaim(t *testing.T) {
 		t.Fatal("the claim sent is not BuildClaim's")
 	}
 	sent = ""
-	if _, err := Redeem(context.Background(), n, f.p, f.lock, [32]byte{}, f.claim, f.payTo, testRate, 1); err == nil || sent != "" {
+	if _, err := Redeem(context.Background(), n, f.p, f.lock, [32]byte{}, f.claim, f.payTo, testRate, 6); err == nil || sent != "" {
 		t.Fatal("a claim with a wrong secret was sent")
 	}
 }
@@ -413,7 +413,7 @@ func TestSendsKeepTheIdentifierOnAnError(t *testing.T) {
 		}
 		n.answers["sendrawtransaction"] = answer
 		n.answers["gettxout"] = txout(t, f, 6, "1.0", nil)
-		id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 1)
+		id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 3)
 		claim, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
 		if wantID, _ := claim.ID(); err == nil || id != wantID {
 			t.Errorf("claim, %s: %s, %v", name, id, err)

@@ -1,0 +1,319 @@
+package otherchain
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
+)
+
+// Errors of Raise, Redeem and Refund.
+var (
+	// ErrNotWaiting reports a transaction to raise that the node's mempool
+	// does not hold. Nothing was sent.
+	ErrNotWaiting = errors.New("otherchain: the node's mempool does not hold the transaction to raise")
+	// ErrRaised reports a waiting claim, with any child, that already pays
+	// the rate asked. Nothing was sent.
+	ErrRaised = errors.New("otherchain: the waiting transactions already pay the rate")
+	// ErrDescendants reports a transaction to raise with a transaction below
+	// it in the mempool, or one that is not a claim Redeem built or a child
+	// Raise built. Raise the newest; nothing was sent.
+	ErrDescendants = errors.New("otherchain: the transaction to raise is not the newest of the claim's")
+	// ErrDestination reports, on Litecoin and Dogecoin, a claim that does not
+	// pay the claim key's key-hash script: the child that raises it spends
+	// that output, and the package signs it with that key.
+	ErrDestination = errors.New("otherchain: the claim does not pay the claim key's key-hash script")
+	// ErrClaimWaiting reports, to Refund on Bitcoin, a claim of the output
+	// that waits in the node's mempool. Its secret is public: read it with
+	// ExtractSecret and claim the other lock. Nothing was sent.
+	ErrClaimWaiting = errors.New("otherchain: a claim of the output waits in the mempool")
+)
+
+// maxChain is the most transactions Raise counts from a claim to the child
+// it sends, the claim and the new child included: the ancestor limit of the
+// three nodes' defaults (Bitcoin Core v32.1 src/policy/policy.h,
+// DEFAULT_ANCESTOR_LIMIT; Litecoin Core v0.21.5.8 src/validation.h line 58;
+// Dogecoin Core v1.14.9 src/validation.h line 74).
+const maxChain = 25
+
+// Raise raises the fee of a claim of l that waits in the node's mempool,
+// sending a transaction that pays feePerKB for each 1,000 bytes, and returns
+// its identifier, also with an error from the node, as Redeem does.
+//
+// waiting names the newest transaction of the claim: the claim Redeem sent,
+// or what the last Raise returned. Before anything is signed Raise refuses a
+// node of another chain or not synchronised; an output a block already spends
+// (ErrSpent); a waiting transaction the mempool does not hold (ErrNotWaiting);
+// one with a transaction below it in the mempool, or not a claim of l and the
+// children Raise builds (ErrDescendants); and a claim that already pays the
+// rate (ErrRaised). A claim in a mempool has shown its secret, so Raise has
+// no margin: it raises at the lock height and past it.
+//
+// On Bitcoin the claim is signed again at the rate, to the same destination:
+// Bitcoin Core 32.1 replaces a waiting spend with one that pays the fees it
+// replaces and the node's incremental rate for its own size
+// (getmempoolinfo's incrementalrelayfee), and Raise pays at least that. The
+// new claim replaces every form of the old, a re-encoded one too. waiting is
+// the claim itself; Raise does not send a child on Bitcoin.
+//
+// Litecoin Core 0.21.5.8 replaces no spend, and Dogecoin Core 1.14.9 none
+// that does not signal, which a claim does not. On those chains Raise sends a
+// child: a spend of waiting's one output, signed by k, to the same script,
+// which pays feePerKB for the size of the claim, the children before it and
+// itself together, less what they pay, and at least feePerKB for its own
+// size. A block producer of either chain takes the chain by its rate as a
+// package. Each raise spends the last; the nodes take 25 transactions in such
+// a chain. The child is refused when its output would fall below the chain's
+// floor (5,460 base units on Litecoin, 1,000,000 on Dogecoin). The claim must
+// pay k's key-hash script (ErrDestination), which Redeem requires on those
+// chains.
+//
+// Anyone who relays a claim can re-encode the selector in its signature
+// script, which changes its identifier and not its fee. A block producer that
+// holds such a copy cannot take a child of the original. On Litecoin and
+// Dogecoin the defence is a claim rate that gets it into a block within its
+// inclusion.
+func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key, feePerKB int64) (string, error) {
+	rule, ok := legs[p.chain]
+	if !ok {
+		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
+	}
+	if l.Contract.LockUnit != Height {
+		return "", ErrNotHeight
+	}
+	if feePerKB <= 0 {
+		return "", fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is not positive", feePerKB)
+	}
+	if _, err := txidBytes(waiting); err != nil {
+		return "", err
+	}
+	script, err := l.Contract.OutputScript(p, P2SH)
+	if err != nil {
+		return "", err
+	}
+	tip, err := checkNode(ctx, n, p)
+	if err != nil {
+		return "", err
+	}
+	out, err := unspent(ctx, n, l.OutPoint, script, tip, false)
+	if err != nil {
+		return "", err
+	}
+	if l.Value, err = baseUnits(out.Value); err != nil {
+		return "", err
+	}
+	if err := newest(ctx, n, waiting); err != nil {
+		return "", err
+	}
+	chain, sizes, fees, err := ancestry(ctx, n, l, waiting)
+	if err != nil {
+		return "", err
+	}
+	if p.chain == Bitcoin {
+		if len(chain) != 1 {
+			return "", fmt.Errorf("%w: on Bitcoin Raise replaces the claim itself, and %s is a child of it", ErrDescendants, waiting)
+		}
+		return replaceClaim(ctx, n, p, l, chain[0], sizes[0], fees[0], k, feePerKB)
+	}
+	return sendChild(ctx, n, rule, chain, sizes, fees, k, feePerKB)
+}
+
+// newest refuses a transaction the node's mempool does not hold
+// (ErrNotWaiting) and one with a transaction below it there (ErrDescendants).
+func newest(ctx context.Context, n Node, id string) error {
+	var below []string
+	err := call(ctx, n, &below, "getmempooldescendants", id)
+	var rpcErr *rpc.Error
+	if errors.As(err, &rpcErr) && rpcErr.Code == rpc.CodeInvalidAddressOrKey {
+		return fmt.Errorf("%w: %s", ErrNotWaiting, id)
+	}
+	if err != nil {
+		return err
+	}
+	if len(below) != 0 {
+		return fmt.Errorf("%w: %d transactions below %s", ErrDescendants, len(below), id)
+	}
+	return nil
+}
+
+// ancestry reads waiting and the transactions above it from the node
+// (getrawtransaction, which finds a transaction of the mempool without an
+// index) up to the claim of l, and returns them from the claim down with the
+// size and the fee of each. Each is to have one input and one output and be
+// in the legacy form; the first spends l's output with the claim branch and
+// each other spends the output of the one above. l.Value is the output's
+// value as the node holds it.
+func ancestry(ctx context.Context, n Node, l Lock, waiting string) ([]*Tx, []int64, []int64, error) {
+	var chain []*Tx
+	var sizes []int64
+	for id := waiting; ; {
+		if len(chain) == maxChain-1 {
+			return nil, nil, nil, fmt.Errorf("%w: %d transactions above %s and no claim of the contract", ErrDescendants, len(chain), waiting)
+		}
+		var raw string
+		if err := call(ctx, n, &raw, "getrawtransaction", id); err != nil {
+			return nil, nil, nil, err
+		}
+		tx, err := parseHex(raw)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		legacy, err := tx.Bytes()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if !strings.EqualFold(hex.EncodeToString(legacy), raw) || !strings.EqualFold(idOf(legacy), id) {
+			return nil, nil, nil, fmt.Errorf("otherchain: the node gave another transaction, or one with witness data, for %s", id)
+		}
+		if len(tx.Inputs) != 1 || len(tx.Outputs) != 1 {
+			return nil, nil, nil, fmt.Errorf("%w: %s has %d inputs and %d outputs", ErrDescendants, id, len(tx.Inputs), len(tx.Outputs))
+		}
+		chain = append([]*Tx{tx}, chain...)
+		sizes = append([]int64{int64(len(legacy))}, sizes...)
+		prev := tx.Inputs[0].Prev
+		if prev.Index == l.OutPoint.Index && strings.EqualFold(prev.TxID, l.OutPoint.TxID) {
+			if _, err := SecretFromScriptSig(tx.Inputs[0].ScriptSig, l.Contract.SecretHash); err != nil {
+				return nil, nil, nil, fmt.Errorf("%w: %s spends the contract without its secret: %v", ErrDescendants, id, err)
+			}
+			break
+		}
+		if prev.Index != 0 {
+			return nil, nil, nil, fmt.Errorf("%w: %s spends output %d of %s", ErrDescendants, id, prev.Index, prev.TxID)
+		}
+		id = prev.TxID
+	}
+	fees := make([]int64, len(chain))
+	in := l.Value
+	for i, tx := range chain {
+		if tx.Outputs[0].Value < 0 || tx.Outputs[0].Value > in {
+			return nil, nil, nil, fmt.Errorf("otherchain: transaction %d of the claim pays %d out of %d", i, tx.Outputs[0].Value, in)
+		}
+		fees[i] = in - tx.Outputs[0].Value
+		in = tx.Outputs[0].Value
+	}
+	return chain, sizes, fees, nil
+}
+
+// replaceClaim signs the claim of l again to claim's destination, at
+// feePerKB and at least at what the node takes as its replacement.
+func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size, paid int64, k Key, feePerKB int64) (string, error) {
+	secret, err := SecretFromScriptSig(claim.Inputs[0].ScriptSig, l.Contract.SecretHash)
+	if err != nil {
+		return "", err
+	}
+	if size > 0 && feePerKB > (math.MaxInt64-999)/size {
+		return "", fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is too high", feePerKB)
+	}
+	if paid >= (size*feePerKB+999)/1000 {
+		return "", fmt.Errorf("%w: the claim pays %d for %d bytes, %d per 1,000 asked", ErrRaised, paid, size, feePerKB)
+	}
+	var info struct {
+		Incremental json.Number `json:"incrementalrelayfee"`
+	}
+	if err := call(ctx, n, &info, "getmempoolinfo"); err != nil {
+		return "", err
+	}
+	incremental, err := baseUnits(info.Incremental)
+	if err != nil {
+		return "", err
+	}
+	payTo := claim.Outputs[0].Script
+	// BuildClaim prices the size it measures with the longest signature.
+	priced, err := claimSize(l, secret, k, payTo)
+	if err != nil {
+		return "", err
+	}
+	if incremental > (math.MaxInt64-999)/priced || paid > (math.MaxInt64-priced)/1000 {
+		return "", fmt.Errorf("otherchain: the node's incremental rate of %d per 1,000 bytes is too high", incremental)
+	}
+	least := paid + max((incremental*priced+999)/1000, 1)
+	rate := max(feePerKB, (least*1000+priced-1)/priced)
+	tx, err := BuildClaim(p, l, secret, k, payTo, rate)
+	if err != nil {
+		return "", err
+	}
+	return send(ctx, n, tx)
+}
+
+// claimSize is the size BuildClaim measures a claim of l at, with a
+// signature of sigSlot bytes.
+func claimSize(l Lock, secret [32]byte, k Key, payTo []byte) (int64, error) {
+	contract, err := l.Contract.Script()
+	if err != nil {
+		return 0, err
+	}
+	if k.priv == nil {
+		return 0, errors.New("otherchain: the key did not come from NewKey")
+	}
+	tx := &Tx{
+		Version:  spendVersion,
+		Inputs:   []TxIn{{Prev: l.OutPoint, Sequence: claimSequence, ScriptSig: scriptSig(make([]byte, sigSlot), k.PublicKey(), append(pushData(secret[:]), op1), contract)}},
+		Outputs:  []TxOut{{Script: payTo}},
+		LockTime: 0,
+	}
+	raw, err := tx.Bytes()
+	return int64(len(raw)), err
+}
+
+// keyHashScript is the pay-to-key-hash output script of a key hash.
+func keyHashScript(h [20]byte) []byte {
+	return append(append([]byte{opDup, opHash160, 20}, h[:]...), opEqualVerify, opCheckSig)
+}
+
+// sendChild signs and sends the child that spends the last transaction of
+// chain, at feePerKB for the whole chain.
+func sendChild(ctx context.Context, n Node, rule leg, chain []*Tx, sizes, fees []int64, k Key, feePerKB int64) (string, error) {
+	if k.priv == nil {
+		return "", errors.New("otherchain: the key did not come from NewKey")
+	}
+	script := keyHashScript(k.KeyHash())
+	last := chain[len(chain)-1]
+	if !bytes.Equal(chain[0].Outputs[0].Script, script) || !bytes.Equal(last.Outputs[0].Script, script) {
+		return "", ErrDestination
+	}
+	parent, err := last.ID()
+	if err != nil {
+		return "", err
+	}
+	pub := k.PublicKey()
+	child := &Tx{
+		Version:  spendVersion,
+		Inputs:   []TxIn{{Prev: OutPoint{TxID: parent, Index: 0}, Sequence: claimSequence, ScriptSig: append(pushData(make([]byte, sigSlot)), pushData(pub)...)}},
+		Outputs:  []TxOut{{Script: script}},
+		LockTime: 0,
+	}
+	raw, err := child.Bytes()
+	if err != nil {
+		return "", err
+	}
+	own := int64(len(raw))
+	var size, paid int64 = own, 0
+	for i := range chain {
+		size += sizes[i]
+		paid += fees[i]
+	}
+	if feePerKB > (math.MaxInt64-999)/size {
+		return "", fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is too high", feePerKB)
+	}
+	if paid >= ((size-own)*feePerKB+999)/1000 {
+		return "", fmt.Errorf("%w: the claim and %d children pay %d for %d bytes, %d per 1,000 asked", ErrRaised, len(chain)-1, paid, size-own, feePerKB)
+	}
+	fee := max((size*feePerKB+999)/1000-paid, (own*feePerKB+999)/1000)
+	value := last.Outputs[0].Value
+	if value < fee || value-fee < rule.floor {
+		return "", fmt.Errorf("otherchain: a value of %d less a fee of %d is below the floor of %d", value, fee, rule.floor)
+	}
+	child.Outputs[0].Value = value - fee
+	digest, err := SignatureHash(child, 0, script)
+	if err != nil {
+		return "", err
+	}
+	child.Inputs[0].ScriptSig = append(pushData(k.Sign(digest)), pushData(pub)...)
+	return send(ctx, n, child)
+}

@@ -43,6 +43,10 @@ func onChain(n *fakeNode, s nodeState) *fakeNode {
 	if s.ibd != "" {
 		ibd = `,"initialblockdownload":` + s.ibd
 	}
+	// A Bitcoin node's mempool with no spend of the output; Refund asks it.
+	if _, ok := n.answers["gettxspendingprevout"]; !ok {
+		n.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{{}})
+	}
 	n.answers["getblockchaininfo"] = fixed(json.RawMessage(fmt.Sprintf(
 		`{"chain":%q,"blocks":%d,"headers":%d,"bestblockhash":%q%s}`, s.chain, s.blocks, s.headers, s.best, ibd)))
 	n.answers["getblockhash"] = func(p []interface{}) (interface{}, error) {
@@ -172,7 +176,7 @@ func TestEveryNodeCallChecksTheChainFirst(t *testing.T) {
 		},
 		"Audit": func(n Node) error { _, err := Audit(ctx, n, f.p, c, 1, f.lock.OutPoint, 1); return err },
 		"Redeem": func(n Node) error {
-			_, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 1)
+			_, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 10)
 			return err
 		},
 		"Refund": func(n Node) error {
@@ -199,7 +203,7 @@ func TestSpendsRefuseATimeLockBeforeAskingTheNode(t *testing.T) {
 	if _, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Refund: got %v, want the not-a-height refusal", err)
 	}
-	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 1); !errors.Is(err, ErrNotHeight) {
+	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 10); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Redeem: got %v, want the not-a-height refusal", err)
 	}
 	if len(n.calls) != 0 {
@@ -224,7 +228,7 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 	}
 	atDepth := txout(t, f, 6, "1.0", nil)
 
-	for _, inclusion := range []int64{1, 3} {
+	for _, inclusion := range []int64{3, 5} {
 		n, _, err := redeem(lock-6-inclusion+1, inclusion, atDepth)
 		if !errors.Is(err, ErrLockTooNear) || called(n, "sendrawtransaction") {
 			t.Errorf("inclusion %d, one block inside the margin: got %v after %v", inclusion, err, n.calls)
@@ -234,7 +238,7 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 			t.Errorf("inclusion %d, at the margin: got %q, %v", inclusion, id, err)
 		}
 	}
-	n, _, err := redeem(lock, 1, atDepth)
+	n, _, err := redeem(lock, 3, atDepth)
 	if !errors.Is(err, ErrLockTooNear) || called(n, "sendrawtransaction") {
 		t.Errorf("at the lock height: got %v after %v", err, n.calls)
 	}
@@ -247,13 +251,13 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 		"back in the mempool after a reorg": {txout(t, f, 0, "1.0", nil), ErrShallow},
 		"less than the lock's value":        {txout(t, f, 6, "0.99999999", nil), ErrAmount},
 	} {
-		n, _, err := redeem(100, 1, c.answer)
+		n, _, err := redeem(100, 3, c.answer)
 		if !errors.Is(err, c.want) || called(n, "sendrawtransaction") {
 			t.Errorf("%s: got %v after %v, want %v", name, err, n.calls, c.want)
 		}
 	}
 
-	for _, inclusion := range []int64{0, -1, math.MaxInt64 - 5, math.MaxInt64} {
+	for _, inclusion := range []int64{2, 0, -1, math.MaxInt64 - 5, math.MaxInt64} {
 		n, _, err := redeem(100, inclusion, atDepth)
 		if !errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
 			t.Errorf("inclusion %d: got %v after %v, want ErrLockTooNear before the node", inclusion, err, n.calls)
@@ -266,12 +270,12 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 		t.Errorf("inclusion MaxInt64 - MinDepth: got %v after %v, want ErrLockTooNear from the margin", err, n.calls)
 	}
 	n = onChain(&fakeNode{}, regtestAt(f, 100))
-	if _, err := Redeem(context.Background(), n, Params{}, f.lock, f.secret, f.claim, f.payTo, testRate, 1); err == nil || errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
+	if _, err := Redeem(context.Background(), n, Params{}, f.lock, f.secret, f.claim, f.payTo, testRate, 3); err == nil || errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
 		t.Errorf("zero Params: %v after %v", err, n.calls)
 	}
 
 	// The claim is built on the value the node holds.
-	n, _, err = redeem(100, 1, txout(t, f, 6, "1.00000700", nil))
+	n, _, err = redeem(100, 3, txout(t, f, 6, "1.00000700", nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,6 +40,7 @@ package lockpair
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -101,6 +102,19 @@ var rules = map[Chain]rule{
 	Bitcoin:  {spacing: 600, fast: ratio{3, 2}, slow: ratio{3, 2}, depth: 6, incl: 3},
 	Litecoin: {spacing: 150, fast: ratio{5, 4}, slow: ratio{3, 2}, depth: 12, incl: 6},
 	Dogecoin: {spacing: 60, fast: ratio{5, 4}, slow: ratio{3, 2}, depth: 60, incl: 10},
+}
+
+// MinInclusion returns the chain's inclusion floor: the fewest blocks Check
+// takes as a spend's allowance to get into a block, 10 on Soqucoin, 3 on
+// Bitcoin, 6 on Litecoin and 10 on Dogecoin. A claim of a participant's lock
+// is broadcast only while the tip leaves its depth and at least this many
+// blocks before the lock height. For a chain the package does not know no
+// allowance is enough.
+func MinInclusion(c Chain) int64 {
+	if r, ok := rules[c]; ok {
+		return r.incl
+	}
+	return math.MaxInt64
 }
 
 // limit bounds every height, tip, depth and inclusion. The time since tip_I
