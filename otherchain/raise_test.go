@@ -172,6 +172,26 @@ func TestRaiseReplacesAWaitingClaimOnBitcoin(t *testing.T) {
 		t.Fatalf("the replacement does not carry the secret: %v", err)
 	}
 
+	// A claim that pays a bare multisig script has 336 bytes. The node counts
+	// 21 signature operations in it and 20 bytes for each, 420
+	// (src/policy/policy.cpp at v32.1), and asks its increment for that size.
+	g := f
+	g.payTo = append(append([]byte{0x51, 33}, f.claim.PublicKey()...), 0x51, 0xae)
+	multi, err := BuildClaim(g.p, g.lock, g.secret, g.claim, g.payTo, testRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n = mempoolNode(t, g, lock, "1.0", nil, multi)
+	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, multi), g.claim, testRate*101/100); err != nil {
+		t.Fatal(err)
+	}
+	sent = sentTx(t, n)
+	raw, _ = sent.Bytes()
+	fee, paid = g.lock.Value-sent.Outputs[0].Value, g.lock.Value-multi.Outputs[0].Value
+	if len(raw) > 336 || fee < paid+420 || fee > paid+421 || !bytes.Equal(sent.Outputs[0].Script, g.payTo) {
+		t.Fatalf("the replacement of %d bytes pays %d over a claim paying %d, want the increment for the 420 bytes the node counts", len(raw), fee, paid)
+	}
+
 	for name, c := range map[string]struct {
 		node *fakeNode
 		rate int64

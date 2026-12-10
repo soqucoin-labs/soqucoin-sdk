@@ -3,6 +3,7 @@ package otherchain
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -72,8 +73,9 @@ const maxChain = 25
 // On Bitcoin the claim is signed again at the rate, to the same destination:
 // Bitcoin Core 32.1 replaces a waiting spend with one that pays the fees it
 // replaces and the node's incremental rate for its own size
-// (getmempoolinfo's incrementalrelayfee), and Raise pays at least that. The
-// new claim replaces every form of the old, a re-encoded one too. waiting is
+// (getmempoolinfo's incrementalrelayfee), and Raise pays at least that, for
+// the size the node counts the claim at (countedSize). The new claim
+// replaces every form of the old, a re-encoded one too. waiting is
 // the claim itself; Raise does not send a child on Bitcoin. Raise refuses a
 // node whose incremental rate is above 1,000,000 base units per 1,000 bytes,
 // and at a rate of zero, with ErrEstimate, a replacement the node takes only
@@ -258,7 +260,8 @@ func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size
 	if err != nil {
 		return "", err
 	}
-	step, err := increment(ctx, n, p, priced)
+	// The node asks its increment for the size it counts the claim at.
+	step, err := increment(ctx, n, p, countedSize(priced, payTo))
 	if err != nil {
 		return "", err
 	}
@@ -300,20 +303,22 @@ func increment(ctx context.Context, n Node, p Params, size int64) (int64, error)
 	return max((incremental*size+999)/1000, 1), nil
 }
 
-// replacementRate returns a rate, in base units per 1,000 bytes of a claim
-// priced at size bytes, at which the fee rules of Bitcoin Core take the claim
-// in place of the transaction id of its mempool and of every transaction
-// below it there (src/policy/rbf.cpp). Every version asks the fees of all
-// the claim replaces, which the entry of id gives as fees.descendant, and
-// the incremental rate for the claim's own size (PaysForRBF, increment).
+// replacementRate returns a rate, in base units per 1,000 bytes of the size
+// bytes the builder prices a claim at, at which the fee rules of Bitcoin Core
+// take the claim in place of the transaction id of its mempool and of every
+// transaction below it there (src/policy/rbf.cpp). The rules are met for
+// counted bytes, the size the node counts the claim at (countedSize). Every
+// version asks the fees of all the claim replaces, which the entry of id
+// gives as fees.descendant, and the incremental rate for the claim's own
+// size (PaysForRBF, increment).
 // Bitcoin Core 30.0 and earlier ask as well a rate above that of id alone,
 // its fees.modified over its size (PaysMoreThanConflicts). Versions before
 // 30.0 round both rates down to whole units per 1,000 bytes
 // (src/policy/feerate.cpp), so the claim pays one such unit above id's.
 //
 // 31.0 and later ask in that rule's place a feerate diagram that is higher
-// and nowhere lower (ImprovesFeerateDiagram). A claim at most 60 bytes
-// larger than id has that diagram once it meets the rules above. No
+// and nowhere lower (ImprovesFeerateDiagram). A claim counted at most 60
+// bytes larger than id has that diagram once it meets the rules above. No
 // transaction is smaller than 60 bytes, so id with any transaction below it
 // is at least the claim's size, and pays no more than the claim. The rate
 // returned is then the least that all of those rules take, with an increment
@@ -325,7 +330,7 @@ func increment(ctx context.Context, n Node, p Params, size int64) (int64, error)
 // The reasoning on the diagram takes every fee the node counts as zero or
 // more. An operator can set one below zero with prioritisetransaction, and
 // the node may then refuse the claim.
-func replacementRate(ctx context.Context, n Node, p Params, id string, size int64) (int64, error) {
+func replacementRate(ctx context.Context, n Node, p Params, id string, size, counted int64) (int64, error) {
 	var entry struct {
 		Weight int64 `json:"weight"`
 		Fees   struct {
@@ -351,24 +356,71 @@ func replacementRate(ctx context.Context, n Node, p Params, id string, size int6
 	if own > paid {
 		return 0, fmt.Errorf("otherchain: the node's entry for %s has a fee of %d, above its fees of %d with all below it", id, own, paid)
 	}
-	step, err := increment(ctx, n, p, size)
+	step, err := increment(ctx, n, p, counted)
 	if err != nil {
 		return 0, err
 	}
-	// The bound keeps 4,000*paid*size, and 1,000 times the fee below, in int64.
-	if paid > ((math.MaxInt64-size)/1000-step-1)/(4*size) {
+	// The bound keeps 4,000*paid*counted, and 1,000 times the fee below, in
+	// int64.
+	if paid > ((math.MaxInt64-counted)/1000-step-1)/(4*counted) {
 		return 0, fmt.Errorf("otherchain: the waiting spend's fees of %d are too high", paid)
 	}
 	// 240 is the weight of 60 bytes.
 	against := paid
-	if 4*size <= entry.Weight+240 {
+	if 4*counted <= entry.Weight+240 {
 		against = own
 	}
 	// 4,000*against/weight is that fee's rate over the size of id, rounded
 	// down as the node rounds it. The claim pays the fee of one unit more.
-	least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)
+	least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)
 	// The least rate at which the builder's fee, rounded up, is that fee or more.
 	return (least-1)*1000/size + 1, nil
+}
+
+// countedSize is the size at which a Bitcoin node's mempool counts a claim of
+// size bytes that pays payTo: its bytes, or 20 for each of its signature
+// operations when that is more (GetVirtualTransactionSize,
+// src/policy/policy.cpp, at the default -bytespersigop). The claim has the
+// contract's one operation and those of payTo (GetTransactionSigOpCost,
+// src/consensus/tx_verify.cpp).
+func countedSize(size int64, payTo []byte) int64 {
+	return max(size, 20*(1+sigOps(payTo)))
+}
+
+// sigOps counts the signature operations of an output script as Bitcoin Core
+// counts them towards a transaction's size (CScript::GetSigOpCount with
+// fAccurate false, src/script/script.cpp): 1 for OP_CHECKSIG and
+// OP_CHECKSIGVERIFY, 20 for OP_CHECKMULTISIG and OP_CHECKMULTISIGVERIFY, and
+// nothing in the data of a push or past a push that runs over the end.
+func sigOps(script []byte) int64 {
+	var n int64
+	for i := 0; i < len(script); {
+		op := script[i]
+		i++
+		switch {
+		case op == opCheckSig || op == opCheckSigVerify:
+			n++
+		case op == opCheckMultiSig || op == opCheckMultiSigVerify:
+			n += 20
+		case op >= 1 && op <= opPushData4:
+			size := uint64(op)
+			if op >= opPushData1 {
+				width := 1 << (op - opPushData1) // 1, 2 or 4 bytes of length
+				if len(script)-i < width {
+					return n
+				}
+				var length [4]byte
+				copy(length[:], script[i:i+width])
+				size = uint64(binary.LittleEndian.Uint32(length[:]))
+				i += width
+			}
+			if uint64(len(script)-i) < size {
+				return n
+			}
+			i += int(size)
+		}
+	}
+	return n
 }
 
 // claimSize is the size BuildClaim measures a claim of l at, with a

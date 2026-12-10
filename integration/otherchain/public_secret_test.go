@@ -84,10 +84,12 @@ func (c *caseRun) atLockHeight(r *regtest, short int64) ([32]byte, otherchain.Lo
 // the claim above the chain's ceiling is refused with ErrNoReplacement, and
 // replaced at the rate that refusal names. A refund with a child that pays
 // far more than it is replaced for the fees of the two and the node's
-// increment. A refund that carries the secret as its selector is replaced as
-// any other. Litecoin Core 0.21.5.8 and Dogecoin Core 1.14.9 keep a waiting
-// refund over a claim that pays more, so there RedeemPublicSecret refuses and
-// sends nothing.
+// increment. A claim to a bare multisig script, which the node counts at 420
+// bytes, replaces the refund at a fee for that size, and Raise adds the
+// increment for that size to such a claim. A refund that carries the secret
+// as its selector is replaced as any other. Litecoin Core 0.21.5.8 and
+// Dogecoin Core 1.14.9 keep a waiting refund over a claim that pays more, so
+// there RedeemPublicSecret refuses and sends nothing.
 func (c *caseRun) publicSecret(t *testing.T) {
 	r := c.r.on(t)
 	to := payTo(t, c.claimKey)
@@ -218,6 +220,54 @@ func (c *caseRun) publicSecret(t *testing.T) {
 		t.Fatalf("the claim pays %d over a refund and a child that paid 310,000", paid)
 	}
 	mined("over a refund with a child", id, s, l)
+
+	// The claim pays a bare multisig script, one key of one. Bitcoin Core
+	// counts 21 signature operations in it and 20 bytes for each, so it
+	// counts the claim at 420 bytes where it has fewer. The claim replaces a
+	// refund that pays 30,000 at a rate above the refund's for 420 bytes.
+	multi := append(append([]byte{0x51}, push(c.claimKey.PublicKey())...), 0x51, 0xae)
+	s, l = c.atLockHeight(r, 0)
+	refund = refundRaw(t, l, c.refundKey, []byte{0x00}, 30_000, payTo(t, c.refundKey))
+	if waiting, err = refund.ID(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.send(refund); err != nil {
+		t.Fatalf("the refund that pays 30,000: %v", err)
+	}
+	raw, err := refund.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err = otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, multi, c.rate)
+	if err != nil || r.inMempool(waiting) || !r.inMempool(id) {
+		t.Fatalf("RedeemPublicSecret to a multisig script over a waiting refund: %q, %v", id, err)
+	}
+	least := 30_000 * 420 / int64(len(raw))
+	paid := l.Value - r.paid(id, multi)
+	if paid <= least || paid > least+200 {
+		t.Fatalf("the claim to a multisig script pays %d over a refund of %d bytes that paid 30,000, want just above %d", paid, len(raw), least)
+	}
+	mined("to a multisig script over a waiting refund", id, s, l)
+
+	// A claim to that script at a low rate, with no refund waiting, raised
+	// by one unit of rate: the node's increment decides, 100 per 1,000 bytes
+	// for the 420 it counts.
+	s, l = c.atLockHeight(r, 1)
+	id, err = otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, multi, 2_000)
+	if err != nil || !r.inMempool(id) {
+		t.Fatalf("RedeemPublicSecret to a multisig script at a low rate: %q, %v", id, err)
+	}
+	paid = l.Value - r.paid(id, multi)
+	var claim string
+	r.unmarshal(r.call("getrawtransaction", id), &claim)
+	raised, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, id, c.claimKey, paid*2000/int64(len(claim))+1)
+	if err != nil || r.inMempool(id) || !r.inMempool(raised) {
+		t.Fatalf("Raise of the claim to a multisig script: %q, %v", raised, err)
+	}
+	if more := l.Value - r.paid(raised, multi) - paid; more < 42 || more > 43 {
+		t.Fatalf("the raised claim pays %d more than %d, want the increment for 420 bytes, 42", more, paid)
+	}
+	mined("to a multisig script, raised", raised, s, l)
 
 	// A secret of 31 zero bytes and 0x80 reads as false in a script, so a
 	// funder that drew it can push it as its refund's selector. The node

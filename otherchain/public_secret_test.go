@@ -168,6 +168,12 @@ func TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin(t *testing.T) {
 	// A claim of 1,000 bytes pays one base unit for each unit of its rate,
 	// so the node can ask the chain's ceiling of 1,000,000 to the unit.
 	long := append([]byte{0x6a}, make([]byte, 698)...)
+	// A bare multisig script, one key of one, ends in OP_CHECKMULTISIG. The
+	// node counts 20 signature operations for it and one for the contract,
+	// and a transaction at 20 bytes for each when it has fewer bytes
+	// (src/consensus/tx_verify.cpp and src/policy/policy.cpp at v32.1). The
+	// claim has 336 bytes and is counted at 420.
+	multi := append(append([]byte{0x51, 33}, f.claim.PublicKey()...), 0x51, 0xae)
 
 	for _, c := range []struct {
 		name        string
@@ -179,23 +185,28 @@ func TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin(t *testing.T) {
 		lifted      bool   // the claim pays what the node asks, above the rate
 		least       bool   // and that is the least fee the node's rules take
 		payTo       []byte // of the claim, when not the fixture's
+		size, ask   int64  // of the claim priced and of the node, when the case names them
+		counted     int64  // the size the node counts the claim at, when above its bytes
 	}{
-		{"the builder's refund at the lock height", lock, alone, 100, testRate, 0, true, true, nil},
-		{"past the lock height", lock + 20, alone, 100, testRate, 0, true, true, nil},
-		{"a child below the refund that pays the higher rate", lock, held{alone.size, alone.own, 200, 40_000}, 100, testRate, 0, true, true, nil},
-		{"a child below the refund that pays the lower rate", lock, held{alone.size, alone.own, 100_000, 50_000}, 100, testRate, 0, true, true, nil},
-		{"a refund of 300 bytes that pays 30,000, and a child of 200 that pays 280,000", lock, held{300, 30_000, 200, 280_000}, 100, testRate, 0, true, true, nil},
-		{"a refund whose rate the claim's ties once both are rounded down", lock, held{size: 289, own: 1_007}, 100, 1_000, 0, true, true, nil},
-		{"a refund of twice the claim's size", lock, held{size: 2 * short, own: alone.own}, 100, 1_000, 0, true, true, nil},
-		{"an incremental rate of 1,000", lock, held{size: 2 * short, own: alone.own}, 1_000, 1_000, 0, true, true, nil},
-		{"a rate above what the node asks", lock, alone, 100, 50 * testRate, 0, false, true, nil},
-		{"a rate of zero and an estimate below what the node asks", lock, alone, 100, 0, 2_000, true, true, nil},
-		{"a rate of zero and an estimate above it", lock, alone, 100, 0, 50_000, false, true, nil},
-		{"fees that the ceiling's rate pays", lock, held{size: 2 * short, own: short*1000 - (100*short+999)/1000}, 100, testRate, 0, true, true, nil},
-		{"a claim of 1,000 bytes that the node takes at the ceiling to the unit", lock, held{size: 2_000, own: 1_000_000 - 100}, 100, testRate, 0, true, true, long},
-		{"a claim 60 bytes larger than the refund, whose child of 60 bytes pays the fees", lock, held{short - 60, 1_000, 60, 200_000}, 100, testRate, 0, true, true, nil},
-		{"a claim 61 bytes larger than that refund", lock, held{short - 61, 1_000, 60, 200_000}, 100, testRate, 0, true, false, nil},
-		{"a refund alone, 61 bytes smaller than the claim", lock, held{size: short - 61, own: 30_000}, 100, testRate, 0, true, true, nil},
+		{"the builder's refund at the lock height", lock, alone, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"past the lock height", lock + 20, alone, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"a child below the refund that pays the higher rate", lock, held{alone.size, alone.own, 200, 40_000}, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"a child below the refund that pays the lower rate", lock, held{alone.size, alone.own, 100_000, 50_000}, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"a refund of 300 bytes that pays 30,000, and a child of 200 that pays 280,000", lock, held{300, 30_000, 200, 280_000}, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"a refund whose rate the claim's ties once both are rounded down", lock, held{size: 289, own: 1_007}, 100, 1_000, 0, true, true, nil, 0, 0, 0},
+		{"a refund of twice the claim's size", lock, held{size: 2 * short, own: alone.own}, 100, 1_000, 0, true, true, nil, 0, 0, 0},
+		{"an incremental rate of 1,000", lock, held{size: 2 * short, own: alone.own}, 1_000, 1_000, 0, true, true, nil, 0, 0, 0},
+		{"a rate above what the node asks", lock, alone, 100, 50 * testRate, 0, false, true, nil, 0, 0, 0},
+		{"a rate of zero and an estimate below what the node asks", lock, alone, 100, 0, 2_000, true, true, nil, 0, 0, 0},
+		{"a rate of zero and an estimate above it", lock, alone, 100, 0, 50_000, false, true, nil, 0, 0, 0},
+		{"fees that the ceiling's rate pays", lock, held{size: 2 * short, own: short*1000 - (100*short+999)/1000}, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"a claim of 1,000 bytes that the node takes at the ceiling to the unit", lock, held{size: 2_000, own: 1_000_000 - 100}, 100, testRate, 0, true, true, long, 1_000, 1_000_000, 0},
+		{"a claim 60 bytes larger than the refund, whose child of 60 bytes pays the fees", lock, held{short - 60, 1_000, 60, 200_000}, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"a claim 61 bytes larger than that refund", lock, held{short - 61, 1_000, 60, 200_000}, 100, testRate, 0, true, false, nil, 0, 0, 0},
+		{"a refund alone, 61 bytes smaller than the claim", lock, held{size: short - 61, own: 30_000}, 100, testRate, 0, true, true, nil, 0, 0, 0},
+		{"a claim to a multisig script over a refund of 290 bytes that pays 30,000", lock, held{size: 290, own: 30_000}, 100, testRate, 0, true, true, multi, 336, 0, 420},
+		{"that claim over a refund of 900 bytes, where the increment decides", lock, held{size: 900, own: 30_000}, 100, testRate, 0, true, true, multi, 336, 0, 420},
+		{"that claim over a refund of 300 bytes with a child of 60", lock, held{300, 1_000, 60, 200_000}, 100, testRate, 0, true, false, multi, 336, 0, 420},
 	} {
 		g := f
 		if c.payTo != nil {
@@ -224,12 +235,14 @@ func TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin(t *testing.T) {
 			t.Errorf("%s: the transaction sent is not the claim returned: %v", c.name, err)
 		}
 		paid, size := g.lock.Value-sent.Outputs[0].Value, int64(len(must(t, sent.Bytes)))
-		if !bitcoinTakes(paid, size, c.h, c.incremental) {
+		if !bitcoinTakes(paid, max(size, c.counted), c.h, c.incremental) {
 			t.Errorf("%s: the node keeps the refund: the claim pays %d for %d bytes over %+v", c.name, paid, size, c.h)
 		}
-		least := leastTaken(priced, c.h, c.incremental)
+		// The node's rules are for the size it counts; the builder's rate is
+		// for the bytes it prices.
+		least := leastTaken(max(priced, c.counted), c.h, c.incremental)
 		ask := rateFor(priced, least)
-		if (ask > rate) != c.lifted || (c.payTo != nil && (priced != 1_000 || ask != 1_000_000)) {
+		if (ask > rate) != c.lifted || (c.size != 0 && priced != c.size) || (c.ask != 0 && ask != c.ask) || c.counted > 0 && c.counted <= priced {
 			t.Fatalf("%s: a claim of %d bytes, the node asks %d and the rate is %d: the case is not the one named", c.name, priced, ask, rate)
 		}
 		if !c.least {
@@ -614,6 +627,60 @@ func TestClaimBranchReadsTheSelector(t *testing.T) {
 	} {
 		if got, err := claimBranch(script, contract); err == nil || got {
 			t.Errorf("%s: got %v, %v, want an error", name, got, err)
+		}
+	}
+}
+
+// The node counts a transaction at 20 bytes for each signature operation
+// when it has fewer bytes, and the operations of an output script without
+// running it: 1 for OP_CHECKSIG and OP_CHECKSIGVERIFY, 20 for
+// OP_CHECKMULTISIG and OP_CHECKMULTISIGVERIFY, nothing in the data of a push
+// and nothing past a push that runs over the end (CScript::GetSigOpCount,
+// src/script/script.cpp at v32.1). The claim has one more, the contract's.
+func TestCountedSizeCountsSignatureOperations(t *testing.T) {
+	key := make([]byte, 33)
+	hash := bytes.Repeat([]byte{0xac}, 20) // data that reads as OP_CHECKSIG
+	keyHash := append(append([]byte{0x76, 0xa9, 20}, hash...), 0x88, 0xac)
+	multi := append(append([]byte{0x51, 33}, key...), 0x51, 0xae)
+	for name, c := range map[string]struct {
+		script []byte
+		want   int64
+	}{
+		"an empty script":                         {nil, 0},
+		"a key-hash script":                       {keyHash, 1},
+		"a script-hash script":                    {append(append([]byte{0xa9, 20}, hash...), 0x87), 0},
+		"a witness key-hash program":              {append([]byte{0x00, 20}, hash...), 0},
+		"a key and OP_CHECKSIG":                   {append(append([]byte{33}, key...), 0xac), 1},
+		"one key of one":                          {multi, 20},
+		"two keys of three":                       {append(bytes.Repeat(append([]byte{33}, key...), 3), 0x53, 0xae), 20},
+		"both verify forms":                       {[]byte{0xad, 0xaf}, 21},
+		"each form twice":                         {[]byte{0xac, 0xac, 0xad, 0xad, 0xae, 0xae, 0xaf, 0xaf}, 84},
+		"a push of the two opcodes":               {[]byte{2, 0xac, 0xae}, 0},
+		"OP_PUSHDATA1 of them, then OP_CHECKSIG":  {[]byte{0x4c, 2, 0xac, 0xae, 0xac}, 1},
+		"OP_PUSHDATA2 of them, then OP_CHECKSIG":  {[]byte{0x4d, 2, 0, 0xae, 0xae, 0xac}, 1},
+		"OP_PUSHDATA4 of one, then OP_CHECKSIG":   {[]byte{0x4e, 1, 0, 0, 0, 0xae, 0xac}, 1},
+		"a push that runs over the end":           {[]byte{0xac, 5, 0xac}, 1},
+		"a length of one byte where two are read": {[]byte{0x4d, 0xac}, 0},
+		"a length above the script's":             {[]byte{0xac, 0x4e, 0xff, 0xff, 0xff, 0xff, 0xac}, 1},
+	} {
+		if got := sigOps(c.script); got != c.want {
+			t.Errorf("%s: %d signature operations, want %d", name, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		size  int64
+		payTo []byte
+		want  int64
+	}{
+		{324, keyHash, 324}, // two operations, 40 bytes
+		{39, keyHash, 40},
+		{336, multi, 420}, // 21 operations
+		{420, multi, 420},
+		{421, multi, 421},
+		{19, nil, 20}, // the contract's own
+	} {
+		if got := countedSize(c.size, c.payTo); got != c.want {
+			t.Errorf("a claim of %d bytes to %x is counted at %d, want %d", c.size, c.payTo, got, c.want)
 		}
 	}
 }

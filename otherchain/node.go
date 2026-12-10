@@ -410,7 +410,7 @@ func RedeemPublicSecret(ctx context.Context, n Node, p Params, l Lock, secret [3
 		if priced, err = claimSize(funded, secret, k, payTo); err != nil {
 			return "", err
 		}
-		if needed, err = replacementRate(ctx, n, p, waiting, priced); err != nil {
+		if needed, err = replacementRate(ctx, n, p, waiting, priced, countedSize(priced, payTo)); err != nil {
 			return "", err
 		}
 		// The claim pays that rate or more, so no rate given changes this.

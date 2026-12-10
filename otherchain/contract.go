@@ -56,6 +56,9 @@ const (
 	opSHA256              = 0xa8
 	opHash160             = 0xa9
 	opCheckSig            = 0xac
+	opCheckSigVerify      = 0xad
+	opCheckMultiSig       = 0xae
+	opCheckMultiSigVerify = 0xaf
 	opCheckLockTimeVerify = 0xb1
 )
 

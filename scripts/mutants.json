@@ -6303,6 +6303,15 @@
       "why": "An output that cannot pay the replacement's fee cannot pay a rate given at or above it either. The refusal is ErrNoReplacement at any rate, the error a caller tests for."
     },
     {
+      "id": "otherchain-redeem-public-secret-counted-as-its-bytes",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "replacementRate(ctx, n, p, waiting, priced, countedSize(priced, payTo))",
+      "replace": "replacementRate(ctx, n, p, waiting, priced, priced)",
+      "why": "Bitcoin Core counts a claim at 20 bytes for each signature operation when it has fewer bytes, and applies its replacement rules to that size."
+    },
+    {
       "id": "otherchain-replacement-rate-reads-the-own-fee",
       "file": "otherchain/raise.go",
       "package": "./otherchain",
@@ -6316,8 +6325,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
-      "replace": "least := max(step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
       "why": "The node asks at least the fees replaced and its increment (PaysForRBF). A claim smaller than the waiting spend can have the higher rate and still pay less."
     },
     {
@@ -6325,8 +6334,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
-      "replace": "least := max(paid+step, ((0*against/entry.Weight+1)*size+999)/1000)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((0*against/entry.Weight+1)*counted+999)/1000)",
       "why": "A claim larger than the refund that pays the refund's fees and the increment can have the lower rate; the node then keeps the refund."
     },
     {
@@ -6334,8 +6343,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
-      "replace": "least := max(paid+step, ((4000*against/entry.Weight)*size+999)/1000)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight)*counted+999)/1000)",
       "why": "A fee at the refund's rate, rounded down to whole units per 1,000 bytes, is not above that rate as Bitcoin Core before 30.0 compares the two. Those versions keep the waiting spend then."
     },
     {
@@ -6343,8 +6352,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
-      "replace": "least := max(paid+step, ((1000*against/entry.Weight+1)*size+999)/1000)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((1000*against/entry.Weight+1)*counted+999)/1000)",
       "why": "The entry's weight counts four units for a byte of a legacy transaction."
     },
     {
@@ -6361,7 +6370,7 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretRefusalsSendNothing",
-      "find": "if paid > ((math.MaxInt64-size)/1000-step-1)/(4*size) {",
+      "find": "if paid > ((math.MaxInt64-counted)/1000-step-1)/(4*counted) {",
       "replace": "if paid > math.MaxInt64/1000 {",
       "why": "The fees are the node's answer. A figure whose product with the size leaves int64 would wrap, and the claim would be priced on the wrapped value."
     },
@@ -6388,7 +6397,7 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "\tif 4*size <= entry.Weight+240 {\n",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
       "replace": "\tif true {\n",
       "why": "A claim more than 60 bytes larger than the refund can be larger than the refund and a transaction below it together. Bitcoin Core 31.0 and later then ask a rate above theirs, which a price against the refund's own fee does not reach."
     },
@@ -6397,8 +6406,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "\tif 4*size <= entry.Weight+240 {\n",
-      "replace": "\tif 4*size <= entry.Weight+244 {\n",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
+      "replace": "\tif 4*counted <= entry.Weight+244 {\n",
       "why": "61 bytes is one more than the smallest transaction. A claim that much larger than the refund can be larger than the refund and a transaction below it together."
     },
     {
@@ -6406,8 +6415,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "\tif 4*size <= entry.Weight+240 {\n",
-      "replace": "\tif 4*size < entry.Weight+240 {\n",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
+      "replace": "\tif 4*counted < entry.Weight+240 {\n",
       "why": "A claim 60 bytes larger than the refund is no larger than the refund with any transaction below it. It is priced against the refund's own fee, and pays no more than the node asks."
     },
     {
@@ -6415,8 +6424,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
-      "replace": "least := max(paid+step, ((4000*against/entry.Weight+1)*size)/1000)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted)/1000)",
       "why": "A fee rounded down is below the fee of one unit above the refund's rate for the claim's size. The node rounds the claim's rate down again, and the claim then ties the refund."
     },
     {
@@ -6436,6 +6445,123 @@
       "find": "return (least-1)*1000/size + 1, nil",
       "replace": "return (least-1)*1000/size, nil",
       "why": "One unit below that rate the builder's fee is below the least fee the node takes."
+    },
+    {
+      "id": "otherchain-replacement-rate-increment-for-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "step, err := increment(ctx, n, p, counted)",
+      "replace": "step, err := increment(ctx, n, p, size)",
+      "why": "The node asks its increment for the size it counts the claim at. A claim to a multisig script is counted above its bytes."
+    },
+    {
+      "id": "otherchain-replacement-rate-rate-for-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "why": "The node compares rates over the size it counts. A claim to a multisig script priced over its bytes has the lower rate there, and the node keeps the refund."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-by-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
+      "replace": "\tif 4*size <= entry.Weight+240 {\n",
+      "why": "The diagram is over the size the node counts. A claim counted more than 60 bytes above the refund is priced against all the fees."
+    },
+    {
+      "id": "otherchain-raise-increment-for-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseReplacesAWaitingClaimOnBitcoin",
+      "find": "step, err := increment(ctx, n, p, countedSize(priced, payTo))",
+      "replace": "step, err := increment(ctx, n, p, priced)",
+      "why": "The node asks the increment for the size it counts the replacement at, which is above the bytes of a claim to a multisig script."
+    },
+    {
+      "id": "otherchain-counted-size-without-the-contract",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "return max(size, 20*(1+sigOps(payTo)))",
+      "replace": "return max(size, 20*sigOps(payTo))",
+      "why": "The contract's OP_CHECKSIG is one of the claim's signature operations."
+    },
+    {
+      "id": "otherchain-counted-size-below-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "return max(size, 20*(1+sigOps(payTo)))",
+      "replace": "return 20 * (1 + sigOps(payTo))",
+      "why": "A claim with few signature operations is counted at its bytes."
+    },
+    {
+      "id": "otherchain-sig-ops-checksig-not-counted",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\tn++\n",
+      "replace": "\t\t\tn += 0\n",
+      "why": "OP_CHECKSIG and OP_CHECKSIGVERIFY count one each."
+    },
+    {
+      "id": "otherchain-sig-ops-multisig-as-one",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\tn += 20\n",
+      "replace": "\t\t\tn++\n",
+      "why": "The node counts 20 for OP_CHECKMULTISIG in an output script, whatever the number of keys."
+    },
+    {
+      "id": "otherchain-sig-ops-without-checksigverify",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "case op == opCheckSig || op == opCheckSigVerify:",
+      "replace": "case op == opCheckSig:",
+      "why": "OP_CHECKSIGVERIFY is a signature operation as OP_CHECKSIG is."
+    },
+    {
+      "id": "otherchain-sig-ops-without-checkmultisigverify",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "case op == opCheckMultiSig || op == opCheckMultiSigVerify:",
+      "replace": "case op == opCheckMultiSig:",
+      "why": "OP_CHECKMULTISIGVERIFY counts 20 as OP_CHECKMULTISIG does."
+    },
+    {
+      "id": "otherchain-sig-ops-push-data-read-as-opcodes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\ti += int(size)\n",
+      "replace": "\t\t\ti += 0\n",
+      "why": "The bytes a push carries are data. A key hash can hold the byte of OP_CHECKSIG."
+    },
+    {
+      "id": "otherchain-sig-ops-past-a-push-over-the-end",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\tif uint64(len(script)-i) < size {\n\t\t\t\treturn n\n",
+      "replace": "\t\t\tif uint64(len(script)-i) < size {\n\t\t\t\tcontinue\n",
+      "why": "The node stops counting at a push that runs over the script's end."
+    },
+    {
+      "id": "otherchain-sig-ops-past-a-length-over-the-end",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\t\tif len(script)-i < width {\n\t\t\t\t\treturn n\n",
+      "replace": "\t\t\t\tif len(script)-i < width {\n\t\t\t\t\tcontinue\n",
+      "why": "The node stops counting at a push whose length runs over the script's end."
     },
     {
       "id": "otherchain-waiting-spend-told-by-the-secret",
