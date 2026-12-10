@@ -187,7 +187,8 @@ func TestNoUsableEstimateSendsNothing(t *testing.T) {
 // incremental rate above the chain's ceiling is refused; at a rate of zero a
 // replacement the node would take only above the ceiling is refused with
 // ErrEstimate, and at a given rate it is sent; and a waiting claim whose fee
-// would make the replacement's arithmetic leave int64 is refused. None sends.
+// would make the replacement's arithmetic leave int64 is refused. No
+// refusal sends.
 func TestRaiseOnBitcoinBoundsTheReplacement(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	lock := int64(f.lock.Contract.LockTime)
@@ -224,8 +225,8 @@ func TestRaiseOnBitcoinBoundsTheReplacement(t *testing.T) {
 		t.Errorf("a replacement above the ceiling at a given rate: %v", err)
 	}
 
-	// A relayer's copy of the claim with its selector as a five-byte push is
-	// larger than the size BuildClaim prices. At the largest rate Raise takes
+	// A relayer's copy of the claim with its selector as a six-byte push,
+	// five bytes more than OP_1, is larger than the size BuildClaim prices. At the largest rate Raise takes
 	// for the copy's size, and a copy that pays one unit less than that, the
 	// replacement's fee in thousandths of a unit would leave int64; wrapped,
 	// it would fall back to the rate given and pay less than the copy.

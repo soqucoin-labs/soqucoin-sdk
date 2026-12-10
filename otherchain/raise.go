@@ -46,8 +46,9 @@ const maxChain = 25
 // sending a transaction that pays feePerKB for each 1,000 bytes, and returns
 // its identifier, also with an error from the node, as Redeem does. A
 // feePerKB of zero takes the node's estimate, as in Redeem. A negative
-// feePerKB, and a k that is not the contract's claim key, are refused before
-// the node is asked.
+// feePerKB, and a k from NewKey that is not the contract's claim key, are
+// refused before the node is asked; a Key that did not come from NewKey is
+// refused before anything is signed.
 //
 // waiting names the newest transaction of the claim: the claim Redeem sent,
 // or what the last Raise returned. Before anything is signed Raise refuses a
