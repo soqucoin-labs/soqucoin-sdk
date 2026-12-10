@@ -563,6 +563,23 @@ func TestRedeemPublicSecretStaysUnderTheSendLimit(t *testing.T) {
 		t.Fatalf("the rates around the limit gave %d sent and %d refused, want both", sent, refused)
 	}
 
+	// At an output of 100,000,002 two rates sign a claim, of 322 and of 323
+	// bytes, that pays the limit to the unit; the node takes each.
+	g := f
+	g.lock.Value = 100_000_002
+	for _, rate := range []int64{9_938_269, 9_969_133} {
+		want := claimAt(t, g, g.lock.Value, rate)
+		if size := int64(len(must(t, want.Bytes))); g.lock.Value-want.Outputs[0].Value != 10_000*size {
+			t.Fatalf("rate %d pays %d for %d bytes, want the limit to the unit", rate, g.lock.Value-want.Outputs[0].Value, size)
+		}
+		n := spentBy(t, mempoolNode(t, g, lock, "1.00000002", nil, refund), g, refund, small, 100)
+		if _, err := RedeemPublicSecret(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, rate); err != nil {
+			t.Errorf("rate %d, at the limit: %v", rate, err)
+		} else if txHex(t, sentTx(t, n)) != txHex(t, want) {
+			t.Errorf("rate %d: the claim sent is not BuildClaim's at the rate", rate)
+		}
+	}
+
 	// A refund whose replacement asks above the limit: no rate passed sends,
 	// and no refusal tells the caller to pass one.
 	high := held{size: priced, own: 11_000 * priced}

@@ -360,11 +360,11 @@ func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]by
 // units per 1,000 bytes is refused with ErrNoReplacement, which names it:
 // pass that rate to pay it. An output that cannot pay the fee of that rate
 // and keep the chain's floor is refused with ErrNoReplacement whatever
-// feePerKB is. So is a claim whose fee is above sendLimit for its size: the
-// node refuses it from sendrawtransaction with no maxfeerate, as the call
-// sends it. Such a claim is built with BuildClaim and sent with a higher
-// maxfeerate. A refusal that says to pass a rate names one whose claim is
-// under that limit.
+// feePerKB is. So is a replacement whose fee is above sendLimit for its
+// size: the node refuses it from sendrawtransaction with no maxfeerate, as
+// the call sends it. Such a claim is built with BuildClaim and sent with a
+// maxfeerate that admits it. A refusal that says to pass a rate names one
+// whose claim is under that limit.
 //
 // Litecoin Core 0.21.5.8 replaces no spend, Dogecoin Core 1.14.9 none that
 // does not signal, and neither names the spend of an output. On those chains
@@ -374,9 +374,9 @@ func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]by
 //
 // Each refusal comes before anything is sent. The mempool is read once, at
 // the caller's own node. A refund that reaches the node after the read is
-// not counted: the node takes the claim in its place when the claim meets
-// the node's fee rules, and refuses it otherwise; the error then comes with
-// the claim's identifier, as Redeem's does. Call RedeemPublicSecret again while
+// not counted. The node then applies its own rules: it takes the claim in
+// the refund's place or refuses it, and a refusal comes with the claim's
+// identifier, as Redeem's does. Call RedeemPublicSecret again while
 // the output is unspent and no claim of it waits. A negative feePerKB is
 // refused before the node is asked.
 func RedeemPublicSecret(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (string, error) {
@@ -464,7 +464,7 @@ func underSendLimit(p Params, funded Lock, secret [32]byte, k Key, payTo []byte,
 	}
 	fee, size := funded.Value-tx.Outputs[0].Value, int64(len(raw))
 	if fee > sendLimit/1000*size {
-		return fmt.Errorf("%w: the waiting spend %s is replaced by a claim at %d per 1,000 bytes that pays %d for %d bytes, above the %d per 1,000 bytes a Bitcoin node takes from sendrawtransaction without a maxfeerate; send BuildClaim's claim with a higher maxfeerate", ErrNoReplacement, waiting, rate, fee, size, sendLimit)
+		return fmt.Errorf("%w: the waiting spend %s is replaced by a claim at %d per 1,000 bytes that pays %d for %d bytes, above the %d per 1,000 bytes a Bitcoin node takes from sendrawtransaction without a maxfeerate; send BuildClaim's claim with a maxfeerate that admits it", ErrNoReplacement, waiting, rate, fee, size, sendLimit)
 	}
 	return nil
 }

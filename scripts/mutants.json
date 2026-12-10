@@ -6240,6 +6240,15 @@
       "why": "The node counts the length of the claim it is sent, which is shorter than the length the fee was priced at when the signature is. The check uses the signed length."
     },
     {
+      "id": "otherchain-send-limit-at-the-limit-refused",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "if fee > sendLimit/1000*size {",
+      "replace": "if fee >= sendLimit/1000*size {",
+      "why": "The node refuses a fee above the limit's fee for the transaction's size, and takes one equal to it."
+    },
+    {
       "id": "otherchain-redeem-reads-the-confirmed-set-alone",
       "file": "otherchain/node.go",
       "package": "./otherchain",
