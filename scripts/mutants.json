@@ -6262,8 +6262,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretRefusalsSendNothing",
-      "find": "if needed > rule.maxRate || funded.Value-(priced*needed+999)/1000 < rule.floor {",
-      "replace": "if false && needed > rule.maxRate || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "find": "\t\tif needed > rule.maxRate {\n",
+      "replace": "\t\tif false {\n",
       "why": "The funder sets the fee of its refund, and with it what the claim must pay. Past the chain's ceiling the caller decides, by passing the rate."
     },
     {
@@ -6271,8 +6271,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "if needed > rule.maxRate || funded.Value-(priced*needed+999)/1000 < rule.floor {",
-      "replace": "if needed >= rule.maxRate || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "find": "\t\tif needed > rule.maxRate {\n",
+      "replace": "\t\tif needed >= rule.maxRate {\n",
       "why": "A replacement at the chain's ceiling is within it, as an estimate at the ceiling is."
     },
     {
@@ -6280,8 +6280,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretRefusalsSendNothing",
-      "find": "if needed > rule.maxRate || funded.Value-(priced*needed+999)/1000 < rule.floor {",
-      "replace": "if needed > rule.maxRate || false {",
+      "find": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "replace": "if needed > (math.MaxInt64-999)/priced || false {",
       "why": "A refund whose fees the output cannot outbid and keep the floor is reported with ErrNoReplacement, the error a caller tests for, before anything is built."
     },
     {
@@ -6289,9 +6289,18 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretRefusalsSendNothing",
-      "find": "if needed > rule.maxRate || funded.Value-(priced*needed+999)/1000 < rule.floor {",
-      "replace": "if needed > rule.maxRate || funded.Value-(priced*needed+999)/1000 <= rule.floor {",
+      "find": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "replace": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 <= rule.floor {",
       "why": "An output that pays the fee and keeps the floor is enough."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-fee-past-the-output-only-below-the-rate",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "replace": "if needed > feePerKB && funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "why": "An output that cannot pay the replacement's fee cannot pay a rate given at or above it either. The refusal is ErrNoReplacement at any rate, the error a caller tests for."
     },
     {
       "id": "otherchain-replacement-rate-reads-the-own-fee",
@@ -6307,8 +6316,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, 4*paid*size/entry.Weight+1)",
-      "replace": "least := max(step, 4*paid*size/entry.Weight+1)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "replace": "least := max(step, ((4000*against/entry.Weight+1)*size+999)/1000)",
       "why": "The node asks at least the fees replaced and its increment (PaysForRBF). A claim smaller than the waiting spend can have the higher rate and still pay less."
     },
     {
@@ -6316,8 +6325,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, 4*paid*size/entry.Weight+1)",
-      "replace": "least := max(paid+step, 0*paid*size/entry.Weight+1)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "replace": "least := max(paid+step, ((0*against/entry.Weight+1)*size+999)/1000)",
       "why": "A claim larger than the refund that pays the refund's fees and the increment can have the lower rate; the node then keeps the refund."
     },
     {
@@ -6325,17 +6334,17 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, 4*paid*size/entry.Weight+1)",
-      "replace": "least := max(paid+step, 4*paid*size/entry.Weight)",
-      "why": "A fee at the rate replaced, rounded down, is not above that rate. Bitcoin Core 30.0 and earlier keep the waiting spend then."
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight)*size+999)/1000)",
+      "why": "A fee at the refund's rate, rounded down to whole units per 1,000 bytes, is not above that rate as Bitcoin Core before 30.0 compares the two. Those versions keep the waiting spend then."
     },
     {
       "id": "otherchain-replacement-rate-weight-read-as-bytes",
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
-      "find": "least := max(paid+step, 4*paid*size/entry.Weight+1)",
-      "replace": "least := max(paid+step, paid*size/entry.Weight+1)",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "replace": "least := max(paid+step, ((1000*against/entry.Weight+1)*size+999)/1000)",
       "why": "The entry's weight counts four units for a byte of a legacy transaction."
     },
     {
@@ -6343,8 +6352,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretRefusalsSendNothing",
-      "find": "if entry.Weight < 1 || entry.Weight > 4_000_000 || entry.Fees.Descendant == nil {",
-      "replace": "if entry.Weight < 1 || entry.Fees.Descendant == nil {",
+      "find": "if entry.Weight < 1 || entry.Weight > 4_000_000 || entry.Fees.Modified == nil || entry.Fees.Descendant == nil {",
+      "replace": "if entry.Weight < 1 || entry.Fees.Modified == nil || entry.Fees.Descendant == nil {",
       "why": "A weight no block holds is no answer to price a claim on, and it sets the rate replaced near zero."
     },
     {
@@ -6355,6 +6364,78 @@
       "find": "if paid > ((math.MaxInt64-size)/1000-step-1)/(4*size) {",
       "replace": "if paid > math.MaxInt64/1000 {",
       "why": "The fees are the node's answer. A figure whose product with the size leaves int64 would wrap, and the claim would be priced on the wrapped value."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-read-as-base",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "Modified   *json.Number `json:\"modified\"`",
+      "replace": "Modified   *json.Number `json:\"base\"`",
+      "why": "The node compares rates on the fee it counts, fees.modified, which prioritisetransaction changes. The base fee is not that figure."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-above-the-sum",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "\tif own > paid {\n",
+      "replace": "\tif false {\n",
+      "why": "fees.descendant counts the transaction's own fee. An entry whose own fee is above it is no answer to price a claim on."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-at-any-size",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*size <= entry.Weight+240 {\n",
+      "replace": "\tif true {\n",
+      "why": "A claim more than 60 bytes larger than the refund can be larger than the refund and a transaction below it together. Bitcoin Core 31.0 and later then ask a rate above theirs, which a price against the refund's own fee does not reach."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-one-byte-past",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*size <= entry.Weight+240 {\n",
+      "replace": "\tif 4*size <= entry.Weight+244 {\n",
+      "why": "61 bytes is one more than the smallest transaction. A claim that much larger than the refund can be larger than the refund and a transaction below it together."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-one-byte-short",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*size <= entry.Weight+240 {\n",
+      "replace": "\tif 4*size < entry.Weight+240 {\n",
+      "why": "A claim 60 bytes larger than the refund is no larger than the refund with any transaction below it. It is priced against the refund's own fee, and pays no more than the node asks."
+    },
+    {
+      "id": "otherchain-replacement-rate-fee-of-the-rate-rounded-down",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight+1)*size)/1000)",
+      "why": "A fee rounded down is below the fee of one unit above the refund's rate for the claim's size. The node rounds the claim's rate down again, and the claim then ties the refund."
+    },
+    {
+      "id": "otherchain-replacement-rate-rate-rounded-up",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "return (least-1)*1000/size + 1, nil",
+      "replace": "return (least*1000 + size - 1) / size, nil",
+      "why": "A rate rounded up from the least fee can price the claim one unit above that fee. The rate returned is the least whose fee, as the builder rounds it, is that fee."
+    },
+    {
+      "id": "otherchain-replacement-rate-rate-one-short",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "return (least-1)*1000/size + 1, nil",
+      "replace": "return (least-1)*1000/size, nil",
+      "why": "One unit below that rate the builder's fee is below the least fee the node takes."
     },
     {
       "id": "otherchain-waiting-spend-told-by-the-secret",

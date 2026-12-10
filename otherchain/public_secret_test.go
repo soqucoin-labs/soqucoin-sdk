@@ -8,37 +8,109 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"strings"
 	"testing"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 )
 
-// bitcoinTakes is what Bitcoin Core asks of a claim of size bytes that pays
-// fee, sent in place of a waiting spend of the weight given whose entry
-// names paid as the fees of it and of all below it. The claim pays those
-// fees and the incremental rate for its own size (PaysForRBF,
-// src/policy/rbf.cpp at v32.1). Its rate is above paid over the waiting
-// spend's size: that gives the higher feerate diagram 32.1 asks
-// (ImprovesFeerateDiagram), and is the rule of 30.0 and earlier
-// (PaysMoreThanConflicts).
-func bitcoinTakes(fee, size, paid, weight, incremental int64) bool {
-	return fee-paid >= (incremental*size+999)/1000 && fee*weight > 4*paid*size
+// chunk is a run of transactions a node mines together: its size and fees.
+type chunk struct{ size, fee int64 }
+
+// held is a refund in a Bitcoin node's mempool as the node's rules count it:
+// its size and its own fee, and the size and the fee of one transaction
+// below it, both zero when none is.
+type held struct{ size, own, below, belowFee int64 }
+
+func (h held) fees() int64 { return h.own + h.belowFee }
+
+// diagramAt is the fees a run of chunks has paid after x bytes: each whole
+// chunk, then the next at its rate, and no more past the last.
+func diagramAt(chunks []chunk, x int64) *big.Rat {
+	paid := new(big.Rat)
+	for _, c := range chunks {
+		if x < c.size {
+			return paid.Add(paid, big.NewRat(c.fee*x, c.size))
+		}
+		paid.Add(paid, big.NewRat(c.fee, 1))
+		x -= c.size
+	}
+	return paid
+}
+
+// improves is the test of ImprovesFeerateDiagram (src/policy/rbf.cpp at
+// v32.1): the diagram of fresh is nowhere below that of old and somewhere
+// above it. Both are straight between the ends of their chunks, so those
+// ends decide.
+func improves(fresh, old []chunk) bool {
+	above := false
+	for _, list := range [][]chunk{fresh, old} {
+		var x int64
+		for _, c := range list {
+			x += c.size
+			switch diagramAt(fresh, x).Cmp(diagramAt(old, x)) {
+			case -1:
+				return false
+			case 1:
+				above = true
+			}
+		}
+	}
+	return above
+}
+
+// bitcoinTakes is whether Bitcoin Core takes a claim of size bytes that pays
+// fee in place of h and the transaction below it, by the rules of every
+// version the package names. Each asks the fees of all the claim replaces
+// and the incremental rate for the claim's size (PaysForRBF,
+// src/policy/rbf.cpp). 30.0 and earlier ask a rate above that of h itself
+// (PaysMoreThanConflicts): 30.0 compares the two as they are, and the
+// versions before it rounded down to whole units per 1,000 bytes
+// (src/policy/feerate.cpp). 31.0 and later ask a higher feerate diagram
+// (ImprovesFeerateDiagram): the claim against h and the transaction below
+// it, which the node mines as one chunk when that transaction pays the
+// higher rate and as two when it does not.
+func bitcoinTakes(fee, size int64, h held, incremental int64) bool {
+	if fee-h.fees() < (incremental*size+999)/1000 {
+		return false
+	}
+	if fee*h.size <= h.own*size || fee*1000/size <= h.own*1000/h.size {
+		return false
+	}
+	old := []chunk{{h.size, h.own}}
+	switch {
+	case h.below > 0 && h.belowFee*h.size > h.own*h.below:
+		old = []chunk{{h.size + h.below, h.fees()}}
+	case h.below > 0:
+		old = append(old, chunk{h.below, h.belowFee})
+	}
+	return improves([]chunk{{size, fee}}, old)
 }
 
 // leastTaken is the least fee bitcoinTakes accepts, found by counting up.
-func leastTaken(size, paid, weight, incremental int64) int64 {
-	fee := paid
-	for !bitcoinTakes(fee, size, paid, weight, incremental) {
+func leastTaken(size int64, h held, incremental int64) int64 {
+	fee := h.fees()
+	for !bitcoinTakes(fee, size, h, incremental) {
 		fee++
 	}
 	return fee
 }
 
+// rateFor is the least rate at which a spend of size bytes pays fee as
+// BuildClaim counts it, found by counting up.
+func rateFor(size, fee int64) int64 {
+	rate := int64(1)
+	for (size*rate+999)/1000 < fee {
+		rate++
+	}
+	return rate
+}
+
 // spentBy makes waiting the spend of f's output in n's mempool: the node
-// names it, and holds an entry for it of the weight and the fees given, at
+// names it, and holds an entry for it with the size and the fees of h, at
 // the incremental rate given in base units per 1,000 bytes.
-func spentBy(t *testing.T, n *fakeNode, f fixture, waiting *Tx, weight, paid, incremental int64) *fakeNode {
+func spentBy(t *testing.T, n *fakeNode, f fixture, waiting *Tx, h held, incremental int64) *fakeNode {
 	t.Helper()
 	id := idOfTx(t, waiting)
 	n.answers["gettxspendingprevout"] = func(p []interface{}) (interface{}, error) {
@@ -52,8 +124,9 @@ func spentBy(t *testing.T, n *fakeNode, f fixture, waiting *Tx, weight, paid, in
 		if p[0] != id {
 			return nil, &rpc.Error{Code: rpc.CodeInvalidAddressOrKey, Message: "Transaction not in mempool"}
 		}
-		// base is the waiting spend's own fee; the package is to read the sum.
-		return json.RawMessage(fmt.Sprintf(`{"vsize":%d,"weight":%d,"fees":{"base":0.00000001,"modified":0.00000001,"descendant":%s}}`, (weight+3)/4, weight, coins(paid))), nil
+		// base is the fee before the node's own deltas; the package is to
+		// read the fee the node's rules count, and the sum with all below.
+		return json.RawMessage(fmt.Sprintf(`{"vsize":%d,"weight":%d,"fees":{"base":0.00000001,"modified":%s,"descendant":%s}}`, h.size, 4*h.size, coins(h.own), coins(h.fees()))), nil
 	}
 	n.answers["getmempoolinfo"] = fixed(json.RawMessage(`{"incrementalrelayfee":` + string(coins(incremental)) + `}`))
 	return n
@@ -72,10 +145,13 @@ func claimAt(t *testing.T, f fixture, value, rate int64) *Tx {
 }
 
 // On a fake Bitcoin node the funder's refund waits in the mempool from the
-// lock height on. The claimer's secret is public, and Bitcoin Core 32.1 takes
-// a claim that pays more in the refund's place. Redeem has no answer there
-// but a refusal. RedeemPublicSecret sends a claim the node's rule takes: at
-// the least rate that does, or at the rate given when that is higher.
+// lock height on. The claimer's secret is public, and Bitcoin Core takes a
+// claim that pays more in the refund's place. Redeem has no answer there but
+// a refusal. RedeemPublicSecret sends a claim the node's rules take: at the
+// least fee that every version takes, or at the rate given when that is
+// higher. The fees of a transaction below the refund are paid once, and are
+// not counted into the rate the claim has to pass, while the claim is at
+// most 60 bytes larger than the refund.
 func TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	ctx := context.Background()
@@ -84,65 +160,88 @@ func TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	weight := 4 * int64(len(must(t, refund.Bytes)))
-	fee := f.lock.Value - refund.Outputs[0].Value
-	priced, err := claimSize(f.lock, f.secret, f.claim, f.payTo)
+	alone := held{size: int64(len(must(t, refund.Bytes))), own: f.lock.Value - refund.Outputs[0].Value}
+	short, err := claimSize(f.lock, f.secret, f.claim, f.payTo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A waiting spend of twice the claim's size, whose fees and the node's
-	// increment for the claim come to 1,000,000 per 1,000 bytes of the claim,
-	// the chain's ceiling, and one that pays one unit less.
-	atCeiling := priced*1000 - (100*priced+999)/1000
+	// A claim of 1,000 bytes pays one base unit for each unit of its rate,
+	// so the node can ask the chain's ceiling of 1,000,000 to the unit.
+	long := append([]byte{0x6a}, make([]byte, 698)...)
 
 	for _, c := range []struct {
-		name         string
-		tip          int64
-		weight, paid int64 // of the waiting spend's entry
-		incremental  int64
-		rate         int64 // given to the call; zero takes the estimate
-		estimate     int64
-		lifted       bool // the claim pays what the node asks, above the rate
+		name        string
+		tip         int64
+		h           held
+		incremental int64
+		rate        int64 // given to the call; zero takes the estimate
+		estimate    int64
+		lifted      bool   // the claim pays what the node asks, above the rate
+		least       bool   // and that is the least fee the node's rules take
+		payTo       []byte // of the claim, when not the fixture's
 	}{
-		{"the builder's refund at the lock height", lock, weight, fee, 100, testRate, 0, true},
-		{"past the lock height", lock + 20, weight, fee, 100, testRate, 0, true},
-		{"a refund with a child that pays for it", lock, weight, fee + 40_000, 100, testRate, 0, true},
-		{"a refund of twice the claim's size", lock, 8 * priced, fee, 100, 1_000, 0, true},
-		{"an incremental rate of 1,000", lock, 8 * priced, fee, 1_000, 1_000, 0, true},
-		{"a rate above what the node asks", lock, weight, fee, 100, 50 * testRate, 0, false},
-		{"a rate of zero and an estimate below what the node asks", lock, weight, fee, 100, 0, 2_000, true},
-		{"a rate of zero and an estimate above it", lock, weight, fee, 100, 0, 50_000, false},
-		{"what the node asks is the ceiling", lock, 8 * priced, atCeiling, 100, testRate, 0, true},
-		{"one unit below the ceiling", lock, 8 * priced, atCeiling - 1, 100, testRate, 0, true},
+		{"the builder's refund at the lock height", lock, alone, 100, testRate, 0, true, true, nil},
+		{"past the lock height", lock + 20, alone, 100, testRate, 0, true, true, nil},
+		{"a child below the refund that pays the higher rate", lock, held{alone.size, alone.own, 200, 40_000}, 100, testRate, 0, true, true, nil},
+		{"a child below the refund that pays the lower rate", lock, held{alone.size, alone.own, 100_000, 50_000}, 100, testRate, 0, true, true, nil},
+		{"a refund of 300 bytes that pays 30,000, and a child of 200 that pays 280,000", lock, held{300, 30_000, 200, 280_000}, 100, testRate, 0, true, true, nil},
+		{"a refund whose rate the claim's ties once both are rounded down", lock, held{size: 289, own: 1_007}, 100, 1_000, 0, true, true, nil},
+		{"a refund of twice the claim's size", lock, held{size: 2 * short, own: alone.own}, 100, 1_000, 0, true, true, nil},
+		{"an incremental rate of 1,000", lock, held{size: 2 * short, own: alone.own}, 1_000, 1_000, 0, true, true, nil},
+		{"a rate above what the node asks", lock, alone, 100, 50 * testRate, 0, false, true, nil},
+		{"a rate of zero and an estimate below what the node asks", lock, alone, 100, 0, 2_000, true, true, nil},
+		{"a rate of zero and an estimate above it", lock, alone, 100, 0, 50_000, false, true, nil},
+		{"fees that the ceiling's rate pays", lock, held{size: 2 * short, own: short*1000 - (100*short+999)/1000}, 100, testRate, 0, true, true, nil},
+		{"a claim of 1,000 bytes that the node takes at the ceiling to the unit", lock, held{size: 2_000, own: 1_000_000 - 100}, 100, testRate, 0, true, true, long},
+		{"a claim 60 bytes larger than the refund, whose child of 60 bytes pays the fees", lock, held{short - 60, 1_000, 60, 200_000}, 100, testRate, 0, true, true, nil},
+		{"a claim 61 bytes larger than that refund", lock, held{short - 61, 1_000, 60, 200_000}, 100, testRate, 0, true, false, nil},
+		{"a refund alone, 61 bytes smaller than the claim", lock, held{size: short - 61, own: 30_000}, 100, testRate, 0, true, true, nil},
 	} {
-		n := spentBy(t, mempoolNode(t, f, c.tip, "1.0", nil, refund), f, refund, c.weight, c.paid, c.incremental)
+		g := f
+		if c.payTo != nil {
+			g.payTo = c.payTo
+		}
+		priced, err := claimSize(g.lock, g.secret, g.claim, g.payTo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := spentBy(t, mempoolNode(t, g, c.tip, "1.0", nil, refund), g, refund, c.h, c.incremental)
 		rate := c.rate
 		if rate == 0 {
 			rate = c.estimate
 			estimating(n, fmt.Sprintf(`{"feerate":%s,"blocks":2}`, coins(c.estimate)))
 		}
-		if _, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, c.rate, 3); err == nil || called(n, "sendrawtransaction") {
+		if _, err := Redeem(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, c.rate, 3); err == nil || called(n, "sendrawtransaction") {
 			t.Fatalf("%s: Redeem: got %v after %v, want a refusal and nothing sent", c.name, err, n.calls)
 		}
-		id, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, c.rate)
+		id, err := RedeemPublicSecret(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, c.rate)
 		if err != nil {
 			t.Errorf("%s: %v after %v", c.name, err, n.calls)
 			continue
 		}
 		sent := sentTx(t, n)
-		if got, err := SecretFromScriptSig(sent.Inputs[0].ScriptSig, f.lock.Contract.SecretHash); err != nil || got != f.secret || id != idOfTx(t, sent) {
+		if got, err := SecretFromScriptSig(sent.Inputs[0].ScriptSig, g.lock.Contract.SecretHash); err != nil || got != g.secret || id != idOfTx(t, sent) {
 			t.Errorf("%s: the transaction sent is not the claim returned: %v", c.name, err)
 		}
-		paid, size := f.lock.Value-sent.Outputs[0].Value, int64(len(must(t, sent.Bytes)))
-		if !bitcoinTakes(paid, size, c.paid, c.weight, c.incremental) {
-			t.Errorf("%s: the node keeps the refund: the claim pays %d for %d bytes over fees of %d at weight %d", c.name, paid, size, c.paid, c.weight)
+		paid, size := g.lock.Value-sent.Outputs[0].Value, int64(len(must(t, sent.Bytes)))
+		if !bitcoinTakes(paid, size, c.h, c.incremental) {
+			t.Errorf("%s: the node keeps the refund: the claim pays %d for %d bytes over %+v", c.name, paid, size, c.h)
 		}
-		ask := (leastTaken(priced, c.paid, c.weight, c.incremental)*1000 + priced - 1) / priced
-		if (ask > rate) != c.lifted {
-			t.Fatalf("%s: the node asks %d and the rate is %d: the case is not the one named", c.name, ask, rate)
+		least := leastTaken(priced, c.h, c.incremental)
+		ask := rateFor(priced, least)
+		if (ask > rate) != c.lifted || (c.payTo != nil && (priced != 1_000 || ask != 1_000_000)) {
+			t.Fatalf("%s: a claim of %d bytes, the node asks %d and the rate is %d: the case is not the one named", c.name, priced, ask, rate)
 		}
-		if want := claimAt(t, f, f.lock.Value, max(rate, ask)); txHex(t, sent) != txHex(t, want) {
-			t.Errorf("%s: the claim pays %d, want %d: the rate %d or the node's %d, whichever is higher", c.name, paid, f.lock.Value-want.Outputs[0].Value, rate, ask)
+		if !c.least {
+			// The claim is priced over all the fees at the refund's size,
+			// which is more than the least the node takes.
+			if paid <= least {
+				t.Fatalf("%s: the claim pays %d and the least taken is %d: the case is not the one named", c.name, paid, least)
+			}
+			continue
+		}
+		if want := claimAt(t, g, g.lock.Value, max(rate, ask)); txHex(t, sent) != txHex(t, want) {
+			t.Errorf("%s: the claim pays %d, want %d: the rate %d or the node's %d, whichever is higher", c.name, paid, g.lock.Value-want.Outputs[0].Value, rate, ask)
 		}
 	}
 }
@@ -201,7 +300,7 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	weight := 4 * int64(len(must(t, refund.Bytes)))
+	size := int64(len(must(t, refund.Bytes)))
 	priced, err := claimSize(f.lock, f.secret, f.claim, f.payTo)
 	if err != nil {
 		t.Fatal(err)
@@ -218,13 +317,13 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 			t.Errorf("%s: got %v after %v, want %v and nothing sent", name, err, n.calls, want)
 		}
 	}
-	waiting := func(value, weight, paid int64) *fakeNode {
-		return spentBy(t, mempoolNode(t, f, lock, string(coins(value)), nil, refund), f, refund, weight, paid, 100)
+	waiting := func(value int64, h held) *fakeNode {
+		return spentBy(t, mempoolNode(t, f, lock, string(coins(value)), nil, refund), f, refund, h, 100)
 	}
 
 	// A claim of the output waits: Raise raises it, and no second claim goes.
 	claim := claimAt(t, f, f.lock.Value, testRate)
-	n := spentBy(t, mempoolNode(t, f, lock, "1.0", nil, claim), f, claim, 4*priced, 3_400, 100)
+	n := spentBy(t, mempoolNode(t, f, lock, "1.0", nil, claim), f, claim, held{size: priced, own: 3_400}, 100)
 	err = redeem(n, f, f.lock.Value, 20*testRate)
 	refused("a claim waits", n, err, ErrClaimWaiting)
 	if err != nil && !strings.Contains(err.Error(), idOfTx(t, claim)) || called(n, "getmempoolentry") {
@@ -261,41 +360,60 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 		refused(string(chain)+", a destination Raise cannot spend", n, redeem(n, other, g.lock.Value, testRate), ErrDestination)
 	}
 
-	// One unit above the ceiling the node's ask is refused, and paid when the
-	// caller passes it.
-	above := priced*1000 - (100*priced+999)/1000 + 1
-	ask := (leastTaken(priced, above, 8*priced, 100)*1000 + priced - 1) / priced
+	// One unit above the fees the ceiling's rate pays, the node's ask is
+	// refused, and paid when the caller passes it.
+	above := held{size: 2 * priced, own: priced*1000 - (100*priced+999)/1000 + 1}
+	ask := rateFor(priced, leastTaken(priced, above, 100))
 	if ask <= 1_000_000 || ask > 1_000_010 {
 		t.Fatalf("the case asks %d, want just above the ceiling", ask)
 	}
 	for _, rate := range []int64{testRate, 1_000_000, ask - 1} {
-		n = waiting(f.lock.Value, 8*priced, above)
+		n = waiting(f.lock.Value, above)
 		err = redeem(n, f, f.lock.Value, rate)
 		refused(fmt.Sprintf("the node asks %d, the rate is %d", ask, rate), n, err, ErrNoReplacement)
-		if err != nil && !strings.Contains(err.Error(), fmt.Sprintf("only at %d per", ask)) {
+		if err != nil && !strings.Contains(err.Error(), fmt.Sprintf("replaced at %d per", ask)) {
 			t.Errorf("the refusal does not name the rate %d: %v", ask, err)
 		}
 	}
-	n = estimating(waiting(f.lock.Value, 8*priced, above), `{"feerate":0.01,"blocks":2}`)
+	n = estimating(waiting(f.lock.Value, above), `{"feerate":0.01,"blocks":2}`)
 	refused("the node asks above the ceiling, at a rate of zero", n, redeem(n, f, f.lock.Value, 0), ErrNoReplacement)
-	n = waiting(f.lock.Value, 8*priced, above)
+	n = waiting(f.lock.Value, above)
 	if err := redeem(n, f, f.lock.Value, ask); err != nil {
 		t.Errorf("the rate the refusal named: %v", err)
 	} else if want := claimAt(t, f, f.lock.Value, ask); txHex(t, sentTx(t, n)) != txHex(t, want) {
 		t.Errorf("the rate the refusal named: the claim does not pay it")
 	}
 
-	// A refund that pays 90,000: the claim pays more for its size, which an
-	// output of that fee and the floor holds, and one unit less does not.
-	ask = (leastTaken(priced, 90_000, weight, 100)*1000 + priced - 1) / priced
+	// A refund that pays 90,000: the claim pays more for its size. An output
+	// one unit short of that fee and the floor replaces the refund at no
+	// rate, so the refusal is the same below the node's ask, at it and above
+	// it, and with no estimate to be had.
+	pays := held{size: size, own: 90_000}
+	ask = rateFor(priced, leastTaken(priced, pays, 100))
 	holds := (priced*ask+999)/1000 + 546
-	n = waiting(holds-1, weight, 90_000)
-	refused("an output one unit short of the fee and the floor", n, redeem(n, f, holds-1, testRate), ErrNoReplacement)
-	n = waiting(holds, weight, 90_000)
+	for _, rate := range []int64{testRate, ask, 2 * ask} {
+		n = waiting(holds-1, pays)
+		err = redeem(n, f, holds-1, rate)
+		refused(fmt.Sprintf("an output one unit short of the fee and the floor, at a rate of %d", rate), n, err, ErrNoReplacement)
+		if err != nil && !strings.Contains(err.Error(), fmt.Sprintf("replaced at %d per", ask)) {
+			t.Errorf("the refusal does not name the rate %d: %v", ask, err)
+		}
+	}
+	n = estimating(waiting(holds-1, pays), `{"errors":["Insufficient data or no feerate found"],"blocks":2}`)
+	refused("an output one unit short, at a rate of zero and no estimate", n, redeem(n, f, holds-1, 0), ErrNoReplacement)
+	n = waiting(holds, pays)
 	if err := redeem(n, f, holds, testRate); err != nil {
 		t.Errorf("an output of the fee and the floor: %v", err)
 	} else if sent := sentTx(t, n); sent.Outputs[0].Value != 546 {
 		t.Errorf("an output of the fee and the floor: the claim keeps %d, want 546", sent.Outputs[0].Value)
+	}
+	// That output pays the node's ask and not a rate above it: the builder
+	// refuses the rate given, as it does for Redeem.
+	n = waiting(holds, pays)
+	err = redeem(n, f, holds, ask+1_000)
+	refused("a rate above the node's ask that the output cannot pay", n, err, nil)
+	if errors.Is(err, ErrNoReplacement) {
+		t.Errorf("a rate above the node's ask that the output cannot pay: got %v, want the builder's refusal", err)
 	}
 
 	// What Redeem refuses, the margin apart.
@@ -306,7 +424,7 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 	n = mempoolNode(t, f, lock, "1.0", nil)
 	n.answers["gettxout"] = fixed(json.RawMessage("null"))
 	refused("a block spent the output", n, redeem(n, f, f.lock.Value, testRate), ErrSpent)
-	n = waiting(f.lock.Value, weight, 3_000)
+	n = waiting(f.lock.Value, held{size: size, own: 3_000})
 	n.answers["gettxout"] = func(p []interface{}) (interface{}, error) {
 		if p[2] == true {
 			return json.RawMessage("null"), nil
@@ -316,7 +434,7 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 	refused("a spend waits and the funding is one short of the depth", n, redeem(n, f, f.lock.Value, testRate), ErrShallow)
 	wrong := f
 	wrong.secret[0] ^= 1
-	n = waiting(f.lock.Value, weight, 3_000)
+	n = waiting(f.lock.Value, held{size: size, own: 3_000})
 	refused("another secret", n, redeem(n, wrong, f.lock.Value, testRate), nil)
 
 	// At a rate of zero a node with no estimate is refused as Redeem refuses
@@ -324,11 +442,11 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 	const noData = `{"errors":["Insufficient data or no feerate found"],"blocks":2}`
 	n = estimating(mempoolNode(t, f, lock, "1.0", nil), noData)
 	refused("no estimate at a rate of zero", n, redeem(n, f, f.lock.Value, 0), ErrEstimate)
-	n = estimating(waiting(f.lock.Value, weight, 3_000), noData)
+	n = estimating(waiting(f.lock.Value, held{size: size, own: 3_000}), noData)
 	refused("no estimate at a rate of zero, a refund waiting", n, redeem(n, f, f.lock.Value, 0), ErrEstimate)
 
 	// Answers of the node the package does not build on.
-	n = waiting(f.lock.Value, weight, 3_000)
+	n = waiting(f.lock.Value, held{size: size, own: 3_000})
 	n.answers["getmempoolinfo"] = fixed(json.RawMessage(`{"incrementalrelayfee":0.01000001}`))
 	err = redeem(n, f, f.lock.Value, testRate)
 	refused("an incremental rate above the ceiling", n, err, nil)
@@ -336,12 +454,15 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 		t.Errorf("an incremental rate above the ceiling: got %v, want the node's rate refused", err)
 	}
 	for name, entry := range map[string]string{
-		"no weight":                  `{"fees":{"descendant":0.00003}}`,
-		"a weight above a block's":   `{"weight":4000001,"fees":{"descendant":0.00003}}`,
-		"no fees of the descendants": `{"weight":1220,"fees":{"base":0.00003}}`,
-		"fees that are no amount":    `{"weight":1220,"fees":{"descendant":-0.00003}}`,
+		"no weight":                          `{"fees":{"modified":0.00003,"descendant":0.00003}}`,
+		"a weight above a block's":           `{"weight":4000001,"fees":{"modified":0.00003,"descendant":0.00003}}`,
+		"no fee of its own":                  `{"weight":1220,"fees":{"base":0.00003,"descendant":0.00003}}`,
+		"no fees with all below it":          `{"weight":1220,"fees":{"base":0.00003,"modified":0.00003}}`,
+		"a fee of its own that is no amount": `{"weight":1220,"fees":{"modified":-0.00003,"descendant":0.00003}}`,
+		"fees below it that are no amount":   `{"weight":1220,"fees":{"modified":0.00003,"descendant":-0.00003}}`,
+		"a fee of its own above the sum":     `{"weight":1220,"fees":{"modified":0.00003001,"descendant":0.00003}}`,
 	} {
-		n = waiting(f.lock.Value, weight, 3_000)
+		n = waiting(f.lock.Value, held{size: size, own: 3_000})
 		n.answers["getmempoolentry"] = fixed(json.RawMessage(entry))
 		err = redeem(n, f, f.lock.Value, testRate)
 		refused("an entry with "+name, n, err, nil)
@@ -349,7 +470,7 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 			t.Errorf("an entry with %s: got %v, want the answer refused", name, err)
 		}
 	}
-	n = waiting(f.lock.Value, weight, 3_000)
+	n = waiting(f.lock.Value, held{size: size, own: 3_000})
 	n.answers["getmempoolentry"] = func([]interface{}) (interface{}, error) {
 		return nil, &rpc.Error{Code: rpc.CodeInvalidAddressOrKey, Message: "Transaction not in mempool"}
 	}
@@ -359,9 +480,9 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 	// counts, and one unit more: the first is a rate to refuse, the second no
 	// figure at all.
 	most := ((math.MaxInt64-priced)/1000 - (100*priced+999)/1000 - 1) / (4 * priced)
-	n = waiting(f.lock.Value, 4, most)
+	n = waiting(f.lock.Value, held{size: 1, own: most})
 	refused("the largest fees counted", n, redeem(n, f, f.lock.Value, testRate), ErrNoReplacement)
-	n = waiting(f.lock.Value, 4, most+1)
+	n = waiting(f.lock.Value, held{size: 1, own: most + 1})
 	err = redeem(n, f, f.lock.Value, testRate)
 	refused("fees past the largest counted", n, err, nil)
 	if errors.Is(err, ErrNoReplacement) {
@@ -427,9 +548,8 @@ func TestARefundThatCarriesTheSecretIsNoClaim(t *testing.T) {
 	ctx := context.Background()
 	f, refund := falseSecretFixture(t)
 	lock := int64(f.lock.Contract.LockTime)
-	weight := 4 * int64(len(must(t, refund.Bytes)))
 	node := func() *fakeNode {
-		return spentBy(t, mempoolNode(t, f, lock, "1.0", nil, refund), f, refund, weight, 3_000, 100)
+		return spentBy(t, mempoolNode(t, f, lock, "1.0", nil, refund), f, refund, held{size: int64(len(must(t, refund.Bytes))), own: 3_000}, 100)
 	}
 
 	n := node()

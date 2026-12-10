@@ -37,6 +37,28 @@ func refundRaw(t *testing.T, lock otherchain.Lock, k otherchain.Key, selector []
 	return tx
 }
 
+// childRaw signs by hand a spend of parent's output 0, a key-hash output of
+// k, that pays fee and returns the rest to the same script.
+func childRaw(t *testing.T, parent *otherchain.Tx, k otherchain.Key, fee int64) *otherchain.Tx {
+	t.Helper()
+	id, err := parent.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := parent.Outputs[0]
+	tx := &otherchain.Tx{
+		Version: 2,
+		Inputs:  []otherchain.TxIn{{Prev: otherchain.OutPoint{TxID: id}, Sequence: 0xfffffffe}},
+		Outputs: []otherchain.TxOut{{Value: out.Value - fee, Script: out.Script}},
+	}
+	digest, err := otherchain.SignatureHash(tx, 0, out.Script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx.Inputs[0].ScriptSig = append(push(k.Sign(digest)), push(k.PublicKey())...)
+	return tx
+}
+
 // atLockHeight funds a contract on a new secret whose lock height is MinDepth
 // + 1 blocks above the tip, the nearest Participate takes, and mines to short
 // blocks below that height.
@@ -60,10 +82,12 @@ func (c *caseRun) atLockHeight(r *regtest, short int64) ([32]byte, otherchain.Lo
 // claim that pays more in its place: RedeemPublicSecret at a rate below the
 // refund's sends one, and the next block holds it. A refund whose fee puts
 // the claim above the chain's ceiling is refused with ErrNoReplacement, and
-// replaced at the rate that refusal names. A refund that carries the secret
-// as its selector is replaced as any other. Litecoin Core 0.21.5.8 and
-// Dogecoin Core 1.14.9 keep a waiting refund over a claim that pays more, so
-// there RedeemPublicSecret refuses and sends nothing.
+// replaced at the rate that refusal names. A refund with a child that pays
+// far more than it is replaced for the fees of the two and the node's
+// increment. A refund that carries the secret as its selector is replaced as
+// any other. Litecoin Core 0.21.5.8 and Dogecoin Core 1.14.9 keep a waiting
+// refund over a claim that pays more, so there RedeemPublicSecret refuses and
+// sends nothing.
 func (c *caseRun) publicSecret(t *testing.T) {
 	r := c.r.on(t)
 	to := payTo(t, c.claimKey)
@@ -152,7 +176,7 @@ func (c *caseRun) publicSecret(t *testing.T) {
 	if !errors.Is(err, otherchain.ErrNoReplacement) || id != "" || !r.inMempool(waiting) {
 		t.Fatalf("RedeemPublicSecret over a refund above the ceiling: %q, %v, want ErrNoReplacement", id, err)
 	}
-	named := regexp.MustCompile(`only at ([0-9]+) per`).FindStringSubmatch(err.Error())
+	named := regexp.MustCompile(`replaced at ([0-9]+) per`).FindStringSubmatch(err.Error())
 	if named == nil {
 		t.Fatalf("the refusal names no rate: %v", err)
 	}
@@ -167,6 +191,33 @@ func (c *caseRun) publicSecret(t *testing.T) {
 		t.Fatalf("RedeemPublicSecret at the rate named, %d: %v", rate, err)
 	}
 	mined("at the rate the refusal named", id, s, l)
+
+	// The refund pays 30,000 and its child 280,000, at a rate far above the
+	// refund's. The claim replaces the two for their fees and the node's
+	// increment. Priced as if the refund's size had paid all those fees, it
+	// would be above the ceiling and refused.
+	s, l = c.atLockHeight(r, 0)
+	refund = refundRaw(t, l, c.refundKey, []byte{0x00}, 30_000, payTo(t, c.refundKey))
+	if waiting, err = refund.ID(); err != nil {
+		t.Fatal(err)
+	}
+	child := childRaw(t, refund, c.refundKey, 280_000)
+	below, err := child.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tx := range []*otherchain.Tx{refund, child} {
+		if err := r.send(tx); err != nil {
+			t.Fatalf("the refund and its child: %v", err)
+		}
+	}
+	if id, err = redeem(l, s, c.rate); err != nil || r.inMempool(waiting) || r.inMempool(below) || !r.inMempool(id) {
+		t.Fatalf("RedeemPublicSecret over a refund with a child: %q, %v", id, err)
+	}
+	if paid := l.Value - r.paid(id, to); paid <= 310_000 || paid > 310_100 {
+		t.Fatalf("the claim pays %d over a refund and a child that paid 310,000", paid)
+	}
+	mined("over a refund with a child", id, s, l)
 
 	// A secret of 31 zero bytes and 0x80 reads as false in a script, so a
 	// funder that drew it can push it as its refund's selector. The node

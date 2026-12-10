@@ -354,12 +354,13 @@ func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]by
 // which names it: raise it with Raise. A refund that waits is replaced, since
 // Bitcoin Core 32.1 takes a claim that pays more in its place, whatever the
 // refund's sequence. The claim pays feePerKB, or the node's estimate at zero,
-// and at least what the node asks of the replacement (replacementRate). The
-// funder set that refund's fee, so the rise is bounded: a replacement the
-// node takes only above feePerKB and above 1,000,000 base units per 1,000
-// bytes, or at a fee that leaves the output below the chain's floor, is
-// refused with ErrNoReplacement, which names the rate. Pass that rate to pay
-// it.
+// and at least the rate at which the node's fee rules take the replacement
+// (replacementRate). The funder set the fees that rate answers, so the call
+// bounds what it pays unasked. A rate above feePerKB and above 1,000,000 base
+// units per 1,000 bytes is refused with ErrNoReplacement, which names it:
+// pass that rate to pay it. An output that cannot pay the fee of that rate
+// and keep the chain's floor is refused with ErrNoReplacement whatever
+// feePerKB is.
 //
 // Litecoin Core 0.21.5.8 replaces no spend, Dogecoin Core 1.14.9 none that
 // does not signal, and neither names the spend of an output. On those chains
@@ -412,14 +413,18 @@ func RedeemPublicSecret(ctx context.Context, n Node, p Params, l Lock, secret [3
 		if needed, err = replacementRate(ctx, n, p, waiting, priced); err != nil {
 			return "", err
 		}
+		// The claim pays that rate or more, so no rate given changes this.
+		// The fee is counted as the builder counts it.
+		if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {
+			return "", fmt.Errorf("%w: the waiting spend %s is replaced at %d per 1,000 bytes, and the output of %d does not pay that and keep the floor of %d", ErrNoReplacement, waiting, needed, funded.Value, rule.floor)
+		}
 	}
 	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
 		return "", err
 	}
 	if needed > feePerKB {
-		// The second test multiplies only a rate at or below maxRate.
-		if needed > rule.maxRate || funded.Value-(priced*needed+999)/1000 < rule.floor {
-			return "", fmt.Errorf("%w: a claim replaces the waiting spend %s only at %d per 1,000 bytes, above the rate of %d; that is above the ceiling of %d, or more than the output of %d pays", ErrNoReplacement, waiting, needed, feePerKB, rule.maxRate, funded.Value)
+		if needed > rule.maxRate {
+			return "", fmt.Errorf("%w: the waiting spend %s is replaced at %d per 1,000 bytes, above the rate of %d and above the ceiling of %d; pass that rate to pay it", ErrNoReplacement, waiting, needed, feePerKB, rule.maxRate)
 		}
 		feePerKB = needed
 	}
