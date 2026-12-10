@@ -145,11 +145,81 @@ func TestAPayeeWithAPublicSecretSendsOverAWaitingRefund(t *testing.T) {
 	b.quiet(t, "Claim with a spend in the mempool")
 }
 
+// reformed returns the spend with another sequence and lock time. Its
+// signature no longer verifies: the bench's node holds what it is told to
+// hold, and the regtest case signs such a refund for a real node.
+func reformed(spend *tx.Transaction, sequence, lockTime uint32) *tx.Transaction {
+	s := clone(spend)
+	s.Inputs[0].Sequence = sequence
+	s.LockTime = lockTime
+	return s
+}
+
+// A payer can sign its refund with sequence 0xfffffffe, which does not signal
+// replacement. From node 2.7.0 a mempool spend of a witness version 6 output
+// that sets a lock time has no opt-out from replacement while the version 6
+// rules run (soqucoin src/validation.cpp, the check for conflicts), and a
+// refund sets its lock time to pass the script. ClaimPublicSecret replaces
+// that refund as it replaces one that signals: at the lock height and past
+// it, at no rate and at a rate below what the node asks. The node reads the
+// sequence and the lock time and not the kind of the spend, so a claim in
+// another form is replaced as well when it sets a lock time, or signals with
+// none.
+func TestAPublicSecretClaimReplacesARefundThatDoesNotSignal(t *testing.T) {
+	ctx := context.Background()
+	refund := func(b *bench) *tx.Transaction { return b.refund(t) }
+	claim := func(b *bench) *tx.Transaction { return b.claim(t) }
+	for _, c := range []struct {
+		name     string
+		tip      int64
+		spend    func(b *bench) *tx.Transaction
+		sequence uint32
+		lockTime uint32
+		asked    int64 // the claim's rate; zero takes the estimate
+	}{
+		{"a refund at the lock height, the claim at no rate", testLockHeight, refund, ClaimSequence, testLockHeight, 0},
+		{"a refund past the lock height, the claim asked at its own rate", testLockHeight + 1, refund, ClaimSequence, testLockHeight, testFeeRate},
+		{"a refund under a later lock time", testLockHeight + 9, refund, ClaimSequence, testLockHeight + 9, 0},
+		{"a refund under a lock time of 1", testLockHeight, refund, ClaimSequence, 1, 0},
+		{"a claim in another form, which sets a lock time", testLockHeight - 1, claim, ClaimSequence, testLockHeight - 1, 0},
+		{"a claim in another form, which signals and sets no lock time", testLockHeight - 1, claim, RefundSequence, 0, 0},
+	} {
+		b := newBench(t)
+		b.node.info.Blocks, b.node.info.Headers = c.tip, c.tip
+		b.node.mempoolSpends = true
+		b.node.estimate = rpc.FeeEstimate{NodeRate: types.RecommendedFeeRate, Rate: types.RecommendedFeeRate, Blocks: 2}
+		waiting := reformed(c.spend(b), c.sequence, c.lockTime)
+		b.node.spender = held(waiting, testFundedValue-waiting.Outputs[0].Value, false)
+		got, err := ClaimPublicSecret(ctx, b.node, b.party(b.payee), b.terms, b.funded.TxID, b.funded.Vout, b.preimage,
+			Spend{PayToAddress: b.payee.addr, FeeRate: c.asked}, b.keep)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if err := VerifySpend(got, b.p, testFundedValue); err != nil {
+			t.Errorf("%s: the claim does not verify: %v", c.name, err)
+		}
+		fee := testFundedValue - got.Outputs[0].Value
+		if !nodeTakesReplacement(fee, got.VSize(), b.node.spender.Entry) {
+			t.Errorf("%s: the claim pays %d for %d virtual bytes, and the node keeps the waiting spend of %d for %d", c.name, fee, got.VSize(), b.node.spender.Entry.Fee, b.node.spender.Entry.Size)
+		}
+		if priced := largestForm(got).VSize() + tx.FeeMarginVBytes; floorRule(fee-priced, priced, got.VSize(), b.node.spender.Entry) {
+			t.Errorf("%s: the claim pays %d, one shor a vB more than the floor would", c.name, fee)
+		}
+		if len(b.record) != 1 || len(b.node.sent) != 1 || b.node.sent[0] != got.SerializeHex() {
+			t.Errorf("%s: %d records and %d broadcasts, want the claim recorded and sent once", c.name, len(b.record), len(b.node.sent))
+		}
+	}
+}
+
 // The claim of a public secret cannot replace every waiting spend: a claim,
-// which does not signal replacement, a refund whose fees leave the claim's
-// output below its floor, and one whose rate passes the claim's ceiling. Each
-// is refused with ErrNoReplacement and nothing is recorded or sent. A spend
-// the node names that does not spend the output is a transient answer.
+// which neither signals replacement nor sets a lock time, a refund whose fees
+// leave the claim's output below its floor, and one whose rate passes the
+// claim's ceiling. Each is refused with ErrNoReplacement and nothing is
+// recorded or sent. The lock time decides and not the kind of the spend: a
+// refund's bytes with a lock time of zero and no signal are refused like a
+// claim. A spend the node names that does not spend the output is a transient
+// answer.
 func TestAPublicSecretClaimRefusesWhatItCannotReplace(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -160,6 +230,14 @@ func TestAPublicSecretClaimRefusesWhatItCannotReplace(t *testing.T) {
 		{"a waiting claim", func(b *bench) *rpc.MempoolSpend {
 			claim := b.claim(t)
 			return held(claim, testFundedValue-claim.Outputs[0].Value, false)
+		}, ErrNoReplacement},
+		{"a refund's bytes with no signal and a lock time of zero", func(b *bench) *rpc.MempoolSpend {
+			refund := reformed(b.refund(t), ClaimSequence, 0)
+			return held(refund, testFundedValue-refund.Outputs[0].Value, false)
+		}, ErrNoReplacement},
+		{"a refund that does not signal, whose fees leave the claim below its floor", func(b *bench) *rpc.MempoolSpend {
+			refund := reformed(b.refund(t), ClaimSequence, testLockHeight)
+			return held(refund, testFundedValue-2*tx.SoftDustLimit, false)
 		}, ErrNoReplacement},
 		{"a refund whose fees leave the claim below its floor", func(b *bench) *rpc.MempoolSpend {
 			refund := b.refund(t)

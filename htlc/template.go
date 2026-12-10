@@ -60,7 +60,11 @@ const MaxLockHeight Height = 499_999_999
 // does (src/policy/rbf.cpp), so a node's mempool does not replace a claim it
 // holds and can replace a refund with a claim that pays more. The payee
 // cannot replace its own claim either: a claim's fee is not raised by sending
-// the claim again at a higher rate.
+// the claim again at a higher rate. From node 2.7.0 a refund's place does not
+// rest on its sequence: a mempool spend of a witness version 6 output that
+// sets a lock time is replaced under any sequence (src/validation.cpp, the
+// check for conflicts), and a refund sets one. The claim's lock time of 0
+// keeps its place there.
 const (
 	ClaimSequence  uint32 = 0xfffffffe
 	RefundSequence uint32 = 0xfffffffd

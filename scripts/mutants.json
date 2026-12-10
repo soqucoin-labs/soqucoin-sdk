@@ -5524,9 +5524,9 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAPublicSecretClaimRefusesWhatItCannotReplace",
-      "find": "\tif !signals {\n",
+      "find": "\tif !signals && t.LockTime == 0 {\n",
       "replace": "\tif false {\n",
-      "why": "A waiting claim does not signal replacement; a claim built to replace it is refused by the node and shows nothing new. The party raises its own claim with Raise."
+      "why": "A waiting claim neither signals replacement nor sets a lock time; a claim built to replace it is refused by the node and shows nothing new. The party raises its own claim with Raise."
     },
     {
       "id": "htlc-public-secret-claim-trusts-the-spender-named",
@@ -6148,6 +6148,24 @@
       "find": "const estimateTarget = 2",
       "replace": "const estimateTarget = 3",
       "why": "The documents state a target of 2 blocks, the least Bitcoin Core and Litecoin Core answer for."
+    },
+    {
+      "id": "htlc-public-secret-claim-keeps-a-refund-that-does-not-signal",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimReplacesARefundThatDoesNotSignal",
+      "find": "\tif !signals && t.LockTime == 0 {\n",
+      "replace": "\tif !signals {\n",
+      "why": "From node 2.7.0 a mempool spend of the contract's output that sets a lock time is replaced under any sequence, and a refund sets one. A claim that refuses it gives up an output the node would hand the payee."
+    },
+    {
+      "id": "htlc-public-secret-claim-asks-a-lock-time-of-a-spend-that-signals",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimReplacesARefundThatDoesNotSignal",
+      "find": "\tif !signals && t.LockTime == 0 {\n",
+      "replace": "\tif t.LockTime == 0 {\n",
+      "why": "A waiting spend that signals replacement is replaced whatever its lock time, as before node 2.7.0."
     }
   ]
 }
