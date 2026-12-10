@@ -503,6 +503,116 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 	}
 }
 
+// Bitcoin Core refuses from sendrawtransaction with no maxfeerate a fee above
+// sendLimit's for the transaction's size. RedeemPublicSecret refuses such a
+// claim over a waiting refund before sending, and the rate a refusal tells
+// the caller to pass is one whose claim the node takes.
+func TestRedeemPublicSecretStaysUnderTheSendLimit(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, Bitcoin)
+	lock := int64(f.lock.Contract.LockTime)
+	refund, err := BuildRefund(f.p, f.lock, f.refund, f.payTo, testRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priced, err := claimSize(f.lock, f.secret, f.claim, f.payTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(h held) *fakeNode {
+		return spentBy(t, mempoolNode(t, f, lock, "1.0", nil, refund), f, refund, h, 100)
+	}
+	redeem := func(n *fakeNode, rate int64) error {
+		_, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, rate)
+		return err
+	}
+	// overLimit is the node's test at v32.1 (src/rpc/mempool.cpp:144-147,
+	// src/node/transaction.h:28): the fee above 0.1 coin per 1,000 bytes of
+	// the claim's length, rounded up.
+	overLimit := func(rate int64) bool {
+		tx := claimAt(t, f, f.lock.Value, rate)
+		size := int64(len(must(t, tx.Bytes)))
+		return f.lock.Value-tx.Outputs[0].Value > (10_000_000*size+999)/1000
+	}
+
+	// Rates given by the caller over a refund that asks little, around the
+	// limit for each length the signed claim can have.
+	small := held{size: priced, own: priced}
+	var sent, refused int
+	for size := priced - 3; size <= priced; size++ {
+		edge := 10_000_000 * size / priced
+		for rate := edge - 3; rate <= edge+3; rate++ {
+			n := waiting(small)
+			err := redeem(n, rate)
+			if overLimit(rate) {
+				refused++
+				if !errors.Is(err, ErrNoReplacement) || called(n, "sendrawtransaction") {
+					t.Errorf("rate %d, over the limit: got %v after %v, want ErrNoReplacement and nothing sent", rate, err, n.calls)
+				}
+				continue
+			}
+			sent++
+			if err != nil {
+				t.Errorf("rate %d, under the limit: %v", rate, err)
+			} else if txHex(t, sentTx(t, n)) != txHex(t, claimAt(t, f, f.lock.Value, rate)) {
+				t.Errorf("rate %d: the claim sent is not BuildClaim's at the rate", rate)
+			}
+		}
+	}
+	if sent == 0 || refused == 0 {
+		t.Fatalf("the rates around the limit gave %d sent and %d refused, want both", sent, refused)
+	}
+
+	// A refund whose replacement asks above the limit: no rate passed sends,
+	// and no refusal tells the caller to pass one.
+	high := held{size: priced, own: 11_000 * priced}
+	ask := rateFor(priced, leastTaken(priced, high, 100))
+	if !overLimit(ask) {
+		t.Fatalf("the case asks %d, want a claim over the limit", ask)
+	}
+	for _, rate := range []int64{testRate, 0, ask} {
+		n := waiting(high)
+		if rate == 0 {
+			n = estimating(n, `{"feerate":0.0001,"blocks":2}`)
+		}
+		err := redeem(n, rate)
+		if !errors.Is(err, ErrNoReplacement) || strings.Contains(err.Error(), "pass that rate") || called(n, "sendrawtransaction") {
+			t.Errorf("a replacement over the limit, rate %d: got %v after %v, want ErrNoReplacement with no rate to pass and nothing sent", rate, err, n.calls)
+		}
+	}
+
+	// A refund whose replacement asks just under the limit: the refusal
+	// names the rate, and the rate it names is sent.
+	under := held{size: priced, own: 9_900 * priced}
+	ask = rateFor(priced, leastTaken(priced, under, 100))
+	if ask <= 1_000_000 || overLimit(ask) {
+		t.Fatalf("the case asks %d, want above the ceiling and under the limit", ask)
+	}
+	n := waiting(under)
+	if err := redeem(n, testRate); !errors.Is(err, ErrNoReplacement) || !strings.Contains(err.Error(), fmt.Sprintf("replaced at %d per", ask)) || called(n, "sendrawtransaction") {
+		t.Errorf("a replacement under the limit: got %v after %v, want the rate %d named and nothing sent", err, n.calls, ask)
+	}
+	n = waiting(under)
+	if err := redeem(n, ask); err != nil {
+		t.Errorf("the rate the refusal named: %v", err)
+	} else if txHex(t, sentTx(t, n)) != txHex(t, claimAt(t, f, f.lock.Value, ask)) {
+		t.Errorf("the rate the refusal named: the claim does not pay it")
+	}
+}
+
+// Redeem reads the output with the mempool counted: a claim of the caller's
+// own that waits leaves the output spent, and Redeem sends no second claim.
+func TestRedeemRefusesAnOutputSpentInTheMempool(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	inclusion := int64(3)
+	claim := claimAt(t, f, f.lock.Value, testRate)
+	n := mempoolNode(t, f, int64(f.lock.Contract.LockTime)-6-inclusion, "1.0", nil, claim)
+	id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, inclusion)
+	if !errors.Is(err, ErrSpent) || id != "" || called(n, "sendrawtransaction") {
+		t.Errorf("Redeem over a waiting claim: got %q, %v after %v, want ErrSpent and nothing sent", id, err, n.calls)
+	}
+}
+
 // The mempool can lose the spend between the two reads: the node then names
 // none, and RedeemPublicSecret sends the claim at the rate.
 func TestRedeemPublicSecretSendsWhenTheWaitingSpendIsGone(t *testing.T) {

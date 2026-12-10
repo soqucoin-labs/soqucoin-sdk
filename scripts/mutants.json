@@ -6213,6 +6213,42 @@
       "why": "Litecoin Core replaces no spend and Dogecoin Core none that does not signal, and neither names the spend of an output. A claim sent over a waiting spend there is refused by the node."
     },
     {
+      "id": "otherchain-redeem-public-secret-sends-over-the-send-limit",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "if err := underSendLimit(p, funded, secret, k, payTo, max(needed, feePerKB), waiting); err != nil {",
+      "replace": "if err := error(nil); err != nil {",
+      "why": "A Bitcoin node refuses from sendrawtransaction with no maxfeerate a fee above 0.1 coin per 1,000 bytes. A claim over it is refused before sending, and no refusal tells the caller to pass a rate whose claim the node refuses."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-send-limit-at-the-rate-needed-alone",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "underSendLimit(p, funded, secret, k, payTo, max(needed, feePerKB), waiting)",
+      "replace": "underSendLimit(p, funded, secret, k, payTo, needed, waiting)",
+      "why": "The claim is sent at the rate given when it is above the rate needed, so the limit is checked at that rate."
+    },
+    {
+      "id": "otherchain-send-limit-one-byte-loose",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "if fee > sendLimit/1000*size {",
+      "replace": "if fee > sendLimit/1000*(size+1) {",
+      "why": "The node counts the length of the claim it is sent, which is shorter than the length the fee was priced at when the signature is. The check uses the signed length."
+    },
+    {
+      "id": "otherchain-redeem-reads-the-confirmed-set-alone",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesAnOutputSpentInTheMempool",
+      "find": "funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)",
+      "replace": "funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, false)",
+      "why": "An output a waiting claim spends reads as unspent in the confirmed set, and a second claim would be sent over the caller's own."
+    },
+    {
       "id": "otherchain-redeem-public-secret-over-a-waiting-claim",
       "file": "otherchain/node.go",
       "package": "./otherchain",
@@ -6244,8 +6280,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemPublicSecretSendsInsideTheMarginAndPastTheLockHeight",
-      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\tif needed > feePerKB {",
-      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\tif needed > feePerKB {",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\tif waiting != \"\" {",
+      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\tif waiting != \"\" {",
       "why": "A rate of zero takes the node's estimate, as in Redeem."
     },
     {
@@ -6577,8 +6613,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestARefundThatCarriesTheSecretIsNoClaim",
-      "find": "if claim, err := claimBranch(tx.Inputs[0].ScriptSig, contract); err != nil || !claim {",
-      "replace": "if claim, err := claimBranch(tx.Inputs[0].ScriptSig, contract); err != nil && !claim {",
+      "find": "\t\t\tif !claim {\n\t\t\t\treturn nil, nil, nil, fmt.Errorf(\"%w: %s spends the contract and not by its claim branch\"",
+      "replace": "\t\t\tif !claim && false {\n\t\t\t\treturn nil, nil, nil, fmt.Errorf(\"%w: %s spends the contract and not by its claim branch\"",
       "why": "Raise signs the claim again to the destination of the transaction it is given. A refund that carries the secret pays the funder, so only a spend of the claim branch, which the claim key signed, is raised."
     },
     {

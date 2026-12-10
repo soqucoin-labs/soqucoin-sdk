@@ -11,7 +11,8 @@ import (
 
 var (
 	// ErrNoSecret reports a spend that carries no preimage of the secret
-	// hash: a refund, or a spend of something else.
+	// hash: a refund that does not push the secret as its selector, or a
+	// spend of something else.
 	ErrNoSecret = errors.New("otherchain: the spend does not carry the secret")
 	// ErrSecretLength reports a spend that carries a preimage of the secret
 	// hash that is not 32 bytes long. The contract of this package cannot be

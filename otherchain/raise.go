@@ -40,9 +40,10 @@ var (
 	// that waits in the node's mempool and that its claim does not replace.
 	// On Litecoin and Dogecoin that is any waiting spend. On Bitcoin it is a
 	// refund whose replacement is priced above the rate given and above the
-	// chain's ceiling of 1,000,000 base units per 1,000 bytes, or at a fee
-	// the output cannot pay and keep the chain's floor; the error names the
-	// rate. Nothing was built or sent.
+	// chain's ceiling of 1,000,000 base units per 1,000 bytes, at a fee the
+	// output cannot pay and keep the chain's floor, or at a fee above what
+	// the node takes from sendrawtransaction without a maxfeerate; the error
+	// names the rate. Nothing was sent.
 	ErrNoReplacement = errors.New("otherchain: the claim does not replace the spend that waits in the mempool")
 )
 
@@ -213,8 +214,12 @@ func ancestry(ctx context.Context, n Node, l Lock, waiting string) ([]*Tx, []int
 		sizes = append([]int64{int64(len(legacy))}, sizes...)
 		prev := tx.Inputs[0].Prev
 		if prev.Index == l.OutPoint.Index && strings.EqualFold(prev.TxID, l.OutPoint.TxID) {
-			if claim, err := claimBranch(tx.Inputs[0].ScriptSig, contract); err != nil || !claim {
-				return nil, nil, nil, fmt.Errorf("%w: %s spends the contract and not by its claim branch (%v)", ErrDescendants, id, err)
+			claim, err := claimBranch(tx.Inputs[0].ScriptSig, contract)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%w: %s spends the contract with a scriptSig that cannot be read: %v", ErrDescendants, id, err)
+			}
+			if !claim {
+				return nil, nil, nil, fmt.Errorf("%w: %s spends the contract and not by its claim branch", ErrDescendants, id)
 			}
 			if _, err := SecretFromScriptSig(tx.Inputs[0].ScriptSig, l.Contract.SecretHash); err != nil {
 				return nil, nil, nil, fmt.Errorf("%w: %s spends the contract without its secret: %v", ErrDescendants, id, err)

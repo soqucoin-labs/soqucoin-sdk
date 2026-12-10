@@ -708,6 +708,8 @@ On Bitcoin the claim pays your rate, or the node's estimate at a rate of zero. I
 
 The funder sets the refund's fee, so the rise has a bound. `RedeemPublicSecret` pays up to 0.01 BTC per 1,000 bytes without asking. Above that and above your rate it refuses with `otherchain.ErrNoReplacement`, and the error names the rate. Pass that rate to pay it. It refuses the same way when the output can't pay the fee and keep 546 satoshis.
 
+Bitcoin Core refuses a fee above 0.1 BTC per 1,000 bytes from `sendrawtransaction` unless the call raises `maxfeerate`. `RedeemPublicSecret` sends without it. It refuses such a claim with `otherchain.ErrNoReplacement` before sending, and it never names a rate above that limit. To pay more, build the claim with `otherchain.BuildClaim` and send it yourself with a higher `maxfeerate`. The funder pays the refund's fee from the lock, so a large lock makes that outbid cheap for the funder.
+
 The funder can answer your claim with a refund that pays more again, and Bitcoin Core 32.1 takes it. Call `RedeemPublicSecret` again while the output is unspent. Each side can outbid the other until a block holds one spend. Your first defence stays a claim in a block before the lock height.
 
 Does a claim of yours wait on Bitcoin? `RedeemPublicSecret` then refuses with `otherchain.ErrClaimWaiting`, and the error names the claim. Raise it with `Raise`.
