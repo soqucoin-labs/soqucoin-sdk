@@ -55,6 +55,13 @@ var (
 	// ErrNotHeight reports a contract locked to a time, which the package
 	// does not audit or spend; asking again does not change the answer.
 	ErrNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
+	// ErrEstimate reports, to Redeem, Refund or Raise at a rate of zero, a
+	// node whose fee estimate the package does not use: none, an error, a
+	// rate of zero or below, one found for more blocks than the chain's
+	// lockpair.MinInclusion, or one above the chain's ceiling of 1,000,000
+	// base units per 1,000 bytes on Bitcoin and Litecoin and 100,000,000 on
+	// Dogecoin. Nothing was built or sent; pass a rate.
+	ErrEstimate = errors.New("otherchain: the node gave no fee estimate the package uses")
 )
 
 // Node is the JSON-RPC of a Bitcoin Core, Litecoin Core or Dogecoin Core node.
@@ -280,7 +287,10 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 // leaves int64, is refused with the same error before the node is asked.
 //
 // inclusion counts on feePerKB getting the claim into a block. On Dogecoin
-// that is at least 1,000,000 base units per 1,000 bytes. A claim that waits
+// that is at least 1,000,000 base units per 1,000 bytes. A feePerKB of zero
+// takes the node's estimate for 2 blocks, after the audit; a node with no
+// estimate the package uses is refused with ErrEstimate and nothing is
+// built (see ErrEstimate for the bounds). A claim that waits
 // is raised with Raise, before the lock height: from it on, the funder's
 // refund is valid, and on Bitcoin it can take the claim's place. On Litecoin
 // and Dogecoin Raise spends the claim's output, so Redeem refuses there,
@@ -302,6 +312,9 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 	if left := int64(l.Contract.LockTime) - tip; left < depth+inclusion {
 		return "", fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, tip, depth+inclusion)
 	}
+	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
+		return "", err
+	}
 	tx, err := BuildClaim(p, funded, secret, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
@@ -320,7 +333,8 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 // from the node's confirmed set (gettxout, the mempool not counted), refuses
 // with ErrTipMoved or ErrWrongScript, refuses with ErrSpent an output spent
 // in a block and with ErrShallow a funding not yet confirmed, and builds on
-// the value the node holds, not on l.Value.
+// the value the node holds, not on l.Value. A feePerKB of zero takes the
+// node's estimate, as in Redeem.
 //
 // A refund signals replacement (BIP 125), so a refund that waits at too low a
 // rate is raised by a second Refund at a higher rate: Bitcoin Core 32.1 and
@@ -370,6 +384,9 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 		return "", err
 	}
 	l.Value = value
+	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
+		return "", err
+	}
 	tx, err := BuildRefund(p, l, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
@@ -538,6 +555,59 @@ func broadcast(ctx context.Context, n Node, id, rawHex string) error {
 		return fmt.Errorf("otherchain: the node gave %s for %s", txid, id)
 	}
 	return nil
+}
+
+// estimateTarget is the confirmation target asked of the node's estimate:
+// the least Bitcoin Core and Litecoin Core answer for, and below every
+// chain's lockpair.MinInclusion (3, 6, 10).
+const estimateTarget = 2
+
+// feeRate returns given when it is not zero, and the node's estimate when it
+// is. A negative given rate is left to the builder, which refuses it.
+//
+// The estimate is estimatesmartfee for estimateTarget blocks: with the mode
+// CONSERVATIVE on Bitcoin Core 32.1 and Litecoin Core 0.21.5.8, which take a
+// mode (src/rpc/fees.cpp line 52 and src/rpc/mining.cpp line 1050), and alone
+// on Dogecoin Core 1.14.9, which takes one argument (src/rpc/mining.cpp line
+// 903). Its feerate, in coins per 1,000 bytes, is read as baseUnits reads a
+// value. feeRate refuses with ErrEstimate an answer with errors or no
+// feerate, a feerate of zero or below (Dogecoin's -1, line 933), one found
+// for more blocks than the chain's lockpair.MinInclusion (Dogecoin's
+// estimator searches upward from the target, src/policy/fees.cpp lines
+// 437-442), and one above the chain's maxRate. An estimate below the chain's
+// minRate pays minRate: on Dogecoin 1,000,000 base units, the rate from which
+// its block template takes a spend by fee (src/policy/policy.h line 32).
+func feeRate(ctx context.Context, n Node, chain Chain, given int64) (int64, error) {
+	if given != 0 {
+		return given, nil
+	}
+	params := []interface{}{estimateTarget, "CONSERVATIVE"}
+	if chain == Dogecoin {
+		params = params[:1]
+	}
+	var est struct {
+		FeeRate *json.Number `json:"feerate"`
+		Errors  []string     `json:"errors"`
+		Blocks  int64        `json:"blocks"`
+	}
+	if err := call(ctx, n, &est, "estimatesmartfee", params...); err != nil {
+		return 0, err
+	}
+	if len(est.Errors) > 0 || est.FeeRate == nil {
+		return 0, fmt.Errorf("%w: %q", ErrEstimate, est.Errors)
+	}
+	rate, err := baseUnits(*est.FeeRate)
+	if err != nil || rate <= 0 {
+		return 0, fmt.Errorf("%w: a feerate of %q", ErrEstimate, *est.FeeRate)
+	}
+	if most := lockpair.MinInclusion(lockpair.Chain(chain)); est.Blocks < 1 || est.Blocks > most {
+		return 0, fmt.Errorf("%w: found for %d blocks, more than %d or below 1", ErrEstimate, est.Blocks, most)
+	}
+	rule := legs[chain]
+	if rate > rule.maxRate {
+		return 0, fmt.Errorf("%w: %d per 1,000 bytes, above the ceiling of %d", ErrEstimate, rate, rule.maxRate)
+	}
+	return max(rate, rule.minRate), nil
 }
 
 func call(ctx context.Context, n Node, into interface{}, method string, params ...interface{}) error {

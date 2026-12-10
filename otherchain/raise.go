@@ -44,7 +44,9 @@ const maxChain = 25
 
 // Raise raises the fee of a claim of l that waits in the node's mempool,
 // sending a transaction that pays feePerKB for each 1,000 bytes, and returns
-// its identifier, also with an error from the node, as Redeem does.
+// its identifier, also with an error from the node, as Redeem does. A
+// feePerKB of zero takes the node's estimate, as in Redeem, and a negative
+// one is refused before the node is asked.
 //
 // waiting names the newest transaction of the claim: the claim Redeem sent,
 // or what the last Raise returned. Before anything is signed Raise refuses a
@@ -87,8 +89,8 @@ func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key,
 	if l.Contract.LockUnit != Height {
 		return "", ErrNotHeight
 	}
-	if feePerKB <= 0 {
-		return "", fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is not positive", feePerKB)
+	if feePerKB < 0 {
+		return "", fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is negative", feePerKB)
 	}
 	if _, err := txidBytes(waiting); err != nil {
 		return "", err
@@ -113,6 +115,9 @@ func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key,
 	}
 	chain, sizes, fees, err := ancestry(ctx, n, l, waiting)
 	if err != nil {
+		return "", err
+	}
+	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
 		return "", err
 	}
 	if p.chain == Bitcoin {

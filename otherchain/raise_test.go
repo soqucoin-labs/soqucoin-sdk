@@ -349,7 +349,7 @@ func TestRaiseRefusalsSendNothing(t *testing.T) {
 	}{
 		"zero params":              {f: fixture{p: Params{}}, node: mempoolNode(t, f, lock, "1.0", nil, claim), lock: f.lock, id: waiting, k: f.claim, rate: testRate * 10},
 		"a time lock":              {f: f, node: mempoolNode(t, f, lock, "1.0", nil, claim), lock: timeLock, id: waiting, k: f.claim, rate: testRate * 10, want: ErrNotHeight},
-		"no rate":                  {f: f, node: mempoolNode(t, f, lock, "1.0", nil, claim), lock: f.lock, id: waiting, k: f.claim},
+		"a negative rate":          {f: f, node: mempoolNode(t, f, lock, "1.0", nil, claim), lock: f.lock, id: waiting, k: f.claim, rate: -1},
 		"a bad identifier":         {f: f, node: mempoolNode(t, f, lock, "1.0", nil, claim), lock: f.lock, id: "xyz", k: f.claim, rate: testRate * 10},
 		"a rate too high":          {f: f, node: mempoolNode(t, f, lock, "1.0", nil, claim), lock: f.lock, id: waiting, k: f.claim, rate: math.MaxInt64 / 100},
 		"a key not NewKey's":       {f: f, node: mempoolNode(t, f, lock, "1.0", nil, claim), lock: f.lock, id: waiting, k: Key{}, rate: testRate * 10},

@@ -4264,8 +4264,8 @@
       "file": "otherchain/spend.go",
       "package": "./otherchain",
       "test": "TestMinDepth",
-      "find": "Dogecoin: {depth: 60, floor: 1_000_000},",
-      "replace": "Dogecoin: {depth: 6, floor: 1_000_000},",
+      "find": "Dogecoin: {depth: 60, floor: 1_000_000, minRate",
+      "replace": "Dogecoin: {depth: 6, floor: 1_000_000, minRate",
       "why": "Six one-minute Dogecoin blocks are an easy reorganisation away from a funding that disappears; the depth there is 60."
     },
     {
@@ -5905,6 +5905,150 @@
       "find": "\t\treturn r.incl\n\t}\n\treturn math.MaxInt64",
       "replace": "\t\treturn r.incl - 1\n\t}\n\treturn math.MaxInt64",
       "why": "Redeem would accept an inclusion the pair check refuses, so the claim deadline would count fewer blocks than the pair."
+    },
+    {
+      "id": "otherchain-estimate-for-a-negative-rate",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if given != 0 {",
+      "replace": "if given > 0 {",
+      "why": "A negative rate is the caller's error and is refused; taken as zero it would send a claim at a rate the caller never chose."
+    },
+    {
+      "id": "otherchain-estimate-two-arguments-to-dogecoin",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "params = params[:1]",
+      "replace": "params = params[:2]",
+      "why": "Dogecoin Core 1.14.9 takes exactly one argument to estimatesmartfee and refuses a second, so the default would never work there."
+    },
+    {
+      "id": "otherchain-estimate-errors-ignored",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if len(est.Errors) > 0 || est.FeeRate == nil {",
+      "replace": "if est.FeeRate == nil {",
+      "why": "An answer that reports errors is not an estimate to send a claim at."
+    },
+    {
+      "id": "otherchain-estimate-of-zero-taken",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if err != nil || rate <= 0 {",
+      "replace": "if err != nil || rate < 0 {",
+      "why": "A feerate of zero is no estimate; taken, it sends a claim at the least rate that stays out of blocks."
+    },
+    {
+      "id": "otherchain-estimate-for-a-longer-horizon",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "est.Blocks > most {",
+      "replace": "est.Blocks > most+1 {",
+      "why": "An estimate found for more blocks than the inclusion floor does not get the claim in before the margin is gone."
+    },
+    {
+      "id": "otherchain-estimate-for-no-blocks",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "est.Blocks < 1 ||",
+      "replace": "est.Blocks < 0 ||",
+      "why": "An answer that names no horizon is not checked against the inclusion floor."
+    },
+    {
+      "id": "otherchain-estimate-above-the-ceiling",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if rate > rule.maxRate {",
+      "replace": "if rate > rule.maxRate+1 {",
+      "why": "An estimate above the ceiling, wrong or not, spends the lock as fee."
+    },
+    {
+      "id": "otherchain-estimate-below-the-dogecoin-floor",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "return max(rate, rule.minRate), nil",
+      "replace": "return rate, nil",
+      "why": "A Dogecoin claim below 0.01 DOGE per 1,000 bytes enters a block only through the priority area, which a producer may run without."
+    },
+    {
+      "id": "otherchain-estimate-ceiling-bitcoin",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "Bitcoin:  {depth: 6, floor: 546, minRate: 1, maxRate: 1_000_000},",
+      "replace": "Bitcoin:  {depth: 6, floor: 546, minRate: 1, maxRate: 1_000_001},",
+      "why": "The Bitcoin ceiling is the bound stated in the documentation; a higher one lets a wrong estimate pay more."
+    },
+    {
+      "id": "otherchain-estimate-ceiling-litecoin",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "Litecoin: {depth: 12, floor: 5_460, minRate: 1, maxRate: 1_000_000},",
+      "replace": "Litecoin: {depth: 12, floor: 5_460, minRate: 1, maxRate: 1_000_001},",
+      "why": "The Litecoin ceiling is the bound stated in the documentation; a higher one lets a wrong estimate pay more."
+    },
+    {
+      "id": "otherchain-estimate-ceiling-dogecoin",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "minRate: 1_000_000, maxRate: 100_000_000}",
+      "replace": "minRate: 1_000_000, maxRate: 100_000_001}",
+      "why": "The Dogecoin ceiling is the bound stated in the documentation; a higher one lets a wrong estimate pay more."
+    },
+    {
+      "id": "otherchain-estimate-dogecoin-floor-lowered",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "minRate: 1_000_000, maxRate",
+      "replace": "minRate: 900_000, maxRate",
+      "why": "The Dogecoin floor is the block template's rate by fee; below it a claim waits on the priority area."
+    },
+    {
+      "id": "otherchain-estimate-redeem-at-zero-not-asked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildClaim(",
+      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildClaim(",
+      "why": "Redeem at a rate of zero would refuse instead of taking the estimate, the default the advisory asks for."
+    },
+    {
+      "id": "otherchain-estimate-refund-at-zero-not-asked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildRefund(",
+      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildRefund(",
+      "why": "Refund at a rate of zero would refuse instead of taking the estimate, unlike Redeem and Raise."
+    },
+    {
+      "id": "otherchain-estimate-raise-at-zero-not-asked",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {",
+      "replace": "if false {",
+      "why": "Raise at a rate of zero would pay only the replacement minimum, or nothing, instead of the estimate."
+    },
+    {
+      "id": "otherchain-raise-negative-rate-asks-the-node",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if feePerKB < 0 {",
+      "replace": "if feePerKB < -1 {",
+      "why": "A negative rate is refused before the node is asked."
     }
   ]
 }

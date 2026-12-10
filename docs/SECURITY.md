@@ -672,6 +672,8 @@ At no rate, `Raise` pays the node's estimate. For a claim it pays `htlc.BulkFeeR
 
 `Redeem` keeps a margin. It refuses when the tip leaves fewer blocks than the depth and the inclusion together. The inclusion is the blocks you allow the claim to get in. `Redeem` refuses one below `lockpair.MinInclusion`: 3 on Bitcoin, 6 on Litecoin and 10 on Dogecoin. That is the allowance the pair check counts.
 
+Pass a rate of zero to `Redeem`, `Refund` or `Raise` to pay the node's estimate. The package asks `estimatesmartfee` for 2 blocks, in the conservative mode on Bitcoin and Litecoin. On Dogecoin it pays at least 0.01 DOGE per 1,000 bytes, the rate a block producer takes by fee. It refuses an estimate above 0.01 BTC or LTC per 1,000 bytes, or above 1 DOGE. A claim shows the secret, so it never goes out below what the node asks. It also refuses an estimate the node found for more blocks than `lockpair.MinInclusion`. Each refusal is `otherchain.ErrEstimate`, and nothing is sent. Give a rate then. A regtest node has no estimate.
+
 `otherchain.Raise` raises a claim that waits. Name the claim, or what the last `Raise` returned. Raise once a block while it waits, and before the lock height.
 
 | Chain | A waiting claim at the node | What `Raise` sends |

@@ -30,12 +30,16 @@ type leg struct {
 	// floor is the least a spend may pay out: the relay's dust or
 	// low-output limit for a key-hash output, rounded up.
 	floor int64
+	// minRate and maxRate bound the node's fee estimate, in base units per
+	// 1,000 bytes: one below minRate pays minRate, one above maxRate is
+	// refused (feeRate).
+	minRate, maxRate int64
 }
 
 var legs = map[Chain]leg{
-	Bitcoin:  {depth: 6, floor: 546},
-	Litecoin: {depth: 12, floor: 5_460},
-	Dogecoin: {depth: 60, floor: 1_000_000},
+	Bitcoin:  {depth: 6, floor: 546, minRate: 1, maxRate: 1_000_000},
+	Litecoin: {depth: 12, floor: 5_460, minRate: 1, maxRate: 1_000_000},
+	Dogecoin: {depth: 60, floor: 1_000_000, minRate: 1_000_000, maxRate: 100_000_000},
 }
 
 // MinDepth returns the confirmations Audit requires of a funding output on

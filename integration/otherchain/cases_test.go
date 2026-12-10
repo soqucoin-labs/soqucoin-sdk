@@ -65,6 +65,7 @@ func TestOtherChainCases(t *testing.T) {
 				c.np = start(t, chain, append(policy, "-blockprioritysize=0")...)
 				c.np.mineTo(cltvHeight + 100)
 			}
+			t.Run("no estimate", c.noEstimate)
 			t.Run("reorganisations", c.reorganisations)
 			t.Run("fee floor", c.feeFloor)
 			t.Run("audit of fundings off the terms", c.audit)
@@ -328,6 +329,26 @@ func (c *caseRun) refundable(r *regtest, amount int64) otherchain.Lock {
 }
 
 // ---- the cases ----
+
+// noEstimate runs first, while the node has seen no spend: a regtest node
+// then has no fee estimate, and Redeem and Refund at a rate of zero refuse
+// with ErrEstimate and send nothing. The other cases pass a rate.
+func (c *caseRun) noEstimate(t *testing.T) {
+	r := c.r.on(t)
+	s, l := c.claimable(r)
+	cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, l, s, c.claimKey, payTo(t, c.claimKey), 0, inclusion(c.chain))
+	if !errors.Is(err, otherchain.ErrEstimate) || cid != "" {
+		t.Fatalf("Redeem at rate zero: %q, %v", cid, err)
+	}
+	l = c.refundable(r, caseAmount)
+	rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), 0)
+	if !errors.Is(err, otherchain.ErrEstimate) || rid != "" {
+		t.Fatalf("Refund at rate zero: %q, %v", rid, err)
+	}
+	if ids := r.mempool(); len(ids) != 0 {
+		t.Fatalf("the mempool holds %v", ids)
+	}
+}
 
 // raise holds a claim out of blocks, as a producer does when the claim's
 // fee is too low for it, and raises it. On Bitcoin it is held
@@ -610,10 +631,8 @@ func (c *caseRun) feeFloor(t *testing.T) {
 	t.Run("the package's own refusals", func(t *testing.T) {
 		r := c.r.on(t)
 		l := c.refundable(r, caseAmount)
-		for _, rate := range []int64{0, -1} {
-			rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, to, rate)
-			toolRefused(t, err, rid, fmt.Sprintf("Refund at rate %d", rate))
-		}
+		nid, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, to, -1)
+		toolRefused(t, err, nid, "Refund at rate -1")
 		// A lock whose value is the chain's floor and twice the case rate's
 		// fee: ten times the rate leaves less than the floor.
 		built, err := otherchain.BuildRefund(r.p, l, c.refundKey, to, c.rate)
