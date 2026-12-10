@@ -42,9 +42,10 @@ var (
 	ErrDescendants = errors.New("htlc: the mempool holds more than one transaction below the claim")
 
 	// ErrNoReplacement marks a spend that waits in the mempool and that the
-	// claim of ClaimPublicSecret cannot replace: it does not signal
-	// replacement, or the claim cannot pay what the node asks of a
-	// replacement within its ceiling and keep its output. Nothing was sent.
+	// claim of ClaimPublicSecret cannot replace: it neither signals
+	// replacement nor sets a lock time, or the claim cannot pay what the node
+	// asks of a replacement within its ceiling and keep its output. Nothing
+	// was sent.
 	ErrNoReplacement = errors.New("htlc: the claim cannot replace the spend the mempool holds")
 
 	// ErrRaiseCap marks a raise at no rate whose cap, the contract amount for

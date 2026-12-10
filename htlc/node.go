@@ -644,14 +644,20 @@ func Claim(ctx context.Context, node Node, party Party, terms Terms, txid string
 // party, the preimage, the destination, the terms, the node's chain and
 // synchronisation, the activation rules, and the output unspent in a block
 // (ErrNotFunded), of the script, the value and the depth. A spend the mempool
-// holds does not stop it: the payer's refund signals replacement, and the
-// claim replaces it at a node when it pays what the node asks of a
-// replacement (replacementFloor). ClaimPublicSecret reads the waiting spend
-// from the node (rpc.Client.MempoolSpender) and pays at least that. It
-// refuses with ErrNoReplacement a waiting spend that does not signal
-// replacement, a claim, and a claim that cannot pay the floor within its
-// ceiling and keep tx.MinPaymentValue in its output. ErrNoReplacement is
-// returned before anything is sent.
+// holds does not stop it. A node replaces the payer's refund with a claim
+// that pays what the node asks of a replacement (replacementFloor): the
+// refund this package builds signals replacement, and from node 2.7.0 a
+// refund under any sequence is replaced, since a mempool spend of the
+// contract's output that sets a lock time has no opt-out there and a refund
+// sets one. ClaimPublicSecret reads the waiting spend from the node
+// (rpc.Client.MempoolSpender) and pays at least the floor. It refuses with
+// ErrNoReplacement a waiting spend that neither signals replacement nor sets
+// a lock time, as a claim this package built does not, and a claim that
+// cannot pay the floor within its ceiling and keep tx.MinPaymentValue in its
+// output. ErrNoReplacement is returned before anything is sent. A node before
+// 2.7.0 keeps a refund that does not signal, and a node started with
+// replacement off keeps every waiting spend: either refuses the claim, and
+// the answer is then the node's refusal beside the claim.
 // There is no second audit: the secret is public, so a send after the tip
 // moves shows nothing new, and a node refuses a claim of a spent output.
 // The fee is the rate of s, the node's estimate at none, and at least the
@@ -667,7 +673,7 @@ func ClaimPublicSecret(ctx context.Context, node Node, party Party, terms Terms,
 	}
 	// No margin: math.MinInt64 blocks before the lock height is no bound. The
 	// output is read from the blocks alone: a refund that waits in the mempool
-	// signals replacement, and the claim may replace it.
+	// does not hold the output against a claim that pays more (waitingSpend).
 	funded, err := audit(ctx, node, party.Network, terms, depth, script, txid, vout, math.MinInt64, false)
 	if err != nil {
 		return nil, err
@@ -698,9 +704,17 @@ func ClaimPublicSecret(ctx context.Context, node Node, party Party, terms Terms,
 }
 
 // waitingSpend returns the spend of txid:vout that the node's mempool holds,
-// or nil when the mempool spends the output in no transaction. A waiting spend
-// that does not signal replacement, as a claim does not, is refused with
-// ErrNoReplacement: a node replaces it with no other spend.
+// or nil when the mempool spends the output in no transaction. A node
+// replaces a waiting spend that signals replacement, a sequence below
+// ClaimSequence on any input. From 2.7.0 it also replaces one that sets a
+// lock time, whatever its sequences, when the contested output is a witness
+// version 6 program and the version 6 rules run in the next block (soqucoin
+// src/validation.cpp, the check for conflicts in AcceptToMemoryPoolWorker).
+// ClaimPublicSecret has audited those two before it calls: the script at the
+// outpoint is the contract's, and the tip is the depth above the activation
+// heights. A waiting spend that does neither, as the claim this package
+// builds does not, is refused with ErrNoReplacement: a node replaces it with
+// no other spend.
 func waitingSpend(ctx context.Context, node Node, txid string, vout uint32) (*rpc.MempoolSpend, error) {
 	out, err := node.GetTxOut(ctx, txid, vout, true)
 	if err != nil || out != nil {
@@ -725,8 +739,8 @@ func waitingSpend(ctx context.Context, node Node, txid string, vout uint32) (*rp
 	if !spends || w.Entry.Size <= 0 {
 		return nil, fmt.Errorf("%w: the node gave %s as the spend of %s:%d, and it is not one of %d virtual bytes that spends it", rpc.ErrTransient, w.TxID, txid, vout, w.Entry.Size)
 	}
-	if !signals {
-		return nil, fmt.Errorf("%w: the waiting spend %s does not signal replacement; a claim of the party's own is raised with Raise", ErrNoReplacement, w.TxID)
+	if !signals && t.LockTime == 0 {
+		return nil, fmt.Errorf("%w: the waiting spend %s neither signals replacement nor sets a lock time; a claim of the party's own is raised with Raise", ErrNoReplacement, w.TxID)
 	}
 	return w, nil
 }

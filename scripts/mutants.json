@@ -4561,7 +4561,7 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemRefusesInsideTheLockMargin",
-      "find": "funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint)",
+      "find": "funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)",
       "replace": "funded, tip, err := l, int64(0), error(nil)",
       "why": "A claim sent with no read of the node shows the secret for a funding that was spent or reorganised since the audit, or at a tip past the lock height."
     },
@@ -5524,9 +5524,9 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAPublicSecretClaimRefusesWhatItCannotReplace",
-      "find": "\tif !signals {\n",
+      "find": "\tif !signals && t.LockTime == 0 {\n",
       "replace": "\tif false {\n",
-      "why": "A waiting claim does not signal replacement; a claim built to replace it is refused by the node and shows nothing new. The party raises its own claim with Raise."
+      "why": "A waiting claim neither signals replacement nor sets a lock time; a claim built to replace it is refused by the node and shows nothing new. The party raises its own claim with Raise."
     },
     {
       "id": "htlc-public-secret-claim-trusts-the-spender-named",
@@ -5866,8 +5866,8 @@
       "file": "otherchain/raise.go",
       "package": "./otherchain",
       "test": "TestRaiseReplacesAWaitingClaimOnBitcoin",
-      "find": "step := max((incremental*priced+999)/1000, 1)",
-      "replace": "step := max((incremental*0+999)/1000, 1)",
+      "find": "return max((incremental*size+999)/1000, 1), nil",
+      "replace": "return max((incremental*0+999)/1000, 1), nil",
       "why": "A replacement that does not pay the node's incremental rate for its size is refused, and the claim keeps waiting."
     },
     {
@@ -6019,8 +6019,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRateZeroTakesTheNodesEstimate",
-      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildClaim(",
-      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildClaim(",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\treturn sendClaim(",
+      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\treturn sendClaim(",
       "why": "Redeem at a rate of zero would refuse instead of taking the estimate, the default the advisory asks for."
     },
     {
@@ -6136,8 +6136,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRaiseRefusalsSendNothing",
-      "find": "return fmt.Errorf(\"otherchain: the node named %s as the spend of %s:%d, which does not spend it\", id, l.OutPoint.TxID, l.OutPoint.Index)",
-      "replace": "return nil",
+      "find": "return \"\", false, fmt.Errorf(\"otherchain: the node named %s as the spend of %s:%d, which does not spend it\", id, l.OutPoint.TxID, l.OutPoint.Index)",
+      "replace": "return \"\", false, nil",
       "why": "A spender the node names that does not spend the output is a wrong answer, not proof that no claim waits."
     },
     {
@@ -6148,6 +6148,519 @@
       "find": "const estimateTarget = 2",
       "replace": "const estimateTarget = 3",
       "why": "The documents state a target of 2 blocks, the least Bitcoin Core and Litecoin Core answer for."
+    },
+    {
+      "id": "htlc-public-secret-claim-keeps-a-refund-that-does-not-signal",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimReplacesARefundThatDoesNotSignal",
+      "find": "\tif !signals && t.LockTime == 0 {\n",
+      "replace": "\tif !signals {\n",
+      "why": "From node 2.7.0 a mempool spend of the contract's output that sets a lock time is replaced under any sequence, and a refund sets one. A claim that refuses it gives up an output the node would hand the payee."
+    },
+    {
+      "id": "htlc-public-secret-claim-asks-a-lock-time-of-a-spend-that-signals",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestAPublicSecretClaimReplacesARefundThatDoesNotSignal",
+      "find": "\tif !signals && t.LockTime == 0 {\n",
+      "replace": "\tif t.LockTime == 0 {\n",
+      "why": "A waiting spend that signals replacement is replaced whatever its lock time, as before node 2.7.0."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-first-read-without-the-mempool",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "funded, _, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)",
+      "replace": "funded, _, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, false)",
+      "why": "The first read counts the mempool, so a spend that waits there is found, named and outbid. A claim sent at the rate given over a refund that pays more is refused by the node."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-stops-at-a-waiting-spend",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "waits := errors.Is(err, ErrSpent)",
+      "replace": "waits := false && errors.Is(err, ErrSpent)",
+      "why": "A refund that waits in the mempool does not hold the output against a claim that pays more. A call that stops at it gives the output up."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-second-read-with-the-mempool",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "funded, _, err = audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, false)",
+      "replace": "funded, _, err = audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)",
+      "why": "The second read is of the confirmed set alone. With the mempool counted it answers as the first did, and a spend that waits reads as one in a block."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-waiting-output-not-audited",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "funded, _, err = audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, false)",
+      "replace": "funded, err = l, error(nil)",
+      "why": "An output with a spend waiting is audited as any other: its script, its amount, its depth."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-names-a-spend-off-bitcoin",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "\t\tif p.chain != Bitcoin {\n\t\t\treturn \"\", fmt.Errorf(\"%w: a spend of",
+      "replace": "\t\tif false {\n\t\t\treturn \"\", fmt.Errorf(\"%w: a spend of",
+      "why": "Litecoin Core replaces no spend and Dogecoin Core none that does not signal, and neither names the spend of an output. A claim sent over a waiting spend there is refused by the node."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-sends-over-the-send-limit",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "if err := underSendLimit(p, funded, secret, k, payTo, max(needed, feePerKB), waiting); err != nil {",
+      "replace": "if err := error(nil); err != nil {",
+      "why": "A Bitcoin node refuses from sendrawtransaction with no maxfeerate a fee above 0.1 coin per 1,000 bytes. A claim over it is refused before sending, and no refusal tells the caller to pass a rate whose claim the node refuses."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-send-limit-at-the-rate-needed-alone",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "underSendLimit(p, funded, secret, k, payTo, max(needed, feePerKB), waiting)",
+      "replace": "underSendLimit(p, funded, secret, k, payTo, needed, waiting)",
+      "why": "The claim is sent at the rate given when it is above the rate needed, so the limit is checked at that rate."
+    },
+    {
+      "id": "otherchain-send-limit-one-byte-loose",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "if fee > sendLimit/1000*size {",
+      "replace": "if fee > sendLimit/1000*(size+1) {",
+      "why": "The node counts the length of the claim it is sent, which is shorter than the length the fee was priced at when the signature is. The check uses the signed length."
+    },
+    {
+      "id": "otherchain-send-limit-at-the-limit-refused",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretStaysUnderTheSendLimit",
+      "find": "if fee > sendLimit/1000*size {",
+      "replace": "if fee >= sendLimit/1000*size {",
+      "why": "The node refuses a fee above the limit's fee for the transaction's size, and takes one equal to it."
+    },
+    {
+      "id": "otherchain-redeem-reads-the-confirmed-set-alone",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesAnOutputSpentInTheMempool",
+      "find": "funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)",
+      "replace": "funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, false)",
+      "why": "An output a waiting claim spends reads as unspent in the confirmed set, and a second claim would be sent over the caller's own."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-over-a-waiting-claim",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "\t\tif claim {\n\t\t\treturn \"\", fmt.Errorf(\"%w: %s; raise it with Raise\", ErrClaimWaiting, waiting)",
+      "replace": "\t\tif claim && false {\n\t\t\treturn \"\", fmt.Errorf(\"%w: %s; raise it with Raise\", ErrClaimWaiting, waiting)",
+      "why": "A claim that waits is raised by Raise, to its own destination and from its own fee. A second claim over it pays the fees of the first again."
+    },
+    {
+      "id": "otherchain-waiting-spend-claim-read-as-refund",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "return id, claim, nil",
+      "replace": "return id, claim && false, nil",
+      "why": "A waiting spend that carries the secret is a claim: RedeemPublicSecret sends no second one, and Refund does not replace it."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-negative-rate",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "\tif feePerKB < 0 {\n",
+      "replace": "\tif false {\n",
+      "why": "A negative rate is refused before the node is asked. With a refund waiting, the rate the node asks would stand in its place and a claim would be sent."
+    },
+    {
+      "id": "otherchain-estimate-redeem-public-secret-at-zero-not-asked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretSendsInsideTheMarginAndPastTheLockHeight",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\tif waiting != \"\" {",
+      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\tif waiting != \"\" {",
+      "why": "A rate of zero takes the node's estimate, as in Redeem."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-at-the-rate-under-a-refund",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif needed > feePerKB {\n",
+      "replace": "\tif false {\n",
+      "why": "A claim at the rate given, below what the node asks of a replacement, is refused by the node and the refund is mined."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-no-ceiling",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "\t\tif needed > rule.maxRate {\n",
+      "replace": "\t\tif false {\n",
+      "why": "The funder sets the fee of its refund, and with it what the claim must pay. Past the chain's ceiling the caller decides, by passing the rate."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-ceiling-one-short",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\t\tif needed > rule.maxRate {\n",
+      "replace": "\t\tif needed >= rule.maxRate {\n",
+      "why": "A replacement at the chain's ceiling is within it, as an estimate at the ceiling is."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-fee-past-the-output",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "replace": "if needed > (math.MaxInt64-999)/priced || false {",
+      "why": "A refund whose fees the output cannot outbid and keep the floor is reported with ErrNoReplacement, the error a caller tests for, before anything is built."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-floor-one-short",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "replace": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 <= rule.floor {",
+      "why": "An output that pays the fee and keeps the floor is enough."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-fee-past-the-output-only-below-the-rate",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "replace": "if needed > feePerKB && funded.Value-(priced*needed+999)/1000 < rule.floor {",
+      "why": "An output that cannot pay the replacement's fee cannot pay a rate given at or above it either. The refusal is ErrNoReplacement at any rate, the error a caller tests for."
+    },
+    {
+      "id": "otherchain-redeem-public-secret-counted-as-its-bytes",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "replacementRate(ctx, n, p, waiting, priced, countedSize(priced, payTo))",
+      "replace": "replacementRate(ctx, n, p, waiting, priced, priced)",
+      "why": "Bitcoin Core counts a claim at 20 bytes for each signature operation when it has fewer bytes, and applies its replacement rules to that size."
+    },
+    {
+      "id": "otherchain-replacement-rate-reads-the-own-fee",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "Descendant *json.Number `json:\"descendant\"`",
+      "replace": "Descendant *json.Number `json:\"base\"`",
+      "why": "The node asks the fees of every transaction replaced, the children of the waiting spend among them. Its own fee is too little once it has a child."
+    },
+    {
+      "id": "otherchain-replacement-rate-without-the-fees-replaced",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "why": "The node asks at least the fees replaced and its increment (PaysForRBF). A claim smaller than the waiting spend can have the higher rate and still pay less."
+    },
+    {
+      "id": "otherchain-replacement-rate-without-the-rate-replaced",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((0*against/entry.Weight+1)*counted+999)/1000)",
+      "why": "A claim larger than the refund that pays the refund's fees and the increment can have the lower rate; the node then keeps the refund."
+    },
+    {
+      "id": "otherchain-replacement-rate-at-the-rate-replaced",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight)*counted+999)/1000)",
+      "why": "A fee at the refund's rate, rounded down to whole units per 1,000 bytes, is not above that rate as Bitcoin Core before 30.0 compares the two. Those versions keep the waiting spend then."
+    },
+    {
+      "id": "otherchain-replacement-rate-weight-read-as-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((1000*against/entry.Weight+1)*counted+999)/1000)",
+      "why": "The entry's weight counts four units for a byte of a legacy transaction."
+    },
+    {
+      "id": "otherchain-replacement-rate-weight-unbounded",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "if entry.Weight < 1 || entry.Weight > 4_000_000 || entry.Fees.Modified == nil || entry.Fees.Descendant == nil {",
+      "replace": "if entry.Weight < 1 || entry.Fees.Modified == nil || entry.Fees.Descendant == nil {",
+      "why": "A weight no block holds is no answer to price a claim on, and it sets the rate replaced near zero."
+    },
+    {
+      "id": "otherchain-replacement-rate-fees-past-int64",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "if paid > ((math.MaxInt64-counted)/1000-step-1)/(4*counted) {",
+      "replace": "if paid > math.MaxInt64/1000 {",
+      "why": "The fees are the node's answer. A figure whose product with the size leaves int64 would wrap, and the claim would be priced on the wrapped value."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-read-as-base",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "Modified   *json.Number `json:\"modified\"`",
+      "replace": "Modified   *json.Number `json:\"base\"`",
+      "why": "The node compares rates on the fee it counts, fees.modified, which prioritisetransaction changes. The base fee is not that figure."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-above-the-sum",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretRefusalsSendNothing",
+      "find": "\tif own > paid {\n",
+      "replace": "\tif false {\n",
+      "why": "fees.descendant counts the transaction's own fee. An entry whose own fee is above it is no answer to price a claim on."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-at-any-size",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
+      "replace": "\tif true {\n",
+      "why": "A claim more than 60 bytes larger than the refund can be larger than the refund and a transaction below it together. Bitcoin Core 31.0 and later then ask a rate above theirs, which a price against the refund's own fee does not reach."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-one-byte-past",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
+      "replace": "\tif 4*counted <= entry.Weight+244 {\n",
+      "why": "61 bytes is one more than the smallest transaction. A claim that much larger than the refund can be larger than the refund and a transaction below it together."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-one-byte-short",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
+      "replace": "\tif 4*counted < entry.Weight+240 {\n",
+      "why": "A claim 60 bytes larger than the refund is no larger than the refund with any transaction below it. It is priced against the refund's own fee, and pays no more than the node asks."
+    },
+    {
+      "id": "otherchain-replacement-rate-fee-of-the-rate-rounded-down",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted)/1000)",
+      "why": "A fee rounded down is below the fee of one unit above the refund's rate for the claim's size. The node rounds the claim's rate down again, and the claim then ties the refund."
+    },
+    {
+      "id": "otherchain-replacement-rate-rate-rounded-up",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "return (least-1)*1000/size + 1, nil",
+      "replace": "return (least*1000 + size - 1) / size, nil",
+      "why": "A rate rounded up from the least fee can price the claim one unit above that fee. The rate returned is the least whose fee, as the builder rounds it, is that fee."
+    },
+    {
+      "id": "otherchain-replacement-rate-rate-one-short",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "return (least-1)*1000/size + 1, nil",
+      "replace": "return (least-1)*1000/size, nil",
+      "why": "One unit below that rate the builder's fee is below the least fee the node takes."
+    },
+    {
+      "id": "otherchain-replacement-rate-increment-for-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "step, err := increment(ctx, n, p, counted)",
+      "replace": "step, err := increment(ctx, n, p, size)",
+      "why": "The node asks its increment for the size it counts the claim at. A claim to a multisig script is counted above its bytes."
+    },
+    {
+      "id": "otherchain-replacement-rate-rate-for-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "least := max(paid+step, ((4000*against/entry.Weight+1)*counted+999)/1000)",
+      "replace": "least := max(paid+step, ((4000*against/entry.Weight+1)*size+999)/1000)",
+      "why": "The node compares rates over the size it counts. A claim to a multisig script priced over its bytes has the lower rate there, and the node keeps the refund."
+    },
+    {
+      "id": "otherchain-replacement-rate-own-fee-by-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin",
+      "find": "\tif 4*counted <= entry.Weight+240 {\n",
+      "replace": "\tif 4*size <= entry.Weight+240 {\n",
+      "why": "The diagram is over the size the node counts. A claim counted more than 60 bytes above the refund is priced against all the fees."
+    },
+    {
+      "id": "otherchain-raise-increment-for-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseReplacesAWaitingClaimOnBitcoin",
+      "find": "step, err := increment(ctx, n, p, countedSize(priced, payTo))",
+      "replace": "step, err := increment(ctx, n, p, priced)",
+      "why": "The node asks the increment for the size it counts the replacement at, which is above the bytes of a claim to a multisig script."
+    },
+    {
+      "id": "otherchain-counted-size-without-the-contract",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "return max(size, 20*(1+sigOps(payTo)))",
+      "replace": "return max(size, 20*sigOps(payTo))",
+      "why": "The contract's OP_CHECKSIG is one of the claim's signature operations."
+    },
+    {
+      "id": "otherchain-counted-size-below-the-bytes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "return max(size, 20*(1+sigOps(payTo)))",
+      "replace": "return 20 * (1 + sigOps(payTo))",
+      "why": "A claim with few signature operations is counted at its bytes."
+    },
+    {
+      "id": "otherchain-sig-ops-checksig-not-counted",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\tn++\n",
+      "replace": "\t\t\tn += 0\n",
+      "why": "OP_CHECKSIG and OP_CHECKSIGVERIFY count one each."
+    },
+    {
+      "id": "otherchain-sig-ops-multisig-as-one",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\tn += 20\n",
+      "replace": "\t\t\tn++\n",
+      "why": "The node counts 20 for OP_CHECKMULTISIG in an output script, whatever the number of keys."
+    },
+    {
+      "id": "otherchain-sig-ops-without-checksigverify",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "case op == opCheckSig || op == opCheckSigVerify:",
+      "replace": "case op == opCheckSig:",
+      "why": "OP_CHECKSIGVERIFY is a signature operation as OP_CHECKSIG is."
+    },
+    {
+      "id": "otherchain-sig-ops-without-checkmultisigverify",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "case op == opCheckMultiSig || op == opCheckMultiSigVerify:",
+      "replace": "case op == opCheckMultiSig:",
+      "why": "OP_CHECKMULTISIGVERIFY counts 20 as OP_CHECKMULTISIG does."
+    },
+    {
+      "id": "otherchain-sig-ops-push-data-read-as-opcodes",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\ti += int(size)\n",
+      "replace": "\t\t\ti += 0\n",
+      "why": "The bytes a push carries are data. A key hash can hold the byte of OP_CHECKSIG."
+    },
+    {
+      "id": "otherchain-sig-ops-past-a-push-over-the-end",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\tif uint64(len(script)-i) < size {\n\t\t\t\treturn n\n",
+      "replace": "\t\t\tif uint64(len(script)-i) < size {\n\t\t\t\tcontinue\n",
+      "why": "The node stops counting at a push that runs over the script's end."
+    },
+    {
+      "id": "otherchain-sig-ops-past-a-length-over-the-end",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestCountedSizeCountsSignatureOperations",
+      "find": "\t\t\t\tif len(script)-i < width {\n\t\t\t\t\treturn n\n",
+      "replace": "\t\t\t\tif len(script)-i < width {\n\t\t\t\t\tcontinue\n",
+      "why": "The node stops counting at a push whose length runs over the script's end."
+    },
+    {
+      "id": "otherchain-waiting-spend-told-by-the-secret",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestARefundThatCarriesTheSecretIsNoClaim",
+      "find": "claim, err := claimBranch(in.ScriptSig, contract)",
+      "replace": "claim, err := len(contract) > 0, error(nil)",
+      "why": "A refund can carry the secret as its selector. Read as a claim, it is refused to RedeemPublicSecret with ErrClaimWaiting and left to Raise, which does not take it, so no call replaces it."
+    },
+    {
+      "id": "otherchain-raise-takes-a-refund-that-carries-the-secret",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestARefundThatCarriesTheSecretIsNoClaim",
+      "find": "\t\t\tif !claim {\n\t\t\t\treturn nil, nil, nil, fmt.Errorf(\"%w: %s spends the contract and not by its claim branch\"",
+      "replace": "\t\t\tif !claim && false {\n\t\t\t\treturn nil, nil, nil, fmt.Errorf(\"%w: %s spends the contract and not by its claim branch\"",
+      "why": "Raise signs the claim again to the destination of the transaction it is given. A refund that carries the secret pays the funder, so only a spend of the claim branch, which the claim key signed, is raised."
+    },
+    {
+      "id": "otherchain-claim-branch-reads-the-item-before-the-selector",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestClaimBranchReadsTheSelector",
+      "find": "selector := items[len(items)-2]",
+      "replace": "selector := items[max(len(items)-3, 0)]",
+      "why": "The script reads the item pushed just before the contract. In a claim the item before that is the secret, which can read as false."
+    },
+    {
+      "id": "otherchain-claim-branch-negative-zero-read-as-true",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestClaimBranchReadsTheSelector",
+      "find": "return i != len(selector)-1 || b != 0x80, nil",
+      "replace": "return i >= 0, nil",
+      "why": "OP_IF reads zero bytes that end in 0x80 as false. A refund whose selector is such a secret is no claim."
+    },
+    {
+      "id": "otherchain-claim-branch-any-0x80-read-as-false",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestClaimBranchReadsTheSelector",
+      "find": "return i != len(selector)-1 || b != 0x80, nil",
+      "replace": "return i < 0 || b != 0x80, nil",
+      "why": "Only 0x80 in the last place is the sign of zero. Elsewhere it is a number, and the spend is a claim."
+    },
+    {
+      "id": "otherchain-claim-branch-without-the-contract",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestClaimBranchReadsTheSelector",
+      "find": "if len(items) < 2 || !bytes.Equal(items[len(items)-1], contract) {",
+      "replace": "if len(items) < 2 || !bytes.Equal(items[len(items)-1], contract) && false {",
+      "why": "The selector is the item before the contract only when the scriptSig ends in the contract. Another ending is not a spend this package reads a branch from."
     }
   ]
 }

@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/htlc"
+	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
 
@@ -89,4 +91,101 @@ func TestAPublicSecretClaimReplacesTheWaitingRefund(t *testing.T) {
 	}
 	t.Logf("the refund paid %d, the claim %d", terms.Amount-refund.Outputs[0].Value, terms.Amount-claim.Outputs[0].Value)
 	s.reachesAndIsMined("the claim that replaced the refund", claim, wait)
+}
+
+// byHand returns a bench that signs a spend of the contract written without
+// the builders (handSpend) with the pair's keys.
+func (s *swapPair) byHand() *swapBench {
+	return &swapBench{t: s.t, keys: s.all}
+}
+
+// A payer can sign its refund with sequence 0xfffffffe, which does not signal
+// replacement. Node 2.7.0 gives a mempool spend of a witness version 6 output
+// that sets a lock time no opt-out from replacement, so a claim that pays more
+// replaces that refund. The payer sends it at the lock height. The payee,
+// whose secret is public, sends ClaimPublicSecret at no rate: the claim reads
+// the waiting refund from the node, pays what replaces it, and is mined.
+func TestAPublicSecretClaimReplacesARefundThatDoesNotSignal(t *testing.T) {
+	s := startSwapPair(t)
+	ctx := context.Background()
+	const wait = 60 * time.Second
+	secret := sha256.Sum256([]byte("a public secret over a refund that does not signal"))
+	lock := s.sender.height() + 40
+	terms := s.terms(secret, lock)
+	funded := s.fund(terms, s.coins[1], wait)
+	if at := s.peer.height(); at < lock {
+		s.peer.mine(s.hot, int(lock-at))
+	}
+	s.level(t)
+
+	refund := s.byHand().handSpend(terms.Params, funded, hand{who: s.payer, selector: []byte{}, sequence: htlc.ClaimSequence, lockTime: uint32(lock)})
+	if _, err := s.sender.rpc.Broadcast(ctx, refund.SerializeHex(), refund.TxID()); err != nil {
+		t.Fatalf("the node refuses the refund with sequence %#x at the lock height: %v", htlc.ClaimSequence, err)
+	}
+	if _, ok := s.reachesPeer(refund.TxID(), wait); !ok {
+		t.Fatalf("the refund did not reach the peer")
+	}
+	claim, err := htlc.ClaimPublicSecret(ctx, s.sender.rpc, s.party(s.payee), terms, funded.TxID, funded.Vout, secret,
+		htlc.Spend{PayToAddress: s.hot}, nil)
+	if err != nil {
+		t.Fatalf("ClaimPublicSecret at no rate over a refund that does not signal: %v", err)
+	}
+	if inMempool(s.sender, refund.TxID()) {
+		t.Fatalf("the sender still holds the refund the claim replaced")
+	}
+	t.Logf("the refund paid %d, the claim %d", terms.Amount-refund.Outputs[0].Value, terms.Amount-claim.Outputs[0].Value)
+	s.reachesAndIsMined("the claim that replaced the refund", claim, wait)
+}
+
+// The other direction at node 2.7.0: a claim sets no lock time and does not
+// signal, so it keeps its place. With the payee's claim waiting at the lock
+// height the node refuses a refund that pays twice its rate, under the
+// builder's sequence and under 0xfffffffe, and htlc.Refund, which reads the
+// mempool, answers ErrNotFunded. The claim is mined.
+func TestARefundDoesNotReplaceAWaitingClaim(t *testing.T) {
+	s := startSwapPair(t)
+	ctx := context.Background()
+	const wait = 60 * time.Second
+	secret := sha256.Sum256([]byte("a claim that waits at the lock height"))
+	lock := s.sender.height() + 40
+	terms := s.terms(secret, lock)
+	funded := s.fund(terms, s.coins[1], wait)
+	if at := s.peer.height(); at < lock {
+		s.peer.mine(s.hot, int(lock-at))
+	}
+	s.level(t)
+
+	claim, err := htlc.ClaimPublicSecret(ctx, s.sender.rpc, s.party(s.payee), terms, funded.TxID, funded.Vout, secret,
+		htlc.Spend{PayToAddress: s.hot, FeeRate: types.RecommendedFeeRate}, nil)
+	if err != nil {
+		t.Fatalf("ClaimPublicSecret at the lock height: %v", err)
+	}
+	if _, ok := s.reachesPeer(claim.TxID(), wait); !ok {
+		t.Fatalf("the claim did not reach the peer")
+	}
+
+	built, err := htlc.BuildRefund(terms.Params, funded, s.payer, htlc.MinAmountFeeRate, s.all, s.payer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := s.byHand().handSpend(terms.Params, funded, hand{who: s.payer, selector: []byte{}, sequence: htlc.ClaimSequence, lockTime: uint32(lock), rate: htlc.MinAmountFeeRate})
+	for name, refund := range map[string]*tx.Transaction{"the builder's refund": built, "a refund with sequence 0xfffffffe": quiet} {
+		if paid, claimed := terms.Amount-refund.Outputs[0].Value, terms.Amount-claim.Outputs[0].Value; paid <= claimed {
+			t.Fatalf("%s pays %d and the claim %d, want a refund that pays more", name, paid, claimed)
+		}
+		for _, n := range []*node{s.sender, s.peer} {
+			_, err := n.rpc.SendRawTransaction(ctx, refund.SerializeHex())
+			if err == nil || !strings.Contains(err.Error(), "txn-mempool-conflict") {
+				t.Errorf("%s over the waiting claim: got %v, want the node's txn-mempool-conflict", name, err)
+			}
+			if inMempool(n, refund.TxID()) || !inMempool(n, claim.TxID()) {
+				t.Errorf("%s: a mempool holds the refund or lost the claim", name)
+			}
+		}
+	}
+	if _, err := htlc.Refund(ctx, s.sender.rpc, s.party(s.payer), terms.Params, funded.TxID, funded.Vout,
+		htlc.Spend{PayToAddress: s.hot}, nil); !errors.Is(err, htlc.ErrNotFunded) {
+		t.Errorf("Refund with the claim waiting: got %v, want htlc.ErrNotFunded", err)
+	}
+	s.reachesAndIsMined("the claim that kept its place", claim, wait)
 }

@@ -56,14 +56,14 @@ var (
 	// ErrNotHeight reports a contract locked to a time, which the package
 	// does not audit or spend; asking again does not change the answer.
 	ErrNotHeight = errors.New("otherchain: the package spends only a contract locked to a height")
-	// ErrEstimate reports, to Redeem, Refund or Raise at a rate of zero, a
-	// node whose fee estimate the package does not use: none, an error, a
-	// rate of zero or below, one found for more blocks than the chain's
-	// lockpair.MinInclusion, or one above the chain's ceiling of 1,000,000
-	// base units per 1,000 bytes on Bitcoin and Litecoin and 100,000,000 on
-	// Dogecoin. To Raise on Bitcoin at a rate of zero it also reports a
-	// replacement the node would take only above that ceiling. Nothing was
-	// built or sent; pass a rate.
+	// ErrEstimate reports, to Redeem, RedeemPublicSecret, Refund or Raise at
+	// a rate of zero, a node whose fee estimate the package does not use:
+	// none, an error, a rate of zero or below, one found for more blocks
+	// than the chain's lockpair.MinInclusion, or one above the chain's
+	// ceiling of 1,000,000 base units per 1,000 bytes on Bitcoin and
+	// Litecoin and 100,000,000 on Dogecoin. To Raise on Bitcoin at a rate of
+	// zero it also reports a replacement the node would take only above that
+	// ceiling. Nothing was built or sent; pass a rate.
 	ErrEstimate = errors.New("otherchain: the node gave no fee estimate the package uses")
 )
 
@@ -224,7 +224,7 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	if blocksToLock < 1 {
 		return Lock{}, fmt.Errorf("%w: %d blocks before the lock height, want 1 or more", ErrLockTooNear, blocksToLock)
 	}
-	l, tip, err := audit(ctx, n, p, want, amount, at)
+	l, tip, err := audit(ctx, n, p, want, amount, at, true)
 	if err != nil {
 		return Lock{}, err
 	}
@@ -234,8 +234,9 @@ func Audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	return l, nil
 }
 
-// audit is Audit, also returning the tip the output was read at.
-func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint) (Lock, int64, error) {
+// audit is Audit, also returning the tip the output was read at. With mempool
+// false it reads the output from the node's confirmed set alone.
+func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, at OutPoint, mempool bool) (Lock, int64, error) {
 	if want.LockUnit != Height {
 		return Lock{}, 0, ErrNotHeight
 	}
@@ -253,7 +254,7 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 	if err != nil {
 		return Lock{}, 0, err
 	}
-	out, err := unspent(ctx, n, at, script, tip, true)
+	out, err := unspent(ctx, n, at, script, tip, mempool)
 	if err != nil {
 		return Lock{}, 0, err
 	}
@@ -308,7 +309,7 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 	if inclusion < least || inclusion > math.MaxInt64-depth {
 		return "", fmt.Errorf("%w: inclusion of %d blocks, want %d or more and a sum with the depth that int64 holds", ErrLockTooNear, inclusion, least)
 	}
-	funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint)
+	funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)
 	if err != nil {
 		return "", err
 	}
@@ -318,6 +319,13 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
 		return "", err
 	}
+	return sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB)
+}
+
+// sendClaim builds the claim of funded with BuildClaim at feePerKB and sends
+// it. On Litecoin and Dogecoin it refuses, after signing and before sending,
+// a payTo other than k's key-hash script (ErrDestination).
+func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (string, error) {
 	tx, err := BuildClaim(p, funded, secret, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
@@ -326,6 +334,139 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 		return "", fmt.Errorf("%w: on %s only a claim to it can be raised", ErrDestination, p.chain)
 	}
 	return send(ctx, n, tx)
+}
+
+// RedeemPublicSecret is Redeem for a claimer whose secret is already public:
+// the other chain shows it, or a mempool holds a claim that shows it. Nothing
+// is then left to keep private, and the claim has to be in a block before the
+// funder's refund. It makes every check of Redeem but the margin, takes no
+// inclusion, and sends while no block has spent the output: inside the
+// margin, at the lock height and past it. A secret that is not public is
+// claimed with Redeem, which keeps the margin.
+//
+// When the node does not hold the output with its mempool counted,
+// RedeemPublicSecret reads the confirmed set alone and refuses with ErrSpent
+// an output a block spends. An output the confirmed set still holds is spent
+// by a transaction that waits in the mempool.
+//
+// On Bitcoin the node names that transaction (gettxspendingprevout, Bitcoin
+// Core 24.0 and later). A claim that waits is refused with ErrClaimWaiting,
+// which names it: raise it with Raise. A refund that waits is replaced, since
+// Bitcoin Core 32.1 takes a claim that pays more in its place, whatever the
+// refund's sequence. The claim pays feePerKB, or the node's estimate at zero,
+// and at least the rate at which the node's fee rules take the replacement
+// (replacementRate). The funder set the fees that rate answers, so the call
+// bounds what it pays unasked. A rate above feePerKB and above 1,000,000 base
+// units per 1,000 bytes is refused with ErrNoReplacement, which names it:
+// pass that rate to pay it. An output that cannot pay the fee of that rate
+// and keep the chain's floor is refused with ErrNoReplacement whatever
+// feePerKB is. So is a replacement whose fee is above sendLimit for its
+// size: the node refuses it from sendrawtransaction with no maxfeerate, as
+// the call sends it. Such a claim is built with BuildClaim and sent with a
+// maxfeerate that admits it. A refusal that says to pass a rate names one
+// whose claim is under that limit.
+//
+// Litecoin Core 0.21.5.8 replaces no spend, Dogecoin Core 1.14.9 none that
+// does not signal, and neither names the spend of an output. On those chains
+// a spend that waits is refused with ErrNoReplacement, whichever it is; a
+// claim of the caller's own that waits is raised with Raise. payTo is k's
+// key-hash script there, as in Redeem (ErrDestination).
+//
+// Each refusal comes before anything is sent. The mempool is read once, at
+// the caller's own node. A refund that reaches the node after the read is
+// not counted. The node then applies its own rules: it takes the claim in
+// the refund's place or refuses it, and a refusal comes with the claim's
+// identifier, as Redeem's does. Call RedeemPublicSecret again while
+// the output is unspent and no claim of it waits. A negative feePerKB is
+// refused before the node is asked.
+func RedeemPublicSecret(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (string, error) {
+	rule, ok := legs[p.chain]
+	if !ok {
+		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
+	}
+	if feePerKB < 0 {
+		return "", fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is negative", feePerKB)
+	}
+	funded, _, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)
+	waits := errors.Is(err, ErrSpent)
+	if waits {
+		// The confirmed set tells a spend that waits from one in a block.
+		funded, _, err = audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, false)
+	}
+	if err != nil {
+		return "", err
+	}
+	var waiting string // the refund that waits in a Bitcoin node's mempool
+	var priced, needed int64
+	if waits {
+		if p.chain != Bitcoin {
+			return "", fmt.Errorf("%w: a spend of %s:%d waits in the node's mempool, and a %s node names none and replaces none that does not signal; a claim of the caller's own is raised with Raise", ErrNoReplacement, l.OutPoint.TxID, l.OutPoint.Index, p.chain)
+		}
+		var claim bool
+		if waiting, claim, err = waitingSpend(ctx, n, funded); err != nil {
+			return "", err
+		}
+		if claim {
+			return "", fmt.Errorf("%w: %s; raise it with Raise", ErrClaimWaiting, waiting)
+		}
+	}
+	if waiting != "" {
+		// BuildClaim prices the size it measures with the longest signature.
+		if priced, err = claimSize(funded, secret, k, payTo); err != nil {
+			return "", err
+		}
+		if needed, err = replacementRate(ctx, n, p, waiting, priced, countedSize(priced, payTo)); err != nil {
+			return "", err
+		}
+		// The claim pays that rate or more, so no rate given changes this.
+		// The fee is counted as the builder counts it.
+		if needed > (math.MaxInt64-999)/priced || funded.Value-(priced*needed+999)/1000 < rule.floor {
+			return "", fmt.Errorf("%w: the waiting spend %s is replaced at %d per 1,000 bytes, and the output of %d does not pay that and keep the floor of %d", ErrNoReplacement, waiting, needed, funded.Value, rule.floor)
+		}
+	}
+	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
+		return "", err
+	}
+	if waiting != "" {
+		if err := underSendLimit(p, funded, secret, k, payTo, max(needed, feePerKB), waiting); err != nil {
+			return "", err
+		}
+	}
+	if needed > feePerKB {
+		if needed > rule.maxRate {
+			return "", fmt.Errorf("%w: the waiting spend %s is replaced at %d per 1,000 bytes, above the rate of %d and above the ceiling of %d; pass that rate to pay it", ErrNoReplacement, waiting, needed, feePerKB, rule.maxRate)
+		}
+		feePerKB = needed
+	}
+	return sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB)
+}
+
+// sendLimit is the rate above which a Bitcoin node refuses a transaction
+// sent with sendrawtransaction and no maxfeerate, in base units per 1,000
+// bytes: DEFAULT_MAX_RAW_TX_FEE_RATE, src/node/transaction.h:28 at v32.1. The
+// node refuses a fee above the limit's fee for the transaction's virtual
+// size, rounded up (src/rpc/mempool.cpp:144-147); a claim has no witness, so
+// that size is its length.
+const sendLimit = 10_000_000
+
+// underSendLimit builds the claim RedeemPublicSecret sends at rate and
+// refuses it with ErrNoReplacement when its fee is above sendLimit's for its
+// length. The signature is deterministic, so the claim built here is the one
+// sent.
+func underSendLimit(p Params, funded Lock, secret [32]byte, k Key, payTo []byte, rate int64, waiting string) error {
+	tx, err := BuildClaim(p, funded, secret, k, payTo, rate)
+	if err != nil {
+		return err
+	}
+	raw, err := tx.Bytes()
+	if err != nil {
+		return err
+	}
+	fee, size := funded.Value-tx.Outputs[0].Value, int64(len(raw))
+	if fee > sendLimit/1000*size {
+		return fmt.Errorf("%w: the waiting spend %s is replaced by a claim at %d per 1,000 bytes that pays %d for %d bytes, above the %d per 1,000 bytes a Bitcoin node takes from sendrawtransaction without a maxfeerate; send BuildClaim's claim with a maxfeerate that admits it", ErrNoReplacement, waiting, rate, fee, size, sendLimit)
+	}
+	return nil
 }
 
 // Refund builds the refund of l with BuildRefund and sends it, returning its
@@ -399,10 +540,29 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 	return send(ctx, n, tx)
 }
 
-// claimWaiting asks a Bitcoin node which transaction of its mempool spends
-// l's output (gettxspendingprevout, Bitcoin Core 24.0 and later) and refuses
-// with ErrClaimWaiting when that spend carries the secret.
+// claimWaiting refuses with ErrClaimWaiting when the spend of l's output that
+// waits in a Bitcoin node's mempool is a claim (waitingSpend).
 func claimWaiting(ctx context.Context, n Node, l Lock) error {
+	id, claim, err := waitingSpend(ctx, n, l)
+	if err != nil {
+		return err
+	}
+	if claim {
+		return fmt.Errorf("%w: %s", ErrClaimWaiting, id)
+	}
+	return nil
+}
+
+// waitingSpend asks a Bitcoin node which transaction of its mempool spends
+// l's output (gettxspendingprevout, Bitcoin Core 24.0 and later). It returns
+// that transaction's identifier, empty when none spends the output, and
+// whether the spend is a claim: one that takes the contract's claim branch
+// (claimBranch), which a refund that carries the secret does not.
+func waitingSpend(ctx context.Context, n Node, l Lock) (string, bool, error) {
+	contract, err := l.Contract.Script()
+	if err != nil {
+		return "", false, err
+	}
 	var spends []*struct {
 		TxID         string  `json:"txid"`
 		Vout         *uint32 `json:"vout"`
@@ -410,32 +570,33 @@ func claimWaiting(ctx context.Context, n Node, l Lock) error {
 	}
 	at := []map[string]interface{}{{"txid": l.OutPoint.TxID, "vout": l.OutPoint.Index}}
 	if err := call(ctx, n, &spends, "gettxspendingprevout", at); err != nil {
-		return err
+		return "", false, err
 	}
 	if len(spends) != 1 || spends[0] == nil || !strings.EqualFold(spends[0].TxID, l.OutPoint.TxID) || spends[0].Vout == nil || *spends[0].Vout != l.OutPoint.Index {
-		return fmt.Errorf("otherchain: the node's answer to gettxspendingprevout does not name %s:%d alone", l.OutPoint.TxID, l.OutPoint.Index)
+		return "", false, fmt.Errorf("otherchain: the node's answer to gettxspendingprevout does not name %s:%d alone", l.OutPoint.TxID, l.OutPoint.Index)
 	}
 	id := spends[0].SpendingTxID
 	if id == "" {
-		return nil
+		return "", false, nil
 	}
 	var raw string
 	if err := call(ctx, n, &raw, "getrawtransaction", id); err != nil {
-		return err
+		return "", false, err
 	}
 	tx, err := parseHex(raw)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	for _, in := range tx.Inputs {
 		if strings.EqualFold(in.Prev.TxID, l.OutPoint.TxID) && in.Prev.Index == l.OutPoint.Index {
-			if _, err := SecretFromScriptSig(in.ScriptSig, l.Contract.SecretHash); err == nil {
-				return fmt.Errorf("%w: %s", ErrClaimWaiting, id)
+			claim, err := claimBranch(in.ScriptSig, contract)
+			if err != nil {
+				return "", false, fmt.Errorf("otherchain: the waiting spend %s: %w", id, err)
 			}
-			return nil
+			return id, claim, nil
 		}
 	}
-	return fmt.Errorf("otherchain: the node named %s as the spend of %s:%d, which does not spend it", id, l.OutPoint.TxID, l.OutPoint.Index)
+	return "", false, fmt.Errorf("otherchain: the node named %s as the spend of %s:%d, which does not spend it", id, l.OutPoint.TxID, l.OutPoint.Index)
 }
 
 // ExtractSecret reads the transaction spendTxID from the node
@@ -443,7 +604,7 @@ func claimWaiting(ctx context.Context, n Node, l Lock) error {
 // its mempool) and returns the secret its spend of l's output revealed. It
 // refuses a node of another chain or not synchronised, as Audit does, and
 // refuses with ErrNoSecret a transaction that does not spend that output and
-// a spend that is a refund.
+// a spend that pushes no secret, as the refund BuildRefund signs does not.
 func ExtractSecret(ctx context.Context, n Node, p Params, spendTxID string, l Lock) ([32]byte, error) {
 	if _, err := checkNode(ctx, n, p); err != nil {
 		return [32]byte{}, err

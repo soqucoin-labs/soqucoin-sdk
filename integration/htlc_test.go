@@ -324,10 +324,12 @@ type hand struct {
 	extra    [][]byte // items placed under the signature
 	sequence uint32
 	lockTime uint32
+	rate     int64 // shors a virtual byte; zero takes htlcFeeRate
 }
 
 // handSpend signs a spend of the contract's output as described, paying the
-// signer's address, with the fee the builders would take.
+// signer's address, with the fee the builders would take, or at the rate the
+// description names.
 func (b *swapBench) handSpend(p htlc.Params, funded types.UTXO, h hand) *tx.Transaction {
 	b.t.Helper()
 	script, err := p.Script()
@@ -361,7 +363,11 @@ func (b *swapBench) handSpend(p htlc.Params, funded types.UTXO, h hand) *tx.Tran
 		return append(items, h.selector, script, append([]byte{0x00}, pub...))
 	}
 	tr.Inputs[0].WitnessData = assemble(make([]byte, types.SignatureSize+1))
-	tr.Outputs[0].Value = funded.Value - tr.EstimateFee(htlcFeeRate)
+	rate := h.rate
+	if rate == 0 {
+		rate = htlcFeeRate
+	}
+	tr.Outputs[0].Value = funded.Value - tr.EstimateFee(rate)
 	digest, err := tr.ComputeSigHashWithScriptCode(0, script, tx.SigHashAll)
 	if err != nil {
 		b.t.Fatal(err)

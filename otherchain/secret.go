@@ -1,6 +1,7 @@
 package otherchain
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -10,7 +11,8 @@ import (
 
 var (
 	// ErrNoSecret reports a spend that carries no preimage of the secret
-	// hash: a refund, or a spend of something else.
+	// hash: a refund that does not push the secret as its selector, or a
+	// spend of something else.
 	ErrNoSecret = errors.New("otherchain: the spend does not carry the secret")
 	// ErrSecretLength reports a spend that carries a preimage of the secret
 	// hash that is not 32 bytes long. The contract of this package cannot be
@@ -116,4 +118,30 @@ func pushedData(script []byte) ([][]byte, error) {
 		i += int(size)
 	}
 	return pushes, nil
+}
+
+// claimBranch reports whether a spend of contract with this scriptSig takes
+// the contract's claim branch. The item pushed just before the contract is
+// the one the script reads first, as OP_IF reads it: true when a byte of it
+// is not zero, 0x80 in the last place apart. A node holds a spend of the
+// claim branch only with the secret and a signature of the claim key over
+// its outputs, and a spend of the other branch only with a signature of the
+// refund key. A push of the secret does not tell the two apart: a secret
+// that reads as false, 32 zero bytes or 31 and 0x80, can stand as the
+// selector of a refund.
+func claimBranch(scriptSig, contract []byte) (bool, error) {
+	items, err := pushedData(scriptSig)
+	if err != nil {
+		return false, err
+	}
+	if len(items) < 2 || !bytes.Equal(items[len(items)-1], contract) {
+		return false, errors.New("otherchain: the spend's scriptSig does not end in a selector and the contract")
+	}
+	selector := items[len(items)-2]
+	for i, b := range selector {
+		if b != 0 {
+			return i != len(selector)-1 || b != 0x80, nil
+		}
+	}
+	return false, nil
 }
