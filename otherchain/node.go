@@ -49,8 +49,9 @@ var (
 	// the tip leaves fewer blocks before the lock height than the call
 	// requires: MinDepth + 1 for Initiate and Participate, Audit's
 	// blocksToLock, or MinDepth + inclusion for Redeem. It also
-	// reports a blocksToLock or an inclusion below 1, and an inclusion whose
-	// sum with MinDepth leaves int64.
+	// reports a blocksToLock below 1, an inclusion below the chain's
+	// lockpair.MinInclusion, and an inclusion whose sum with MinDepth leaves
+	// int64.
 	ErrLockTooNear = errors.New("otherchain: the lock height is too near to claim")
 	// ErrNotHeight reports a contract locked to a time, which the package
 	// does not audit or spend; asking again does not change the answer.
@@ -60,7 +61,9 @@ var (
 	// rate of zero or below, one found for more blocks than the chain's
 	// lockpair.MinInclusion, or one above the chain's ceiling of 1,000,000
 	// base units per 1,000 bytes on Bitcoin and Litecoin and 100,000,000 on
-	// Dogecoin. Nothing was built or sent; pass a rate.
+	// Dogecoin. To Raise on Bitcoin at a rate of zero it also reports a
+	// replacement the node would take only above that ceiling. Nothing was
+	// built or sent; pass a rate.
 	ErrEstimate = errors.New("otherchain: the node gave no fee estimate the package uses")
 )
 
@@ -345,9 +348,11 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 // whose secret is then public. On Bitcoin, Refund asks the node which spend
 // of the output waits (gettxspendingprevout, Bitcoin Core 24.0 and later) and
 // refuses with ErrClaimWaiting, sending nothing, when it is a claim: read the
-// secret from that claim with ExtractSecret and claim the other lock. On
-// Litecoin and Dogecoin the node refuses such a refund itself, since a claim
-// does not signal.
+// secret from that claim with ExtractSecret and claim the other lock. The
+// question reads the caller's own node once, before the refund is built: a
+// claim that reaches the node after it, or that waits only at other nodes,
+// is still replaced there. On Litecoin and Dogecoin the node refuses such a
+// refund itself, since a claim does not signal.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
 	if l.Contract.LockUnit != Height {
 		return "", ErrNotHeight
@@ -398,15 +403,17 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 // l's output (gettxspendingprevout, Bitcoin Core 24.0 and later) and refuses
 // with ErrClaimWaiting when that spend carries the secret.
 func claimWaiting(ctx context.Context, n Node, l Lock) error {
-	var spends []struct {
-		SpendingTxID string `json:"spendingtxid"`
+	var spends []*struct {
+		TxID         string  `json:"txid"`
+		Vout         *uint32 `json:"vout"`
+		SpendingTxID string  `json:"spendingtxid"`
 	}
 	at := []map[string]interface{}{{"txid": l.OutPoint.TxID, "vout": l.OutPoint.Index}}
 	if err := call(ctx, n, &spends, "gettxspendingprevout", at); err != nil {
 		return err
 	}
-	if len(spends) != 1 {
-		return fmt.Errorf("otherchain: the node gave %d answers to gettxspendingprevout for one output", len(spends))
+	if len(spends) != 1 || spends[0] == nil || !strings.EqualFold(spends[0].TxID, l.OutPoint.TxID) || spends[0].Vout == nil || *spends[0].Vout != l.OutPoint.Index {
+		return fmt.Errorf("otherchain: the node's answer to gettxspendingprevout does not name %s:%d alone", l.OutPoint.TxID, l.OutPoint.Index)
 	}
 	id := spends[0].SpendingTxID
 	if id == "" {
@@ -425,9 +432,10 @@ func claimWaiting(ctx context.Context, n Node, l Lock) error {
 			if _, err := SecretFromScriptSig(in.ScriptSig, l.Contract.SecretHash); err == nil {
 				return fmt.Errorf("%w: %s", ErrClaimWaiting, id)
 			}
+			return nil
 		}
 	}
-	return nil
+	return fmt.Errorf("otherchain: the node named %s as the spend of %s:%d, which does not spend it", id, l.OutPoint.TxID, l.OutPoint.Index)
 }
 
 // ExtractSecret reads the transaction spendTxID from the node

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
@@ -377,19 +378,34 @@ func TestRaiseRefusalsSendNothing(t *testing.T) {
 		}
 	}
 
-	// Refund's question to a Bitcoin node: an answer of another length, and a
+	// Refund's question to a Bitcoin node: an answer of another length or
+	// for another output, a spender that does not spend the output, and a
 	// spend the node cannot give, send nothing.
+	answer := func(spends ...map[string]interface{}) func(*fakeNode) {
+		return func(n *fakeNode) { n.answers["gettxspendingprevout"] = fixed(spends) }
+	}
+	free := map[string]interface{}{"txid": f.lock.OutPoint.TxID, "vout": f.lock.OutPoint.Index}
+	spent := map[string]interface{}{"txid": f.lock.OutPoint.TxID, "vout": f.lock.OutPoint.Index, "spendingtxid": waiting}
+	other := *claim
+	other.Inputs = []TxIn{{Prev: OutPoint{TxID: f.lock.OutPoint.TxID, Index: 0}, ScriptSig: claim.Inputs[0].ScriptSig, Sequence: claimSequence}}
 	for name, setup := range map[string]func(n *fakeNode){
-		"two answers": func(n *fakeNode) {
-			n.answers["gettxspendingprevout"] = fixed([]map[string]string{{"spendingtxid": waiting}, {}})
+		"no answer":           answer(),
+		"two answers":         answer(free, free),
+		"null":                func(n *fakeNode) { n.answers["gettxspendingprevout"] = fixed(json.RawMessage(`[null]`)) },
+		"another output":      answer(map[string]interface{}{"txid": f.lock.OutPoint.TxID, "vout": 0}),
+		"another transaction": answer(map[string]interface{}{"txid": strings.Repeat("cd", 32), "vout": f.lock.OutPoint.Index}),
+		"no vout":             answer(map[string]interface{}{"txid": f.lock.OutPoint.TxID}),
+		"a spender of another output": func(n *fakeNode) {
+			n.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{spent})
+			n.answers["getrawtransaction"] = fixed(txHex(t, &other))
 		},
 		"the question fails": func(n *fakeNode) { n.answers["gettxspendingprevout"] = fail("") },
 		"the spend unread": func(n *fakeNode) {
-			n.answers["gettxspendingprevout"] = fixed([]map[string]string{{"spendingtxid": waiting}})
+			n.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{spent})
 			n.answers["getrawtransaction"] = fail("")
 		},
 		"the spend not hexadecimal": func(n *fakeNode) {
-			n.answers["gettxspendingprevout"] = fixed([]map[string]string{{"spendingtxid": waiting}})
+			n.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{spent})
 			n.answers["getrawtransaction"] = fixed("zz")
 		},
 	} {
@@ -398,5 +414,33 @@ func TestRaiseRefusalsSendNothing(t *testing.T) {
 		if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); err == nil || called(n, "sendrawtransaction") {
 			t.Errorf("Refund, %s: got %v after %v", name, err, n.calls)
 		}
+	}
+}
+
+// On Litecoin and Dogecoin Raise signs the child with the contract's claim
+// key only: a claim built by hand to another key's script is not raised with
+// that key. A child that would pay out more than nothing and less than the
+// chain's floor is refused.
+func TestRaiseChildKeyAndFloor(t *testing.T) {
+	g := newFixture(t, Litecoin)
+	lock := int64(g.lock.Contract.LockTime)
+	toRefund, _ := BuildClaim(g.p, g.lock, g.secret, g.claim, keyHashScript(g.refund.KeyHash()), testRate)
+	n := mempoolNode(t, g, lock, "1.0", nil, toRefund)
+	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, toRefund), g.refund, 10*testRate); err == nil || len(n.calls) != 0 {
+		t.Errorf("a child signed by another key: %v after %v", err, n.calls)
+	}
+
+	d := newFixture(t, Dogecoin)
+	small := d.lock
+	small.Value = 1_510_000
+	claim, err := BuildClaim(d.p, small, d.secret, d.claim, d.payTo, testRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n = mempoolNode(t, d, int64(d.lock.Contract.LockTime), string(coins(small.Value)), nil, claim)
+	// At 2,000,000 per 1,000 bytes the child's fee is below its input and
+	// leaves less than 1,000,000.
+	if _, err := Raise(context.Background(), n, d.p, small, idOfTx(t, claim), d.claim, 2_000_000); err == nil || called(n, "sendrawtransaction") {
+		t.Errorf("a child below the floor: %v after %v", err, n.calls)
 	}
 }

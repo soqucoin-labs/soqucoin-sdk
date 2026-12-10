@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"testing"
 
@@ -36,7 +37,7 @@ func redeemAt(t *testing.T, n *fakeNode, f fixture, rate int64) (string, error) 
 // one at the chain's ceiling, are taken. Refund and Raise at zero send what
 // they send at the estimate given as the rate.
 func TestRateZeroTakesTheNodesEstimate(t *testing.T) {
-	conservative := []interface{}{estimateTarget, "CONSERVATIVE"}
+	conservative := []interface{}{2, "CONSERVATIVE"}
 	for _, c := range []struct {
 		name, answer string
 		chain        Chain
@@ -48,9 +49,9 @@ func TestRateZeroTakesTheNodesEstimate(t *testing.T) {
 		{"Bitcoin, at the ceiling", `{"feerate":0.01000000,"blocks":2}`, Bitcoin, conservative, 1_000_000},
 		{"Litecoin", `{"feerate":0.00054321,"blocks":2}`, Litecoin, conservative, 54_321},
 		{"Litecoin, at the ceiling", `{"feerate":0.01,"blocks":6}`, Litecoin, conservative, 1_000_000},
-		{"Dogecoin, below the floor", `{"feerate":0.00500000,"blocks":2}`, Dogecoin, []interface{}{estimateTarget}, 1_000_000},
-		{"Dogecoin, above the floor, found for 10 blocks", `{"feerate":0.02000001,"blocks":10}`, Dogecoin, []interface{}{estimateTarget}, 2_000_001},
-		{"Dogecoin, at the ceiling", `{"feerate":1.00000000,"blocks":2}`, Dogecoin, []interface{}{estimateTarget}, 100_000_000},
+		{"Dogecoin, below the floor", `{"feerate":0.00500000,"blocks":2}`, Dogecoin, []interface{}{2}, 1_000_000},
+		{"Dogecoin, above the floor, found for 10 blocks", `{"feerate":0.02000001,"blocks":10}`, Dogecoin, []interface{}{2}, 2_000_001},
+		{"Dogecoin, at the ceiling", `{"feerate":1.00000000,"blocks":2}`, Dogecoin, []interface{}{2}, 100_000_000},
 	} {
 		f := newFixture(t, c.chain)
 		n := estimating(claimNode(t, f), c.answer)
@@ -180,4 +181,73 @@ func TestNoUsableEstimateSendsNothing(t *testing.T) {
 	if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, -1); err == nil || len(n.calls) != 0 {
 		t.Errorf("Raise at -1: %v after %v", err, n.calls)
 	}
+}
+
+// On Bitcoin Raise bounds what the node's figures can make it pay: an
+// incremental rate above the chain's ceiling is refused; at a rate of zero a
+// replacement the node would take only above the ceiling is refused with
+// ErrEstimate, and at a given rate it is sent; and a waiting claim whose fee
+// would make the replacement's arithmetic leave int64 is refused. None sends.
+func TestRaiseOnBitcoinBoundsTheReplacement(t *testing.T) {
+	f := newFixture(t, Bitcoin)
+	lock := int64(f.lock.Contract.LockTime)
+	claim, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+	raise := func(n *fakeNode, waiting *Tx, rate int64) error {
+		_, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, waiting), f.claim, rate)
+		return err
+	}
+	incremental := func(n *fakeNode, figure string) *fakeNode {
+		n.answers["getmempoolinfo"] = fixed(json.RawMessage(`{"incrementalrelayfee":` + figure + `}`))
+		return n
+	}
+
+	n := incremental(mempoolNode(t, f, lock, "1.0", nil, claim), "0.01")
+	if err := raise(n, claim, 20_000); err != nil || !called(n, "sendrawtransaction") {
+		t.Fatalf("an incremental rate at the ceiling: %v", err)
+	}
+	for _, rate := range []int64{0, 20_000} {
+		n = estimating(incremental(mempoolNode(t, f, lock, "1.0", nil, claim), "0.01000001"), `{"feerate":0.0002,"blocks":2}`)
+		if err := raise(n, claim, rate); err == nil || called(n, "sendrawtransaction") {
+			t.Errorf("an incremental rate above the ceiling, at %d: %v after %v", rate, err, n.calls)
+		}
+	}
+
+	// Waiting at 500,000, with the node's increment at the ceiling, the
+	// replacement needs about 1,500,000 per 1,000 bytes.
+	high, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, 500_000)
+	n = estimating(incremental(mempoolNode(t, f, lock, "1.0", nil, high), "0.01"), `{"feerate":0.01,"blocks":2}`)
+	if err := raise(n, high, 0); !errors.Is(err, ErrEstimate) || called(n, "sendrawtransaction") {
+		t.Errorf("a replacement above the ceiling at rate zero: %v after %v", err, n.calls)
+	}
+	n = incremental(mempoolNode(t, f, lock, "1.0", nil, high), "0.01")
+	if err := raise(n, high, 1_000_000); err != nil || !called(n, "sendrawtransaction") {
+		t.Errorf("a replacement above the ceiling at a given rate: %v", err)
+	}
+
+	// A relayer's copy of the claim with its selector as a five-byte push is
+	// larger than the size BuildClaim prices. At the largest rate Raise takes
+	// for the copy's size, and a copy that pays one unit less than that, the
+	// replacement's fee in thousandths of a unit would leave int64; wrapped,
+	// it would fall back to the rate given and pay less than the copy.
+	copied := *claim
+	selector := []byte{opPushData4, 1, 0, 0, 0, 1}
+	copied.Inputs = []TxIn{{Prev: claim.Inputs[0].Prev, Sequence: claimSequence,
+		ScriptSig: scriptSig(make([]byte, 72), f.claim.PublicKey(), append(pushData(f.secret[:]), selector...), f.contract)}}
+	size := int64(len(must(t, copied.Bytes)))
+	rate := (math.MaxInt64 - 999) / size
+	paid := (size*rate+999)/1000 - 1
+	copied.Outputs = []TxOut{{Value: 100_000_000, Script: claim.Outputs[0].Script}}
+	n = mempoolNode(t, f, lock, string(coins(paid+100_000_000)), nil, &copied)
+	if err := raise(n, &copied, rate); err == nil || called(n, "sendrawtransaction") {
+		t.Errorf("a fee past int64: %v after %v", err, n.calls)
+	}
+}
+
+func must(t *testing.T, f func() ([]byte, error)) []byte {
+	t.Helper()
+	b, err := f()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

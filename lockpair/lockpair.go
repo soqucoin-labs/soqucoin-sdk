@@ -106,10 +106,11 @@ var rules = map[Chain]rule{
 
 // MinInclusion returns the chain's inclusion floor: the fewest blocks Check
 // takes as a spend's allowance to get into a block, 10 on Soqucoin, 3 on
-// Bitcoin, 6 on Litecoin and 10 on Dogecoin. A claim of a participant's lock
-// is broadcast only while the tip leaves its depth and at least this many
-// blocks before the lock height. For a chain the package does not know no
-// allowance is enough.
+// Bitcoin, 6 on Litecoin and 10 on Dogecoin. otherchain.Redeem broadcasts a
+// claim of a lock on Bitcoin, Litecoin or Dogecoin only while the tip leaves
+// its depth and at least this many blocks before the lock height; htlc.Claim
+// on Soqucoin takes the inclusion its caller gives, from 1. For a chain the
+// package does not know no allowance is enough.
 func MinInclusion(c Chain) int64 {
 	if r, ok := rules[c]; ok {
 		return r.incl

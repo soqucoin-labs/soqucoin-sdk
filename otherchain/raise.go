@@ -45,8 +45,9 @@ const maxChain = 25
 // Raise raises the fee of a claim of l that waits in the node's mempool,
 // sending a transaction that pays feePerKB for each 1,000 bytes, and returns
 // its identifier, also with an error from the node, as Redeem does. A
-// feePerKB of zero takes the node's estimate, as in Redeem, and a negative
-// one is refused before the node is asked.
+// feePerKB of zero takes the node's estimate, as in Redeem. A negative
+// feePerKB, and a k that is not the contract's claim key, are refused before
+// the node is asked.
 //
 // waiting names the newest transaction of the claim: the claim Redeem sent,
 // or what the last Raise returned. Before anything is signed Raise refuses a
@@ -62,7 +63,10 @@ const maxChain = 25
 // replaces and the node's incremental rate for its own size
 // (getmempoolinfo's incrementalrelayfee), and Raise pays at least that. The
 // new claim replaces every form of the old, a re-encoded one too. waiting is
-// the claim itself; Raise does not send a child on Bitcoin.
+// the claim itself; Raise does not send a child on Bitcoin. Raise refuses a
+// node whose incremental rate is above 1,000,000 base units per 1,000 bytes,
+// and at a rate of zero, with ErrEstimate, a replacement the node takes only
+// above that rate.
 //
 // Litecoin Core 0.21.5.8 replaces no spend, and Dogecoin Core 1.14.9 none
 // that does not signal, which a claim does not. On those chains Raise sends a
@@ -92,6 +96,9 @@ func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key,
 	if feePerKB < 0 {
 		return "", fmt.Errorf("otherchain: fee rate %d per 1,000 bytes is negative", feePerKB)
 	}
+	if k.priv != nil && k.KeyHash() != l.Contract.ClaimKeyHash {
+		return "", errors.New("otherchain: the key is not the contract's claim key")
+	}
 	if _, err := txidBytes(waiting); err != nil {
 		return "", err
 	}
@@ -117,6 +124,10 @@ func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key,
 	if err != nil {
 		return "", err
 	}
+	ceiling := int64(math.MaxInt64)
+	if feePerKB == 0 {
+		ceiling = rule.maxRate
+	}
 	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
 		return "", err
 	}
@@ -124,7 +135,7 @@ func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key,
 		if len(chain) != 1 {
 			return "", fmt.Errorf("%w: on Bitcoin Raise replaces the claim itself, and %s is a child of it", ErrDescendants, waiting)
 		}
-		return replaceClaim(ctx, n, p, l, chain[0], sizes[0], fees[0], k, feePerKB)
+		return replaceClaim(ctx, n, p, l, chain[0], sizes[0], fees[0], k, feePerKB, ceiling)
 	}
 	return sendChild(ctx, n, rule, chain, sizes, fees, k, feePerKB)
 }
@@ -206,8 +217,11 @@ func ancestry(ctx context.Context, n Node, l Lock, waiting string) ([]*Tx, []int
 }
 
 // replaceClaim signs the claim of l again to claim's destination, at
-// feePerKB and at least at what the node takes as its replacement.
-func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size, paid int64, k Key, feePerKB int64) (string, error) {
+// feePerKB and at least at what the node takes as its replacement. It refuses
+// a node's incremental rate above the chain's maxRate, and with ErrEstimate a
+// replacement whose rate would pass ceiling: Raise passes the chain's maxRate
+// when the caller gave a rate of zero.
+func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size, paid int64, k Key, feePerKB, ceiling int64) (string, error) {
 	secret, err := SecretFromScriptSig(claim.Inputs[0].ScriptSig, l.Contract.SecretHash)
 	if err != nil {
 		return "", err
@@ -228,17 +242,26 @@ func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size
 	if err != nil {
 		return "", err
 	}
+	if most := legs[p.chain].maxRate; incremental > most {
+		return "", fmt.Errorf("otherchain: the node's incremental rate of %d per 1,000 bytes is above %d", incremental, most)
+	}
 	payTo := claim.Outputs[0].Script
 	// BuildClaim prices the size it measures with the longest signature.
 	priced, err := claimSize(l, secret, k, payTo)
 	if err != nil {
 		return "", err
 	}
-	if incremental > (math.MaxInt64-999)/priced || paid > (math.MaxInt64-priced)/1000 {
-		return "", fmt.Errorf("otherchain: the node's incremental rate of %d per 1,000 bytes is too high", incremental)
+	// incremental is at most maxRate and priced the length of a transaction
+	// held in memory, so their product fits in int64.
+	step := max((incremental*priced+999)/1000, 1)
+	if paid > (math.MaxInt64-priced)/1000-step {
+		return "", fmt.Errorf("otherchain: the waiting claim's fee of %d is too high", paid)
 	}
-	least := paid + max((incremental*priced+999)/1000, 1)
+	least := paid + step
 	rate := max(feePerKB, (least*1000+priced-1)/priced)
+	if rate > ceiling {
+		return "", fmt.Errorf("%w: the replacement needs %d per 1,000 bytes, above the ceiling of %d", ErrEstimate, rate, ceiling)
+	}
 	tx, err := BuildClaim(p, l, secret, k, payTo, rate)
 	if err != nil {
 		return "", err

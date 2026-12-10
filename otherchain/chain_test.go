@@ -44,8 +44,12 @@ func onChain(n *fakeNode, s nodeState) *fakeNode {
 		ibd = `,"initialblockdownload":` + s.ibd
 	}
 	// A Bitcoin node's mempool with no spend of the output; Refund asks it.
+	// The node names the output it was asked about.
 	if _, ok := n.answers["gettxspendingprevout"]; !ok {
-		n.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{{}})
+		n.answers["gettxspendingprevout"] = func(p []interface{}) (interface{}, error) {
+			at := p[0].([]map[string]interface{})
+			return []map[string]interface{}{{"txid": at[0]["txid"], "vout": at[0]["vout"]}}, nil
+		}
 	}
 	n.answers["getblockchaininfo"] = fixed(json.RawMessage(fmt.Sprintf(
 		`{"chain":%q,"blocks":%d,"headers":%d,"bestblockhash":%q%s}`, s.chain, s.blocks, s.headers, s.best, ibd)))

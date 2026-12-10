@@ -321,7 +321,8 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 
 	// The initiator's lock, claimed in the end; every attack on the claim
 	// branch is sent against it first. It leaves room to claim after the
-	// audit: MinDepth + 10 blocks, against the MinDepth + 1 Redeem keeps.
+	// audit: MinDepth + 20 blocks, against the MinDepth + lockpair.MinInclusion
+	// Redeem keeps.
 	lockAt := uint32(r.height() + 2*depth + 20)
 	secret := otherchain.NewSecret()
 	lock, err := otherchain.Initiate(ctx, r.rpc, r.p, secret, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt)

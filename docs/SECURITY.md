@@ -682,7 +682,7 @@ Pass a rate of zero to `Redeem`, `Refund` or `Raise` to pay the node's estimate.
 | Litecoin Core 0.21.5.8 | No spend replaces it | A child that spends the claim's output |
 | Dogecoin Core 1.14.9 | Only a spend that signals is replaced, and a claim doesn't signal | A child that spends the claim's output |
 
-On Bitcoin the new claim pays at least the fees it replaces and the node's incremental rate for its size. It replaces every form of the old claim. On Litecoin and Dogecoin the child pays the rate for the claim, the earlier children and itself together. A producer of either chain takes them as a package. The next `Raise` spends the last child. The nodes hold 25 transactions in such a chain.
+On Bitcoin the new claim pays at least the fees it replaces and the node's incremental rate for its size. It replaces every form of the old claim. `Raise` refuses a node whose incremental rate is above 0.01 BTC per 1,000 bytes. At a rate of zero it also refuses, with `otherchain.ErrEstimate`, a replacement the node would take only above that rate. On Litecoin and Dogecoin the child pays the rate for the claim, the earlier children and itself together. A producer of either chain takes them as a package. The next `Raise` spends the last child. The nodes hold 25 transactions in such a chain.
 
 The child is signed with the claim key. On Litecoin and Dogecoin `Redeem` therefore refuses a destination other than that key's key-hash script, with `otherchain.ErrDestination`.
 

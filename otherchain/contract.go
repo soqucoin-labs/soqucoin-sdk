@@ -23,8 +23,9 @@
 //
 // Only the pay-to-script-hash form is spent in this release, on all three
 // chains. The witness form is not built. A waiting claim is raised with
-// Raise, and a waiting refund by a second Refund at a higher rate, which a
-// refund's sequence allows.
+// Raise. On Bitcoin and Dogecoin a waiting refund is raised by a second
+// Refund at a higher rate, which a refund's sequence allows; Litecoin Core
+// 0.21.5.8 replaces no spend, so there a waiting refund is not raised.
 //
 // An address string does not name its chain: Bitcoin testnet and regtest,
 // Dogecoin testnet and regtest, and the two Litecoin test networks share
