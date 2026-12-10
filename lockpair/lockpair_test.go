@@ -5,6 +5,7 @@ package lockpair
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -214,5 +215,27 @@ func TestCheckErrorStatesBothSides(t *testing.T) {
 	err := Check(soq(400), other(Litecoin, 200), now)
 	if err == nil || !strings.Contains(err.Error(), "0.9 h to claim") || !strings.Contains(err.Error(), "13.9 h") {
 		t.Errorf("got %v, want 0.9 h against 13.9 h", err)
+	}
+}
+
+// MinInclusion gives each chain's inclusion floor, the least Check takes,
+// and no floor a chain can meet for a chain it does not know.
+func TestMinInclusionIsTheFloorCheckTakes(t *testing.T) {
+	for c, want := range map[Chain]int64{Soqucoin: 10, Bitcoin: 3, Litecoin: 6, Dogecoin: 10} {
+		if got := MinInclusion(c); got != want {
+			t.Errorf("%s: %d, want %d", c, got, want)
+		}
+		p := Lock{Chain: c, LockHeight: 1_000, Tip: 900, Inclusion: want - 1}
+		i := Lock{Chain: Soqucoin, LockHeight: 1 << 31, Tip: 0, ReadAt: time.Now()}
+		if err := Check(i, p, time.Now()); !errors.Is(err, ErrPair) {
+			t.Errorf("%s: an inclusion of %d passed Check", c, want-1)
+		}
+		p.Inclusion = want
+		if err := Check(i, p, time.Now()); err != nil {
+			t.Errorf("%s: an inclusion of %d: %v", c, want, err)
+		}
+	}
+	if MinInclusion("other") != math.MaxInt64 {
+		t.Error("an unknown chain has a floor")
 	}
 }

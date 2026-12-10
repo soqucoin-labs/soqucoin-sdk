@@ -4264,8 +4264,8 @@
       "file": "otherchain/spend.go",
       "package": "./otherchain",
       "test": "TestMinDepth",
-      "find": "Dogecoin: {depth: 60, floor: 1_000_000},",
-      "replace": "Dogecoin: {depth: 6, floor: 1_000_000},",
+      "find": "Dogecoin: {depth: 60, floor: 1_000_000, minRate",
+      "replace": "Dogecoin: {depth: 6, floor: 1_000_000, minRate",
       "why": "Six one-minute Dogecoin blocks are an easy reorganisation away from a funding that disappears; the depth there is 60."
     },
     {
@@ -4543,17 +4543,17 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemRefusesInsideTheLockMargin",
-      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
-      "replace": "if inclusion < 0 || inclusion > math.MaxInt64-depth {",
-      "why": "An inclusion of 0 assumes the claim is mined in the block the tip already is."
+      "find": "if inclusion < least || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < least-1 || inclusion > math.MaxInt64-depth {",
+      "why": "An inclusion below the chain's floor is less than the allowance the pair check of the swap counts for the claim."
     },
     {
       "id": "otherchain-redeem-inclusion-overflows",
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemRefusesInsideTheLockMargin",
-      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
-      "replace": "if inclusion < 1 || inclusion > math.MaxInt64 {",
+      "find": "if inclusion < least || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < least || inclusion > math.MaxInt64 {",
       "why": "A sum that leaves int64 turns negative and every margin passes."
     },
     {
@@ -4759,8 +4759,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRedeemRefusesInsideTheLockMargin",
-      "find": "if inclusion < 1 || inclusion > math.MaxInt64-depth {",
-      "replace": "if inclusion < 1 || inclusion >= math.MaxInt64-depth {",
+      "find": "if inclusion < least || inclusion > math.MaxInt64-depth {",
+      "replace": "if inclusion < least || inclusion >= math.MaxInt64-depth {",
       "why": "The largest inclusion whose sum with MinDepth int64 holds is refused before the node, unlike htlc.Claim's bound."
     },
     {
@@ -5833,6 +5833,321 @@
       "find": "\tif errors.Is(err, lockpair.ErrPair) {",
       "replace": "\tif false {",
       "why": "A funding the second check held back is reported as an unknown outcome, and the caller is told to send the recorded bytes of a lock that ends too late."
+    },
+    {
+      "id": "otherchain-refund-over-a-waiting-claim",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundOnBitcoinSendsNothingOverAWaitingClaim",
+      "find": "\tif p.chain == Bitcoin {\n\t\tif err := claimWaiting(ctx, n, l); err != nil {",
+      "replace": "\tif false {\n\t\tif err := claimWaiting(ctx, n, l); err != nil {",
+      "why": "On Bitcoin the refund replaces a claim that waits at the lock height, and the funder, who holds the secret, keeps both legs."
+    },
+    {
+      "id": "otherchain-redeem-any-destination-off-bitcoin",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemDestinationAndInclusionFloor",
+      "find": "if p.chain != Bitcoin && !bytes.Equal(payTo, keyHashScript(k.KeyHash())) {",
+      "replace": "if false && !bytes.Equal(payTo, keyHashScript(k.KeyHash())) {",
+      "why": "On Litecoin and Dogecoin a claim to another script cannot take the child that raises it."
+    },
+    {
+      "id": "otherchain-raise-not-waiting-read-as-an-error",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseReplacesAWaitingClaimOnBitcoin",
+      "find": "if errors.As(err, &rpcErr) && rpcErr.Code == rpc.CodeInvalidAddressOrKey {",
+      "replace": "if errors.As(err, &rpcErr) && rpcErr.Code == rpc.CodeInWarmup {",
+      "why": "A claim the mempool no longer holds is reported as a failure of the node, not as nothing to raise."
+    },
+    {
+      "id": "otherchain-raise-replacement-without-the-increment",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseReplacesAWaitingClaimOnBitcoin",
+      "find": "step := max((incremental*priced+999)/1000, 1)",
+      "replace": "step := max((incremental*0+999)/1000, 1)",
+      "why": "A replacement that does not pay the node's incremental rate for its size is refused, and the claim keeps waiting."
+    },
+    {
+      "id": "otherchain-raise-child-pays-for-itself-only",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseSendsAChildOnLitecoinAndDogecoin",
+      "find": "fee := max((size*feePerKB+999)/1000-paid, (own*feePerKB+999)/1000)",
+      "replace": "fee := (own*feePerKB+999)/1000",
+      "why": "A child that pays the rate for its own size alone leaves the claim and child below the rate as a package."
+    },
+    {
+      "id": "otherchain-raise-at-a-rate-already-paid",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseSendsAChildOnLitecoinAndDogecoin",
+      "find": "if paid >= ((size-own)*feePerKB+999)/1000 {",
+      "replace": "if false {",
+      "why": "A child is sent and paid for when the waiting chain already pays the rate."
+    },
+    {
+      "id": "otherchain-raise-child-to-any-script",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseSendsAChildOnLitecoinAndDogecoin",
+      "find": "if !bytes.Equal(chain[0].Outputs[0].Script, script) || !bytes.Equal(last.Outputs[0].Script, script) {",
+      "replace": "if !bytes.Equal(chain[0].Outputs[0].Script, chain[0].Outputs[0].Script) {",
+      "why": "The key signs a child of an output it cannot spend, and the node refuses it after the caller was told it was sent."
+    },
+    {
+      "id": "lockpair-min-inclusion-off-by-one",
+      "file": "lockpair/lockpair.go",
+      "package": "./lockpair",
+      "test": "TestMinInclusionIsTheFloorCheckTakes",
+      "find": "\t\treturn r.incl\n\t}\n\treturn math.MaxInt64",
+      "replace": "\t\treturn r.incl - 1\n\t}\n\treturn math.MaxInt64",
+      "why": "Redeem would accept an inclusion the pair check refuses, so the claim deadline would count fewer blocks than the pair."
+    },
+    {
+      "id": "otherchain-estimate-for-a-negative-rate",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if given != 0 {",
+      "replace": "if given > 0 {",
+      "why": "A negative rate is the caller's error and is refused; taken as zero it would send a claim at a rate the caller never chose."
+    },
+    {
+      "id": "otherchain-estimate-two-arguments-to-dogecoin",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "params = params[:1]",
+      "replace": "params = params[:2]",
+      "why": "Dogecoin Core 1.14.9 takes exactly one argument to estimatesmartfee and refuses a second, so the default would never work there."
+    },
+    {
+      "id": "otherchain-estimate-errors-ignored",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if len(est.Errors) > 0 || est.FeeRate == nil {",
+      "replace": "if est.FeeRate == nil {",
+      "why": "An answer that reports errors is not an estimate to send a claim at."
+    },
+    {
+      "id": "otherchain-estimate-of-zero-taken",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if err != nil || rate <= 0 {",
+      "replace": "if err != nil || rate < 0 {",
+      "why": "A feerate of zero is no estimate; taken, it sends a claim at the least rate that stays out of blocks."
+    },
+    {
+      "id": "otherchain-estimate-for-a-longer-horizon",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "est.Blocks > most {",
+      "replace": "est.Blocks > most+1 {",
+      "why": "An estimate found for more blocks than the inclusion floor does not get the claim in before the margin is gone."
+    },
+    {
+      "id": "otherchain-estimate-for-no-blocks",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "est.Blocks < 1 ||",
+      "replace": "est.Blocks < 0 ||",
+      "why": "An answer that names no horizon is not checked against the inclusion floor."
+    },
+    {
+      "id": "otherchain-estimate-above-the-ceiling",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if rate > rule.maxRate {",
+      "replace": "if rate > rule.maxRate+1 {",
+      "why": "An estimate above the ceiling, wrong or not, spends the lock as fee."
+    },
+    {
+      "id": "otherchain-estimate-below-the-dogecoin-floor",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "return max(rate, rule.minRate), nil",
+      "replace": "return rate, nil",
+      "why": "A Dogecoin claim below 0.01 DOGE per 1,000 bytes enters a block only through the priority area, which a producer may run without."
+    },
+    {
+      "id": "otherchain-estimate-ceiling-bitcoin",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "Bitcoin:  {depth: 6, floor: 546, minRate: 1, maxRate: 1_000_000},",
+      "replace": "Bitcoin:  {depth: 6, floor: 546, minRate: 1, maxRate: 1_000_001},",
+      "why": "The Bitcoin ceiling is the bound stated in the documentation; a higher one lets a wrong estimate pay more."
+    },
+    {
+      "id": "otherchain-estimate-ceiling-litecoin",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "Litecoin: {depth: 12, floor: 5_460, minRate: 1, maxRate: 1_000_000},",
+      "replace": "Litecoin: {depth: 12, floor: 5_460, minRate: 1, maxRate: 1_000_001},",
+      "why": "The Litecoin ceiling is the bound stated in the documentation; a higher one lets a wrong estimate pay more."
+    },
+    {
+      "id": "otherchain-estimate-ceiling-dogecoin",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "minRate: 1_000_000, maxRate: 100_000_000}",
+      "replace": "minRate: 1_000_000, maxRate: 100_000_001}",
+      "why": "The Dogecoin ceiling is the bound stated in the documentation; a higher one lets a wrong estimate pay more."
+    },
+    {
+      "id": "otherchain-estimate-dogecoin-floor-lowered",
+      "file": "otherchain/spend.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "minRate: 1_000_000, maxRate",
+      "replace": "minRate: 900_000, maxRate",
+      "why": "The Dogecoin floor is the block template's rate by fee; below it a claim waits on the priority area."
+    },
+    {
+      "id": "otherchain-estimate-redeem-at-zero-not-asked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildClaim(",
+      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildClaim(",
+      "why": "Redeem at a rate of zero would refuse instead of taking the estimate, the default the advisory asks for."
+    },
+    {
+      "id": "otherchain-estimate-refund-at-zero-not-asked",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildRefund(",
+      "replace": "if false {\n\t\treturn \"\", err\n\t}\n\ttx, err := BuildRefund(",
+      "why": "Refund at a rate of zero would refuse instead of taking the estimate, unlike Redeem and Raise."
+    },
+    {
+      "id": "otherchain-estimate-raise-at-zero-not-asked",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {",
+      "replace": "if false {",
+      "why": "Raise at a rate of zero would pay only the replacement minimum, or nothing, instead of the estimate."
+    },
+    {
+      "id": "otherchain-raise-negative-rate-asks-the-node",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestNoUsableEstimateSendsNothing",
+      "find": "if feePerKB < 0 {",
+      "replace": "if feePerKB < -1 {",
+      "why": "A negative rate is refused before the node is asked."
+    },
+    {
+      "id": "otherchain-raise-incremental-unbounded",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseOnBitcoinBoundsTheReplacement",
+      "find": "if most := legs[p.chain].maxRate; incremental > most {",
+      "replace": "if most := legs[p.chain].maxRate; incremental > 10*most {",
+      "why": "A node's incremental rate far above the ceiling would set the replacement's rate with no bound."
+    },
+    {
+      "id": "otherchain-raise-replacement-past-the-ceiling-at-zero",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseOnBitcoinBoundsTheReplacement",
+      "find": "if rate > ceiling {",
+      "replace": "if rate > ceiling+math.MaxInt64/2 {",
+      "why": "At a rate of zero a replacement would leave above the ceiling the estimate is held to."
+    },
+    {
+      "id": "otherchain-raise-ceiling-for-a-given-rate",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseOnBitcoinBoundsTheReplacement",
+      "find": "if feePerKB == 0 {\n\t\tceiling = rule.maxRate",
+      "replace": "if feePerKB >= 0 {\n\t\tceiling = rule.maxRate",
+      "why": "A rate the caller gives is not capped; only the default is."
+    },
+    {
+      "id": "otherchain-raise-fee-past-int64",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseOnBitcoinBoundsTheReplacement",
+      "find": "if paid > (math.MaxInt64-priced)/1000-step {",
+      "replace": "if paid > math.MaxInt64/1000 {",
+      "why": "The replacement's fee in thousandths of a unit would wrap, and the claim would leave at the rate asked, below what the node takes."
+    },
+    {
+      "id": "otherchain-raise-another-key",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseChildKeyAndFloor",
+      "find": "if k.priv != nil && k.KeyHash() != l.Contract.ClaimKeyHash {",
+      "replace": "if k.priv != nil && k.KeyHash() == [20]byte{} {",
+      "why": "A claim built to another key's script would be raised with that key, which the documents say is the claim key."
+    },
+    {
+      "id": "otherchain-raise-child-below-the-floor",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestRaiseChildKeyAndFloor",
+      "find": "if value < fee || value-fee < rule.floor {",
+      "replace": "if value < fee {",
+      "why": "A child that pays out less than the chain's floor is not relayed, and the claim keeps waiting."
+    },
+    {
+      "id": "otherchain-refund-spending-answer-of-two",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRaiseRefusalsSendNothing",
+      "find": "if len(spends) != 1 || spends[0] == nil",
+      "replace": "if len(spends) < 1 || spends[0] == nil",
+      "why": "An answer of two entries is not the node's answer for one output, and its first entry decides nothing."
+    },
+    {
+      "id": "otherchain-refund-spending-answer-for-another-transaction",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRaiseRefusalsSendNothing",
+      "find": "!strings.EqualFold(spends[0].TxID, l.OutPoint.TxID) ||",
+      "replace": "false ||",
+      "why": "An answer for another output says nothing about whether a claim of this one waits."
+    },
+    {
+      "id": "otherchain-refund-spending-answer-for-another-index",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRaiseRefusalsSendNothing",
+      "find": "*spends[0].Vout != l.OutPoint.Index",
+      "replace": "*spends[0].Vout == l.OutPoint.Index+1",
+      "why": "An answer for another output says nothing about whether a claim of this one waits."
+    },
+    {
+      "id": "otherchain-refund-spender-of-another-output",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRaiseRefusalsSendNothing",
+      "find": "return fmt.Errorf(\"otherchain: the node named %s as the spend of %s:%d, which does not spend it\", id, l.OutPoint.TxID, l.OutPoint.Index)",
+      "replace": "return nil",
+      "why": "A spender the node names that does not spend the output is a wrong answer, not proof that no claim waits."
+    },
+    {
+      "id": "otherchain-estimate-target",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRateZeroTakesTheNodesEstimate",
+      "find": "const estimateTarget = 2",
+      "replace": "const estimateTarget = 3",
+      "why": "The documents state a target of 2 blocks, the least Bitcoin Core and Litecoin Core answer for."
     }
   ]
 }

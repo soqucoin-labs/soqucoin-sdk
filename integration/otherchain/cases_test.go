@@ -65,6 +65,7 @@ func TestOtherChainCases(t *testing.T) {
 				c.np = start(t, chain, append(policy, "-blockprioritysize=0")...)
 				c.np.mineTo(cltvHeight + 100)
 			}
+			t.Run("no estimate", c.noEstimate)
 			t.Run("reorganisations", c.reorganisations)
 			t.Run("fee floor", c.feeFloor)
 			t.Run("audit of fundings off the terms", c.audit)
@@ -74,6 +75,7 @@ func TestOtherChainCases(t *testing.T) {
 			if chain == otherchain.Dogecoin {
 				t.Run("fee gap", c.dogecoinFeeGap)
 			}
+			t.Run("a waiting claim raised", c.raise)
 		})
 	}
 }
@@ -297,7 +299,7 @@ func (c *caseRun) fund(r *regtest, hash [32]byte, amount, blocks int64) othercha
 
 // claimable funds a contract and mines it to the depth Audit asks, leaving
 // room for a claim: the tip is then MinDepth + 20 blocks below the lock
-// height, 19 more than the MinDepth + 1 Redeem keeps with an inclusion of 1.
+// height, more than the MinDepth and inclusion floor Redeem keeps.
 func (c *caseRun) claimable(r *regtest) ([32]byte, otherchain.Lock) {
 	r.t.Helper()
 	s, hash := newSecret()
@@ -328,6 +330,111 @@ func (c *caseRun) refundable(r *regtest, amount int64) otherchain.Lock {
 
 // ---- the cases ----
 
+// noEstimate runs first, while the node has seen no spend: a regtest node
+// then has no fee estimate, and Redeem and Refund at a rate of zero refuse
+// with ErrEstimate and send nothing. The other cases pass a rate.
+func (c *caseRun) noEstimate(t *testing.T) {
+	r := c.r.on(t)
+	s, l := c.claimable(r)
+	cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, l, s, c.claimKey, payTo(t, c.claimKey), 0, inclusion(c.chain))
+	if !errors.Is(err, otherchain.ErrEstimate) || cid != "" {
+		t.Fatalf("Redeem at rate zero: %q, %v", cid, err)
+	}
+	l = c.refundable(r, caseAmount)
+	rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), 0)
+	if !errors.Is(err, otherchain.ErrEstimate) || rid != "" {
+		t.Fatalf("Refund at rate zero: %q, %v", rid, err)
+	}
+	if ids := r.mempool(); len(ids) != 0 {
+		t.Fatalf("the mempool holds %v", ids)
+	}
+}
+
+// raise holds a claim out of blocks, as a producer does when the claim's
+// fee is too low for it, and raises it. On Bitcoin it is held
+// to the lock height, where the SDK's own Refund refuses while the claim
+// waits and Bitcoin Core 32.1 would take a refund in its place; Raise signs
+// it again, the new claim takes its place, a second raise replaces that, and
+// the next block holds it. On Litecoin and Dogecoin, whose nodes replace no
+// claim, Raise sends a child, a second Raise spends the child, and one block
+// holds the three.
+func (c *caseRun) raise(t *testing.T) {
+	r := c.r.on(t)
+	if c.np != nil {
+		r = c.np.on(t) // Dogecoin's priority area would mine the waiting claim
+	}
+	s, l := c.claimable(r)
+	id, err := otherchain.Redeem(c.ctx, r.rpc, r.p, l, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
+	if err != nil {
+		t.Fatalf("Redeem: %v", err)
+	}
+	if c.chain == otherchain.Bitcoin {
+		r.deprioritise(id)
+	} else {
+		// By its own fee only: the package of the claim and a child is
+		// then the child's fee over both sizes, which a producer takes.
+		r.call("prioritisetransaction", id, 0, -(l.Value - r.paid(id, payTo(t, c.claimKey))))
+	}
+	r.mine(3)
+	if !r.inMempool(id) {
+		t.Fatal("the deprioritised claim was mined")
+	}
+
+	if c.chain == otherchain.Bitcoin {
+		r.mineTo(int64(l.Contract.LockTime))
+		if !r.inMempool(id) {
+			t.Fatal("the deprioritised claim was mined before the lock height")
+		}
+		_, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), 20*c.rate)
+		if !errors.Is(err, otherchain.ErrClaimWaiting) || !r.inMempool(id) {
+			t.Fatalf("Refund at the lock height over a waiting claim: %v; want ErrClaimWaiting and the claim still waiting", err)
+		}
+		raised, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, id, c.claimKey, 10*c.rate)
+		if err != nil {
+			t.Fatalf("Raise: %v", err)
+		}
+		if r.inMempool(id) || !r.inMempool(raised) {
+			t.Fatal("the new claim did not take the waiting claim's place")
+		}
+		again, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, raised, c.claimKey, 20*c.rate)
+		if err != nil || r.inMempool(raised) || !r.inMempool(again) {
+			t.Fatalf("the second Raise: %v", err)
+		}
+		r.mine(1)
+		if r.confs(again) != 1 {
+			t.Fatal("the raised claim is not in the next block")
+		}
+		if got, err := otherchain.ExtractSecret(c.ctx, r.rpc, r.p, again, l); err != nil || got != s {
+			t.Fatalf("the secret from the raised claim: %x, %v", got, err)
+		}
+		if _, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), 20*c.rate); !errors.Is(err, otherchain.ErrSpent) {
+			t.Fatalf("Refund after the claim is mined: %v, want ErrSpent", err)
+		}
+		return
+	}
+
+	child, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, id, c.claimKey, 10*c.rate)
+	if err != nil {
+		t.Fatalf("Raise: %v", err)
+	}
+	if !r.inMempool(id) || !r.inMempool(child) {
+		t.Fatal("the node did not take the child beside the claim")
+	}
+	if _, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, id, c.claimKey, 20*c.rate); !errors.Is(err, otherchain.ErrDescendants) {
+		t.Fatalf("Raise naming the claim below which the child waits: %v, want ErrDescendants", err)
+	}
+	second, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, child, c.claimKey, 20*c.rate)
+	if err != nil {
+		t.Fatalf("the second Raise: %v", err)
+	}
+	r.mine(1)
+	for _, tx := range []string{id, child, second} {
+		if r.confs(tx) != 1 {
+			t.Fatalf("%s is not in the next block", tx)
+		}
+	}
+}
+
 // whileInvalidated is the refusal of a node whose tip invalidateblock has
 // taken below its best header. Dogecoin Core 1.14.9 keeps the invalidated
 // branch's tip as its best header, so until the active chain reaches that
@@ -356,13 +463,13 @@ func (c *caseRun) reorganisations(t *testing.T) {
 		if _, err := otherchain.Audit(c.ctx, r.rpc, r.p, lock.Contract, caseAmount, lock.OutPoint, 1); !errors.Is(err, want) {
 			t.Fatalf("Audit with the funding's block invalidated: got %v, want %v", err, want)
 		}
-		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
+		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
 		if !errors.Is(err, want) || cid != "" {
 			t.Fatalf("Redeem on the Lock audited before the funding's block was invalidated: %q, %v; want %v", cid, err, want)
 		}
 		r.call("reconsiderblock", fb)
 		c.audited(r, lock)
-		cid, err = otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
+		cid, err = otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
 		if err != nil {
 			t.Fatalf("Redeem after reconsiderblock: %v", err)
 		}
@@ -375,7 +482,7 @@ func (c *caseRun) reorganisations(t *testing.T) {
 	t.Run("the claim's block is invalidated and the claim is mined on a second branch", func(t *testing.T) {
 		r := c.r.on(t)
 		s, lock := c.claimable(r)
-		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
+		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
 		if err != nil {
 			t.Fatalf("Redeem: %v", err)
 		}
@@ -410,7 +517,8 @@ func (c *caseRun) reorganisations(t *testing.T) {
 	// The claim is mined, its block alone is invalidated, and a branch
 	// without it reaches the lock height while the claim waits in the
 	// mempool. The claim does not signal replacement (BIP 125). Bitcoin Core
-	// 32.1 replaces it all the same; Dogecoin Core 1.14.9 replaces only a
+	// 32.1 replaces it all the same, so the SDK's Refund refuses there and a
+	// refund built by hand replaces it; Dogecoin Core 1.14.9 replaces only a
 	// transaction that signals; Litecoin Core 0.21.5.8 replaces nothing
 	// (DEFAULT_ENABLE_REPLACEMENT false, src/validation.h:80).
 	t.Run("a branch past the lock height without the claim", func(t *testing.T) {
@@ -419,11 +527,11 @@ func (c *caseRun) reorganisations(t *testing.T) {
 			r = c.np.on(t) // Dogecoin's priority area would mine the waiting claim
 		}
 		s, hash := newSecret()
-		l := c.fund(r, hash, caseAmount, 2*c.depth+2)
+		l := c.fund(r, hash, caseAmount, 2*c.depth+1+inclusion(c.chain))
 		tOC := int64(l.Contract.LockTime)
 		r.mine(c.depth)
 		lock := c.audited(r, l)
-		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
+		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
 		if err != nil {
 			t.Fatalf("Redeem %d blocks before the lock height: %v", tOC-r.height(), err)
 		}
@@ -444,8 +552,20 @@ func (c *caseRun) reorganisations(t *testing.T) {
 		}
 		rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, lock, c.refundKey, payTo(t, c.refundKey), 4*c.rate)
 		if c.chain == otherchain.Bitcoin {
-			if err != nil || r.inMempool(cid) || !r.inMempool(rid) {
-				t.Fatalf("the refund on the second branch: %q, %v; the claim still waits: %v", rid, err, r.inMempool(cid))
+			// The SDK's Refund refuses over the waiting claim; a refund
+			// built by hand shows the node's own rule.
+			if !errors.Is(err, otherchain.ErrClaimWaiting) || !r.inMempool(cid) {
+				t.Fatalf("Refund on the second branch while the claim waits: %q, %v; want ErrClaimWaiting and the claim waiting", rid, err)
+			}
+			refund, err := otherchain.BuildRefund(r.p, lock, c.refundKey, payTo(t, c.refundKey), 4*c.rate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rid, err = refund.ID(); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.send(refund); err != nil || r.inMempool(cid) || !r.inMempool(rid) {
+				t.Fatalf("the refund built by hand on the second branch: %v; the claim still waits: %v", err, r.inMempool(cid))
 			}
 			r.mine(1)
 			if r.confs(rid) != 1 || r.confs(cid) > 0 || r.paid(rid, payTo(t, c.refundKey)) <= 0 {
@@ -511,10 +631,8 @@ func (c *caseRun) feeFloor(t *testing.T) {
 	t.Run("the package's own refusals", func(t *testing.T) {
 		r := c.r.on(t)
 		l := c.refundable(r, caseAmount)
-		for _, rate := range []int64{0, -1} {
-			rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, to, rate)
-			toolRefused(t, err, rid, fmt.Sprintf("Refund at rate %d", rate))
-		}
+		nid, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, to, -1)
+		toolRefused(t, err, nid, "Refund at rate -1")
 		// A lock whose value is the chain's floor and twice the case rate's
 		// fee: ten times the rate leaves less than the floor.
 		built, err := otherchain.BuildRefund(r.p, l, c.refundKey, to, c.rate)
@@ -647,12 +765,12 @@ func (c *caseRun) feeFloor(t *testing.T) {
 	t.Run("a claim below the node's floor", func(t *testing.T) {
 		r := c.r.on(t)
 		s, lock := c.claimable(r)
-		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), 1, 1)
+		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), 1, inclusion(c.chain))
 		nodeRefused(t, err, "Redeem at 1 per 1,000 bytes", lowFee(c.chain))
 		if cid == "" || r.confs(cid) != -1 {
 			t.Fatalf("the refused claim %q is known to the node, or came with no identifier", cid)
 		}
-		if cid, err = otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1); err != nil {
+		if cid, err = otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain)); err != nil {
 			t.Fatalf("Redeem at %d: %v", c.rate, err)
 		}
 		r.mine(1)
@@ -843,7 +961,7 @@ func (c *caseRun) lostAnswer(t *testing.T) {
 		}
 		r.mine(c.depth)
 		audited := c.audited(r, lock)
-		cid, err := otherchain.Redeem(c.ctx, lost, r.p, audited, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
+		cid, err := otherchain.Redeem(c.ctx, lost, r.p, audited, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
 		if err == nil || cid == "" || !r.inMempool(cid) {
 			t.Fatalf("Redeem with the answer lost: %q, %v", cid, err)
 		}
@@ -874,11 +992,11 @@ func (c *caseRun) lostAnswer(t *testing.T) {
 		r := c.r.on(t)
 		dead := &lossy{Node: r.rpc, method: "sendrawtransaction"}
 		s, lock := c.claimable(r)
-		cid, err := otherchain.Redeem(c.ctx, dead, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
+		cid, err := otherchain.Redeem(c.ctx, dead, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
 		if err == nil || cid == "" || r.confs(cid) != -1 {
 			t.Fatalf("Redeem that never reached the node: %q, %v", cid, err)
 		}
-		cid2, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, 1)
+		cid2, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, s, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
 		if err != nil || cid2 != cid || !r.inMempool(cid) {
 			t.Fatalf("Redeem again: %q (first %q), %v", cid2, cid, err)
 		}
@@ -1020,7 +1138,7 @@ func (c *caseRun) claimShapes(t *testing.T) {
 			t.Fatalf("ExtractSecret over a refund: %v", err)
 		}
 		s, l := c.claimable(r)
-		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, l, s, c.claimKey, to, c.rate, 1)
+		cid, err := otherchain.Redeem(c.ctx, r.rpc, r.p, l, s, c.claimKey, to, c.rate, inclusion(c.chain))
 		if err != nil {
 			t.Fatalf("Redeem: %v", err)
 		}
