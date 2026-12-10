@@ -76,6 +76,7 @@ func TestOtherChainCases(t *testing.T) {
 				t.Run("fee gap", c.dogecoinFeeGap)
 			}
 			t.Run("a waiting claim raised", c.raise)
+			t.Run("a public secret claimed", c.publicSecret)
 		})
 	}
 }

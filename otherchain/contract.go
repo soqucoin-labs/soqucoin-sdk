@@ -16,7 +16,8 @@
 // the refund, as legacy transactions with SIGHASH_ALL, and it drives the six
 // operations of the swap tools against a node's RPC: Initiate, Participate,
 // Audit, Redeem, Refund and ExtractSecret, and Raise, which raises a waiting
-// claim. Each asks the node first which
+// claim, and RedeemPublicSecret, which claims with a secret that is already
+// public. Each asks the node first which
 // chain it is on, and refuses a node of another chain or network than its
 // Params and one that is not synchronised. Funding is from the wallet of the
 // caller's own node. The keys are the caller's; the package keeps none.

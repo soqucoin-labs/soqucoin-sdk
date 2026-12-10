@@ -29,10 +29,20 @@ var (
 	// pay the claim key's key-hash script: the child that raises it spends
 	// that output, and the package signs it with that key.
 	ErrDestination = errors.New("otherchain: the claim does not pay the claim key's key-hash script")
-	// ErrClaimWaiting reports, to Refund on Bitcoin, a claim of the output
-	// that waits in the node's mempool. Its secret is public: read it with
-	// ExtractSecret and claim the other lock. Nothing was sent.
+	// ErrClaimWaiting reports, to Refund and to RedeemPublicSecret on Bitcoin,
+	// a claim of the output that waits in the node's mempool. To Refund its
+	// secret is public: read it with ExtractSecret and claim the other lock.
+	// RedeemPublicSecret sends no second claim: raise the one that waits with
+	// Raise. Nothing was sent.
 	ErrClaimWaiting = errors.New("otherchain: a claim of the output waits in the mempool")
+	// ErrNoReplacement reports, to RedeemPublicSecret, a spend of the output
+	// that waits in the node's mempool and that its claim does not replace.
+	// On Litecoin and Dogecoin that is any waiting spend. On Bitcoin it is a
+	// refund the node replaces only at a rate above the one given and above
+	// the chain's ceiling of 1,000,000 base units per 1,000 bytes, or at a
+	// fee that leaves the output below the chain's floor; the error names
+	// the rate. Nothing was built or sent.
+	ErrNoReplacement = errors.New("otherchain: the claim does not replace the spend that waits in the mempool")
 )
 
 // maxChain is the most transactions Raise counts from a claim to the child
@@ -163,10 +173,16 @@ func newest(ctx context.Context, n Node, id string) error {
 // (getrawtransaction, which finds a transaction of the mempool without an
 // index) up to the claim of l, and returns them from the claim down with the
 // size and the fee of each. Each is to have one input and one output and be
-// in the legacy form; the first spends l's output with the claim branch and
-// each other spends the output of the one above. l.Value is the output's
-// value as the node holds it.
+// in the legacy form; the first spends l's output with the claim branch
+// (claimBranch) and each other spends the output of the one above. A refund
+// that carries the secret is not the claim: Raise signs to the destination of
+// the claim it reads, which only the claim key has signed. l.Value is the
+// output's value as the node holds it.
 func ancestry(ctx context.Context, n Node, l Lock, waiting string) ([]*Tx, []int64, []int64, error) {
+	contract, err := l.Contract.Script()
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	var chain []*Tx
 	var sizes []int64
 	for id := waiting; ; {
@@ -195,6 +211,9 @@ func ancestry(ctx context.Context, n Node, l Lock, waiting string) ([]*Tx, []int
 		sizes = append([]int64{int64(len(legacy))}, sizes...)
 		prev := tx.Inputs[0].Prev
 		if prev.Index == l.OutPoint.Index && strings.EqualFold(prev.TxID, l.OutPoint.TxID) {
+			if claim, err := claimBranch(tx.Inputs[0].ScriptSig, contract); err != nil || !claim {
+				return nil, nil, nil, fmt.Errorf("%w: %s spends the contract and not by its claim branch (%v)", ErrDescendants, id, err)
+			}
 			if _, err := SecretFromScriptSig(tx.Inputs[0].ScriptSig, l.Contract.SecretHash); err != nil {
 				return nil, nil, nil, fmt.Errorf("%w: %s spends the contract without its secret: %v", ErrDescendants, id, err)
 			}
@@ -233,28 +252,16 @@ func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size
 	if paid >= (size*feePerKB+999)/1000 {
 		return "", fmt.Errorf("%w: the claim pays %d for %d bytes, %d per 1,000 asked", ErrRaised, paid, size, feePerKB)
 	}
-	var info struct {
-		Incremental json.Number `json:"incrementalrelayfee"`
-	}
-	if err := call(ctx, n, &info, "getmempoolinfo"); err != nil {
-		return "", err
-	}
-	incremental, err := baseUnits(info.Incremental)
-	if err != nil {
-		return "", err
-	}
-	if most := legs[p.chain].maxRate; incremental > most {
-		return "", fmt.Errorf("otherchain: the node's incremental rate of %d per 1,000 bytes is above %d", incremental, most)
-	}
 	payTo := claim.Outputs[0].Script
 	// BuildClaim prices the size it measures with the longest signature.
 	priced, err := claimSize(l, secret, k, payTo)
 	if err != nil {
 		return "", err
 	}
-	// incremental is at most maxRate and priced the length of a transaction
-	// held in memory, so their product fits in int64.
-	step := max((incremental*priced+999)/1000, 1)
+	step, err := increment(ctx, n, p, priced)
+	if err != nil {
+		return "", err
+	}
 	if paid > (math.MaxInt64-priced)/1000-step {
 		return "", fmt.Errorf("otherchain: the waiting claim's fee of %d is too high", paid)
 	}
@@ -268,6 +275,75 @@ func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size
 		return "", err
 	}
 	return send(ctx, n, tx)
+}
+
+// increment asks a Bitcoin node its incremental rate (getmempoolinfo's
+// incrementalrelayfee) and returns what the node adds at that rate for a
+// replacement of size bytes, at least 1. It refuses a rate above the chain's
+// maxRate.
+func increment(ctx context.Context, n Node, p Params, size int64) (int64, error) {
+	var info struct {
+		Incremental json.Number `json:"incrementalrelayfee"`
+	}
+	if err := call(ctx, n, &info, "getmempoolinfo"); err != nil {
+		return 0, err
+	}
+	incremental, err := baseUnits(info.Incremental)
+	if err != nil {
+		return 0, err
+	}
+	if most := legs[p.chain].maxRate; incremental > most {
+		return 0, fmt.Errorf("otherchain: the node's incremental rate of %d per 1,000 bytes is above %d", incremental, most)
+	}
+	// incremental is at most maxRate and size the length of a transaction
+	// held in memory, so their product fits in int64.
+	return max((incremental*size+999)/1000, 1), nil
+}
+
+// replacementRate returns the least rate, in base units per 1,000 bytes of a
+// claim priced at size bytes, at which Bitcoin Core 32.1 takes the claim in
+// place of the transaction id of its mempool and of every transaction below
+// it there. The node asks two things of a replacement (src/policy/rbf.cpp,
+// PaysForRBF and ImprovesFeerateDiagram). The first is the fees of all it
+// replaces, which the entry of id gives as fees.descendant, and the
+// incremental rate for the replacement's own size (increment). The second is
+// a feerate diagram that is higher and nowhere lower. The transactions
+// replaced pay those fees over at least the size of id, so a claim that pays
+// more than those fees, at a rate above those fees over that size, has such a
+// diagram. Bitcoin Core 30.0 and earlier ask in its place a rate above that
+// of id (PaysMoreThanConflicts), which the same claim has. The size of id is
+// its weight over 4 (src/rpc/mempool.cpp, entryToJSON): the node counts a
+// transaction at no less, so the rate is not set too low.
+func replacementRate(ctx context.Context, n Node, p Params, id string, size int64) (int64, error) {
+	var entry struct {
+		Weight int64 `json:"weight"`
+		Fees   struct {
+			Descendant *json.Number `json:"descendant"`
+		} `json:"fees"`
+	}
+	if err := call(ctx, n, &entry, "getmempoolentry", id); err != nil {
+		return 0, err
+	}
+	// No block holds more weight than 4,000,000 (BIP 141).
+	if entry.Weight < 1 || entry.Weight > 4_000_000 || entry.Fees.Descendant == nil {
+		return 0, fmt.Errorf("otherchain: the node's entry for %s has a weight of %d or no fees.descendant", id, entry.Weight)
+	}
+	paid, err := baseUnits(*entry.Fees.Descendant)
+	if err != nil {
+		return 0, err
+	}
+	step, err := increment(ctx, n, p, size)
+	if err != nil {
+		return 0, err
+	}
+	// The bound keeps 4*paid*size, and 1,000 times the fee below, in int64.
+	if paid > ((math.MaxInt64-size)/1000-step-1)/(4*size) {
+		return 0, fmt.Errorf("otherchain: the waiting spend's fees of %d are too high", paid)
+	}
+	// 4*paid*size/weight is those fees at the size of the claim; the least
+	// fee above it is that quotient, rounded down, and one more.
+	least := max(paid+step, 4*paid*size/entry.Weight+1)
+	return (least*1000 + size - 1) / size, nil
 }
 
 // claimSize is the size BuildClaim measures a claim of l at, with a

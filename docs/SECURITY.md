@@ -690,6 +690,32 @@ Anyone who relays a claim can re-encode one byte of it, the branch selector. The
 
 `otherchain.Refund` on Bitcoin asks the node which spend of the output waits. When it's a claim, `Refund` refuses with `otherchain.ErrClaimWaiting` and sends nothing. The secret is public then. Read it with `otherchain.ExtractSecret` and claim the other lock. A waiting refund of yours is still replaced by the next `Refund`. On Litecoin and Dogecoin the node itself refuses a refund over a waiting claim. On Bitcoin `Refund` needs Bitcoin Core 24.0 or later, for `gettxspendingprevout`.
 
+### Claim on the other chain with a public secret
+
+Does a chain or a mempool already show your secret? Then the margin of `otherchain.Redeem` protects nothing. Your claim has to be in a block before the funder's refund. Call `otherchain.RedeemPublicSecret`. It makes every check of `Redeem` but the margin, and it takes no inclusion. It sends while no block has spent the output: inside the margin, at the lock height and past it.
+
+Claim a secret that is still private with `Redeem`. Inside the margin the funder can refund before your claim is deep, and the claim shows the secret.
+
+From the lock height on, the funder's refund can wait in the mempool.
+
+| Chain | A waiting refund at the node | What `RedeemPublicSecret` does |
+|---|---|---|
+| Bitcoin Core 32.1 | A claim that pays more takes its place, whatever the refund's sequence | Sends a claim that pays what the node asks |
+| Litecoin Core 0.21.5.8 | No spend replaces it | Refuses with `otherchain.ErrNoReplacement` |
+| Dogecoin Core 1.14.9 | A refund that doesn't signal keeps its place | Refuses with `otherchain.ErrNoReplacement` |
+
+On Bitcoin the claim pays your rate, or the node's estimate at a rate of zero. It pays at least what the node asks of a replacement. That is the fees of the refund and of every transaction below it, and the node's incremental rate for the claim's size. The claim's rate is also above the rate it replaces.
+
+The funder sets the refund's fee, so the rise has a bound. `RedeemPublicSecret` pays up to 0.01 BTC per 1,000 bytes without asking. Above that and above your rate it refuses with `otherchain.ErrNoReplacement`, and the error names the rate. Pass that rate to pay it. It refuses the same way when the output can't pay the fee and keep 546 satoshis.
+
+The funder can answer your claim with a refund that pays more again, and Bitcoin Core 32.1 takes it. Call `RedeemPublicSecret` again while the output is unspent. Each side can outbid the other until a block holds one spend. Your first defence stays a claim in a block before the lock height.
+
+Does a claim of yours wait on Bitcoin? `RedeemPublicSecret` then refuses with `otherchain.ErrClaimWaiting`, and the error names the claim. Raise it with `Raise`.
+
+Litecoin Core and Dogecoin Core have no call that names the spend of an output. `RedeemPublicSecret` can't price a replacement there, and it refuses whatever spend waits. A claim of yours that waits is raised with `Raise`.
+
+`RedeemPublicSecret` reads the mempool of your own node, once. A refund that waits only at other nodes isn't counted. On Bitcoin it needs Bitcoin Core 24.0 or later, for `gettxspendingprevout`.
+
 ### Keep a record of each transaction
 
 `Fund`, `Claim` and `Refund` pass the signed transaction to your `Record` function. The node gets it after that. Store the bytes. After `rpc.ErrUnknownOutcome`, send the same bytes again. Don't call `Fund` a second time. A second call builds a second funding. Its amount stays locked until the lock height. The record of a claim holds the secret.

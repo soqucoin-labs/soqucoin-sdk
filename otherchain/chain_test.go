@@ -183,6 +183,10 @@ func TestEveryNodeCallChecksTheChainFirst(t *testing.T) {
 			_, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 10)
 			return err
 		},
+		"RedeemPublicSecret": func(n Node) error {
+			_, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+			return err
+		},
 		"Refund": func(n Node) error {
 			_, err := Refund(ctx, n, f.p, f.lock, f.refund, f.payTo, testRate)
 			return err
@@ -198,7 +202,7 @@ func TestEveryNodeCallChecksTheChainFirst(t *testing.T) {
 
 // B2: the package never refunds a contract locked to a time, so Refund
 // says so before asking the node instead of answering ErrLocked for ever.
-// Redeem, its sibling, does the same.
+// Redeem and RedeemPublicSecret, its siblings, do the same.
 func TestSpendsRefuseATimeLockBeforeAskingTheNode(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	l := f.lock
@@ -209,6 +213,9 @@ func TestSpendsRefuseATimeLockBeforeAskingTheNode(t *testing.T) {
 	}
 	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 10); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Redeem: got %v, want the not-a-height refusal", err)
+	}
+	if _, err := RedeemPublicSecret(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate); !errors.Is(err, ErrNotHeight) {
+		t.Errorf("RedeemPublicSecret: got %v, want the not-a-height refusal", err)
 	}
 	if len(n.calls) != 0 {
 		t.Errorf("the node was asked %v", n.calls)
