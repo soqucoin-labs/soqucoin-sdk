@@ -172,7 +172,7 @@ func TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin(t *testing.T) {
 	// node counts 20 signature operations for it and one for the contract,
 	// and a transaction at 20 bytes for each when it has fewer bytes
 	// (src/consensus/tx_verify.cpp and src/policy/policy.cpp at v32.1). The
-	// claim has 336 bytes and is counted at 420.
+	// claim is priced at 336 bytes and is counted at 420.
 	multi := append(append([]byte{0x51, 33}, f.claim.PublicKey()...), 0x51, 0xae)
 
 	for _, c := range []struct {

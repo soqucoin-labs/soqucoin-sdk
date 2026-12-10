@@ -172,8 +172,8 @@ func TestRaiseReplacesAWaitingClaimOnBitcoin(t *testing.T) {
 		t.Fatalf("the replacement does not carry the secret: %v", err)
 	}
 
-	// A claim that pays a bare multisig script has 336 bytes. The node counts
-	// 21 signature operations in it and 20 bytes for each, 420
+	// A claim that pays a bare multisig script has at most 336 bytes. The
+	// node counts 21 signature operations in it and 20 bytes for each, 420
 	// (src/policy/policy.cpp at v32.1), and asks its increment for that size.
 	g := f
 	g.payTo = append(append([]byte{0x51, 33}, f.claim.PublicKey()...), 0x51, 0xae)

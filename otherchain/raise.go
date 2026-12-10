@@ -298,8 +298,9 @@ func increment(ctx context.Context, n Node, p Params, size int64) (int64, error)
 	if most := legs[p.chain].maxRate; incremental > most {
 		return 0, fmt.Errorf("otherchain: the node's incremental rate of %d per 1,000 bytes is above %d", incremental, most)
 	}
-	// incremental is at most maxRate and size the length of a transaction
-	// held in memory, so their product fits in int64.
+	// incremental is at most maxRate, and size at most 400 times the length
+	// of a transaction held in memory (countedSize), so their product fits
+	// in int64.
 	return max((incremental*size+999)/1000, 1), nil
 }
 
