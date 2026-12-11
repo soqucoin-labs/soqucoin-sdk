@@ -755,8 +755,7 @@ func mempoolSpend(ctx context.Context, node Node, txid string, vout uint32) (*rp
 	index := slices.IndexFunc(t.Inputs, func(in tx.TxInput) bool {
 		return strings.EqualFold(displayID(in.TxID), txid) && in.Vout == vout
 	})
-	spends := index >= 0
-	if !spends || w.Entry.Size <= 0 {
+	if index < 0 || w.Entry.Size <= 0 {
 		return nil, nil, 0, fmt.Errorf("%w: the node gave %s as the spend of %s:%d, and it is not one of %d virtual bytes that spends it", rpc.ErrTransient, w.TxID, txid, vout, w.Entry.Size)
 	}
 	return w, t, index, nil
@@ -799,8 +798,8 @@ func claimChecks(party Party, terms Terms, preimage [32]byte, s Spend) (depth in
 // an outpoint with no unspent output or with a spend in the mempool
 // (ErrNotFunded); an output with another script (ErrFundedOutput). The refund
 // is built by BuildRefund on the value the node holds. It shows no secret, so
-// no depth and no activation rule is asked of it. Refund sends once: from the
-// next block on, RefundAgain sends the refund under a new id until one is in
+// no depth and no activation rule is asked of it. Refund sends once. From the
+// next block on the payer calls RefundAgain once a block, until a refund is in
 // a block at the depth.
 func Refund(ctx context.Context, node Node, party Party, p Params, txid string, vout uint32, s Spend, record Record) (*tx.Transaction, error) {
 	own, err := party.keyHash()

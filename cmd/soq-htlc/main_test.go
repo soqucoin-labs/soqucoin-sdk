@@ -1003,12 +1003,16 @@ func TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim(t *testing.T) {
 	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", first, "-outpoint", contract, "-to", b.payer, "-record", again})...); err == nil || !strings.Contains(err.Error(), "-outpoint") {
 		t.Errorf("refund -waiting with -outpoint: got %v, want a refusal of -outpoint", err)
 	}
-	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", first, "-to", b.payer, "-record", again})...); err != nil {
+	const rate = 20 * types.RecommendedFeeRate
+	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", first, "-to", b.payer, "-fee-rate", fmt.Sprint(rate), "-record", again})...); err != nil {
 		t.Fatal(err)
 	}
 	step, id, rawHex := b.record(again)
-	if step != "refund" || id == firstID || len(b.node.sent) != 2 || b.node.sent[1] != rawHex || b.stdout.String() != "refund "+id+" sent, after "+firstID+"\n" {
+	if step != "refund" || id == firstID || len(b.node.sent) != 2 || b.node.sent[1] != rawHex || b.stdout.String() != "new refund "+id+" sent after "+firstID+"\n" {
 		t.Errorf("step %q, id %s after %s, %d broadcasts, printed %q; want a new refund recorded, sent and named", step, id, firstID, len(b.node.sent), b.stdout.String())
+	}
+	if sent, err := tx.DeserializeHex(rawHex); err != nil || benchAmount-sent.Outputs[0].Value < rate*sent.VSize() {
+		t.Errorf("the new refund: %v; want it to pay -fee-rate %d", err, rate)
 	}
 
 	txid, _, _ := strings.Cut(contract, ":")

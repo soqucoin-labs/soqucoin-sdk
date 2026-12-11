@@ -843,17 +843,11 @@ func (e env) refund(ctx context.Context, o *options) error {
 	if err != nil {
 		return err
 	}
-	var last *tx.Transaction
-	var txid string
-	var vout uint32
 	if o.waiting != "" {
-		if o.set["outpoint"] {
-			return errors.New("-outpoint: the record of -waiting names the outpoint")
-		}
-		if last, _, _, err = readWaiting(o.waiting); err != nil {
-			return err
-		}
-	} else if txid, vout, err = parseOutpoint("outpoint", o.outpoint); err != nil {
+		return e.refundAgain(ctx, o, network, p)
+	}
+	txid, vout, err := parseOutpoint("outpoint", o.outpoint)
+	if err != nil {
 		return err
 	}
 	party, err := e.party(o, network)
@@ -865,15 +859,35 @@ func (e env) refund(ctx context.Context, o *options) error {
 	if err != nil {
 		return err
 	}
-	spend := htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}
-	if last == nil {
-		t, err := htlc.Refund(ctx, e.node(network), party, p, txid, vout, spend, record)
-		if err != nil {
-			return recorded(err, t, path)
-		}
-		return e.result(t, path, "refund %s sent\n", t.TxID())
+	t, err := htlc.Refund(ctx, e.node(network), party, p, txid, vout,
+		htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate, Bulk: o.bulk}, record)
+	if err != nil {
+		return recorded(err, t, path)
 	}
-	t, secret, err := htlc.RefundAgain(ctx, e.node(network), party, p, last, spend, record)
+	return e.result(t, path, "refund %s sent\n", t.TxID())
+}
+
+// refundAgain is refund -waiting: a new refund above the one the record
+// holds, or the secret of a claim that waits in the node's mempool.
+func (e env) refundAgain(ctx context.Context, o *options, network types.Network, p htlc.Params) error {
+	if o.set["outpoint"] {
+		return errors.New("-outpoint: the record of -waiting names the outpoint")
+	}
+	last, _, _, err := readWaiting(o.waiting)
+	if err != nil {
+		return err
+	}
+	party, err := e.party(o, network)
+	if err != nil {
+		return err
+	}
+	path := o.recordPath()
+	record, err := recorder(path, "refund", nil)
+	if err != nil {
+		return err
+	}
+	t, secret, err := htlc.RefundAgain(ctx, e.node(network), party, p, last,
+		htlc.Spend{PayToAddress: o.to, Bulk: o.bulk, FeeRate: o.feeRate}, record)
 	if errors.Is(err, htlc.ErrClaimWaiting) {
 		_, err = fmt.Fprintf(e.stdout, "secret    %x\n%v\n", secret, err)
 		return err
@@ -881,7 +895,7 @@ func (e env) refund(ctx context.Context, o *options) error {
 	if err != nil {
 		return recorded(err, t, path)
 	}
-	return e.result(t, path, "refund %s sent, after %s\n", t.TxID(), last.TxID())
+	return e.result(t, path, "new refund %s sent after %s\n", t.TxID(), last.TxID())
 }
 
 // readWaiting reads the transaction of a record that claim, refund or raise

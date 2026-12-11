@@ -17,9 +17,10 @@ import (
 // mempool. The secret it shows is returned beside it, and nothing was sent.
 var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the node's mempool")
 
-// RefundAgain sends a new refund of the contract's output once a block, from
-// the payer's first refund (Refund) until a refund is in a block at the
-// depth. last is the refund the payer sent last, as Refund, RefundAgain or
+// RefundAgain sends a new refund of the contract's output. The payer calls it
+// once a block, from the block after its first refund (Refund) until a refund
+// is in a block at the depth. last is the refund the payer sent last, as
+// Refund, RefundAgain or
 // Raise returned it or as its record holds it, read back with tx.Deserialize.
 // The outpoint is its input's. The party is the payer.
 //

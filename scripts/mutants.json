@@ -5533,7 +5533,7 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestAPublicSecretClaimRefusesWhatItCannotReplace",
-      "find": "if !spends || w.Entry.Size <= 0 {",
+      "find": "if index < 0 || w.Entry.Size <= 0 {",
       "replace": "if w.Entry.Size <= 0 {",
       "why": "A floor priced over a transaction that does not spend the output says nothing of what the node asks of the claim."
     },
@@ -6742,6 +6742,15 @@
       "find": "if errors.Is(err, htlc.ErrNoSpend) {",
       "replace": "if false {",
       "why": "secret reads the node's mempool when no block spends the output: a claim that waits there shows the secret."
+    },
+    {
+      "id": "soq-htlc-refund-waiting-drops-the-fee-rate",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim",
+      "find": "htlc.Spend{PayToAddress: o.to, Bulk: o.bulk, FeeRate: o.feeRate}, record)",
+      "replace": "htlc.Spend{PayToAddress: o.to, Bulk: o.bulk}, record)",
+      "why": "-fee-rate reaches the refund sent again: a payer that raises its rate raises what each block costs a sender that takes the refund's place."
     }
   ]
 }
