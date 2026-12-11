@@ -987,6 +987,56 @@ func TestAuditRefundAndSecretCallTheLibrary(t *testing.T) {
 	}
 }
 
+// refund -waiting sends a refund above the one its record holds, and prints
+// the secret when a claim waits in the node's mempool; secret reads that
+// claim when no block spends the output.
+func TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim(t *testing.T) {
+	b := newBench(t)
+	b.node.info.Blocks, b.node.info.Headers = benchLock, benchLock
+	first := filepath.Join(b.dir, "refund-1.json")
+	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-outpoint", contract, "-to", b.payer, "-record", first})...); err != nil {
+		t.Fatal(err)
+	}
+	_, firstID, _ := b.record(first)
+
+	again := filepath.Join(b.dir, "refund-2.json")
+	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", first, "-outpoint", contract, "-to", b.payer, "-record", again})...); err == nil || !strings.Contains(err.Error(), "-outpoint") {
+		t.Errorf("refund -waiting with -outpoint: got %v, want a refusal of -outpoint", err)
+	}
+	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", first, "-to", b.payer, "-record", again})...); err != nil {
+		t.Fatal(err)
+	}
+	step, id, rawHex := b.record(again)
+	if step != "refund" || id == firstID || len(b.node.sent) != 2 || b.node.sent[1] != rawHex || b.stdout.String() != "refund "+id+" sent, after "+firstID+"\n" {
+		t.Errorf("step %q, id %s after %s, %d broadcasts, printed %q; want a new refund recorded, sent and named", step, id, firstID, len(b.node.sent), b.stdout.String())
+	}
+
+	txid, _, _ := strings.Cut(contract, ":")
+	claim, err := htlc.BuildClaim(b.p, types.UTXO{TxID: txid, Vout: 1, Value: benchAmount}, b.secret, b.payee, types.RecommendedFeeRate, b.manager, b.payee)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.node.spentInMempool = map[string]bool{contract: true}
+	b.node.spender = &rpc.MempoolSpend{TxID: claim.TxID(), Hex: claim.SerializeHex(), Entry: rpc.MempoolEntry{Size: claim.VSize()}}
+	third := filepath.Join(b.dir, "refund-3.json")
+	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", again, "-to", b.payer, "-record", third})...); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("secret    %x\n", b.secret); !strings.HasPrefix(b.stdout.String(), want) || !strings.Contains(b.stdout.String(), claim.TxID()) {
+		t.Errorf("refund -waiting over a waiting claim printed %q, want the secret and the claim", b.stdout.String())
+	}
+	if _, err := os.Lstat(third); err == nil || len(b.node.sent) != 2 {
+		t.Errorf("a waiting claim: %d broadcasts and a record %v; want nothing sent", len(b.node.sent), err)
+	}
+
+	if err := b.run(args([]string{"secret"}, b.contract(), []string{"-outpoint", contract, "-from-height", "990"})...); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("secret    %x\nwaiting   %s\n", b.secret, claim.TxID()); b.stdout.String() != want {
+		t.Errorf("secret printed %q, want %q", b.stdout.String(), want)
+	}
+}
+
 // What the command refuses before it opens a keystore or a node, and that no
 // refusal prints the value of a contract flag, a lock height outside the
 // range of a block height apart.

@@ -1,0 +1,155 @@
+// Copyright (c) 2026 Soqucoin Labs Inc.
+// Distributed under the MIT software license, see LICENSE.
+
+package htlc
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/tx"
+	"github.com/soqucoin-labs/soqucoin-sdk/types"
+)
+
+// ErrClaimWaiting marks a claim of the contract that waits in the node's
+// mempool. The secret it shows is returned beside it, and nothing was sent.
+var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the node's mempool")
+
+// RefundAgain sends a new refund of the contract's output once a block, from
+// the payer's first refund (Refund) until a refund is in a block at the
+// depth. last is the refund the payer sent last, as Refund, RefundAgain or
+// Raise returned it or as its record holds it, read back with tx.Deserialize.
+// The outpoint is its input's. The party is the payer.
+//
+// A node announces a transaction to a peer once. A refund that a node
+// dropped, because a spend that paid more took its place, is not announced
+// again to a peer that has seen it, even when the payer's node takes it back.
+// RefundAgain therefore sends a refund under a new id each time: it pays more
+// than last, and more than any refund the node's mempool holds, by what the
+// node asks of a replacement (replacementFloor). The fee is the rate of s, the
+// node's estimate at none, and at least that floor. It rises by about 10
+// shors a virtual byte a block. Every refund spends the one output, so the
+// payer pays one refund's fee, at most the ceiling in force: the limits of
+// package tx, or BulkFeeRate with s.Bulk. A refund above it is refused with
+// tx.ErrFeeTooHigh, and nothing is sent.
+//
+// When a claim waits in the node's mempool, RefundAgain sends nothing and
+// returns the secret it shows with ErrClaimWaiting. The secret is taken by
+// its hash alone (SecretFromWitness). Claim the other chain with it at once.
+//
+// Refused before the signer is asked: a last refund that is not one input,
+// one output and the refund's witness (ErrSpendForm), or that VerifySpend
+// refuses at the output's value; a party whose key is not the payer's
+// (ErrWrongKey); a node on another chain or not synchronised; a tip below the
+// lock height (ErrBeforeLockHeight); an output a block spends (ErrSpent),
+// where FindSecret from the lock height tells a claim from a refund; an
+// output with another script (ErrFundedOutput). record, when set, receives the
+// refund before it is sent.
+func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx.Transaction, s Spend, record Record) (*tx.Transaction, [32]byte, error) {
+	if last == nil || len(last.Inputs) != 1 || len(last.Outputs) != 1 || len(last.Inputs[0].WitnessData) != refundItems {
+		return nil, [32]byte{}, fmt.Errorf("%w: the last refund has one input, one output and a refund's witness", ErrSpendForm)
+	}
+	own, err := party.keyHash()
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	if own != p.PayerKeyHash {
+		return nil, [32]byte{}, fmt.Errorf("%w: the payer of the contract is not the party", ErrWrongKey)
+	}
+	script, err := p.OutputScript()
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	info, err := chain(ctx, node, party.Network)
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	if info.Blocks < int64(p.LockHeight) {
+		return nil, [32]byte{}, fmt.Errorf("%w: tip %d, lock height %d", ErrBeforeLockHeight, info.Blocks, p.LockHeight)
+	}
+
+	// The contract output as the blocks hold it, and the last refund against it.
+	in := last.Inputs[0]
+	funded := types.UTXO{TxID: displayID(in.TxID), Vout: in.Vout}
+	out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, false)
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	if out == nil {
+		return nil, [32]byte{}, fmt.Errorf("%w: %s:%d", ErrSpent, funded.TxID, funded.Vout)
+	}
+	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
+		return nil, [32]byte{}, fmt.Errorf("%w: the script at %s:%d is not the one derived from the parameters", ErrFundedOutput, funded.TxID, funded.Vout)
+	}
+	funded.Value = out.Value
+	spend := *last
+	spend.Inputs = []tx.TxInput{in}
+	spend.Inputs[0].ScriptPubKey, spend.Inputs[0].Value = script, out.Value
+	if err := VerifySpend(&spend, p, out.Value); err != nil {
+		return nil, [32]byte{}, err
+	}
+
+	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	// Above last: a new id, and one no earlier refund had, since each paid
+	// less than the one after it.
+	priced, size := largestRelayedVSize(&spend)+tx.FeeMarginVBytes, spend.VSize()
+	paid := out.Value - spend.Outputs[0].Value
+	rate = max(rate, replacementFloor(paid, paid, size, priced, size))
+	waiting, t, index, err := mempoolSpend(ctx, node, funded.TxID, funded.Vout)
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	if waiting != nil {
+		if secret, err := SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {
+			return nil, secret, fmt.Errorf("%w: %s shows the secret; nothing was sent", ErrClaimWaiting, waiting.TxID)
+		}
+		e := waiting.Entry
+		rate = max(rate, replacementFloor(e.DescendantFees, e.ModifiedFee, e.Size, priced, size))
+	}
+	refund, err := buildSpend(p, funded, nil, s.PayToAddress, rate, s.Bulk, party.Signer, party.Address)
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	return refund, [32]byte{}, send(ctx, node, refund, record)
+}
+
+// WaitingSecret reads the spend of the outpoint that waits in the node's
+// mempool and returns the secret its witness shows (SecretFromWitness) with
+// the spend's id. A waiting spend that shows no secret, as a refund's does
+// not, gives ErrNoSecret with the id; no waiting spend gives ErrNoSpend. An
+// output a block spends gives ErrSpent: FindSecret reads the blocks.
+//
+// The secret is accepted by its hash alone, so a node cannot supply a wrong
+// one. The answer is the node's mempool at one moment: a claim another node
+// held, or one this node held and dropped, is not seen. The node's chain and
+// its synchronisation are not asked. The transaction id is 64 hexadecimal
+// digits (ErrOutpoint otherwise, before the node is asked).
+func WaitingSecret(ctx context.Context, node Node, p Params, txid string, vout uint32) (secret [32]byte, spender string, err error) {
+	if err := outpointID(txid); err != nil {
+		return [32]byte{}, "", err
+	}
+	out, err := node.GetTxOut(ctx, txid, vout, false)
+	if err != nil {
+		return [32]byte{}, "", err
+	}
+	if out == nil {
+		return [32]byte{}, "", fmt.Errorf("%w: %s:%d", ErrSpent, txid, vout)
+	}
+	waiting, t, index, err := mempoolSpend(ctx, node, txid, vout)
+	if err != nil {
+		return [32]byte{}, "", err
+	}
+	if waiting == nil {
+		return [32]byte{}, "", fmt.Errorf("%w: no spend of %s:%d waits in the node's mempool", ErrNoSpend, txid, vout)
+	}
+	secret, err = SecretFromWitness(t.Inputs[index].WitnessData, p)
+	if err != nil {
+		return [32]byte{}, waiting.TxID, fmt.Errorf("%w: %s", err, waiting.TxID)
+	}
+	return secret, waiting.TxID, nil
+}

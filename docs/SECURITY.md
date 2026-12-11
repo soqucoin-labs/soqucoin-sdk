@@ -640,7 +640,7 @@ An example. An initiator's SOQ lock leaves 400 blocks once your 288 confirmation
 
 ### The fee rate
 
-`Fund`, `Claim` and `Refund` take the node's estimate when you pass a rate of zero. They ask `estimatesmartfee` for two blocks. They never pay less than 1,000 shors a virtual byte. From node 2.7.0 the estimate covers the rate the next block's standard lane asks of a claim. A lane bid one step above a fixed rate keeps a claim out of a default producer's blocks. The estimate is therefore the default of `soq-htlc` as well.
+`Fund`, `Claim`, `Refund` and `RefundAgain` take the node's estimate when you pass a rate of zero. They ask `estimatesmartfee` for two blocks. They never pay less than 1,000 shors a virtual byte. From node 2.7.0 the estimate covers the rate the next block's standard lane asks of a claim. A lane bid one step above a fixed rate keeps a claim out of a default producer's blocks. The estimate is therefore the default of `soq-htlc` as well.
 
 A claim and a refund keep the limits of package `tx` unless you set `Spend.Bulk`, or `-bulk` on the command. With it they may pay up to `htlc.BulkFeeRate`, 1,000,000 shors a virtual byte. That is a default producer's bulk rate. A spend at that rate leaves the lane and goes into any block with room. At it the largest claim pays 16.76 SOQ and a refund 16.67 SOQ. An estimate above the ceiling in force is held to the ceiling. The child that raises a claim takes the same ceiling as the raise. Payments and the funding keep the limits of package `tx`.
 
@@ -665,6 +665,16 @@ For a claim, `Raise` sends a child. The child spends the claim's output to the s
 For a refund, `Raise` signs a new refund to the same address at a higher rate. It pays at least the fees it replaces and 10 shors a virtual byte. A refund of `htlc.MinAmount` waiting at the recommended rate is raised from 1,010 shors a virtual byte up to 2,010. Above that its output falls below 0.01 SOQ.
 
 At no rate, `Raise` pays the node's estimate. For a claim it pays `htlc.BulkFeeRate` from 10 blocks before the claim would lie less than the depth below the lock height, `htlc.BulkBlocks`, and past the lock height. A default producer takes a spend at that rate outside the standard lane. To hold such a claim out, a sender has to fill the other 700,000 virtual bytes of each block at the bulk rate or above, about 7,000 SOQ a block. At no rate the claim and its child pay at most the contract amount together. A payee whose claim is never mined loses that amount, so the cap never costs more than the loss. A raise that would pay more pays the amount, or refuses with `htlc.ErrRaiseCap` when the node asks more of the child it replaces. A small contract can't reach the bulk rate that way: at it the largest claim alone pays 16.76 SOQ. Give the rate with `Raising.FeeRate` and `Raising.Bulk`, or `-fee-rate` and `-bulk`, to pay more than the contract; a rate you give isn't capped. `soq-htlc raise` takes the amount, the depth and the value lines from the claim's record, since the depth decides when the bulk rate starts, and refuses a terms flag that differs from them. Raise once a block while the claim waits. The node reads its estimate from its own mempool, so a raise at the estimate can find the claim already at it (`htlc.ErrRaised`).
+
+### Refund again each block
+
+From the lock height on, `htlc.Refund` sends your refund once. A node announces a transaction to each peer once. Another node can drop your refund for a claim that pays more, then drop that claim for a spend of its other input. Your node can still hold the refund, or take it back, and doesn't announce it to that node again. No block may then hold it.
+
+Call `htlc.RefundAgain` once a block, from the block after your first refund, with the refund you sent last. `soq-htlc refund -waiting FILE` does the same with the record of the last refund. Each new refund pays more than the last one and more than any refund your node holds, so no node has seen its id. It pays your rate, or the node's estimate at none, and at least what the node asks of a replacement: about 10 shors a virtual byte more each block. Only one refund is ever mined, so you pay one refund's fee. The ceiling of `Refund` holds: 1.667 SOQ at the limits of package `tx`, 16.67 SOQ with `Spend.Bulk`. Above it `RefundAgain` refuses with `tx.ErrFeeTooHigh` and sends nothing. Stop when it answers `htlc.ErrSpent`. `FindSecret` then names the spend: a refund is final at the depth, and a claim shows the secret.
+
+When a claim waits in your node's mempool, `RefundAgain` sends nothing. It returns the secret with `htlc.ErrClaimWaiting`. Claim the other chain with it at once.
+
+Your node sees its own mempool only. To hold your refunds out, a sender has to take each one's place at every block producer, in each block, for a fee above your refund's. Your refund's rate sets that cost, so on a large contract pass a high rate with `Spend.Bulk`.
 
 ### Claim on the other chain, and raise it
 
@@ -720,11 +730,13 @@ Litecoin Core and Dogecoin Core have no call that names the spend of an output. 
 
 ### Keep a record of each transaction
 
-`Fund`, `Claim` and `Refund` pass the signed transaction to your `Record` function. The node gets it after that. Store the bytes. After `rpc.ErrUnknownOutcome`, send the same bytes again. Don't call `Fund` a second time. A second call builds a second funding. Its amount stays locked until the lock height. The record of a claim holds the secret.
+`Fund`, `Claim`, `Refund` and `RefundAgain` pass the signed transaction to your `Record` function. The node gets it after that. Store the bytes. After `rpc.ErrUnknownOutcome`, send the same bytes again. Don't call `Fund` a second time. A second call builds a second funding. Its amount stays locked until the lock height. The record of a claim holds the secret.
 
 ### Read the secret from a block
 
 `htlc.FindSecret` reads mined blocks for the spend of the contract. It accepts a secret by its SHA-256. It doesn't read the mempool. A node that is still syncing may not hold the spend yet. `FindSecret` then answers `rpc.ErrNodeSyncing`. Ask again.
+
+`htlc.WaitingSecret` reads your node's mempool for a claim that waits there. It accepts the secret by its SHA-256 too. Its answer holds for one moment at your node. `soq-htlc secret` reads the mempool when no block spends the output.
 
 A node started with `-witnessprune` discards the witness data of old blocks. It prints a claim there with no witness. `FindSecret` answers `htlc.ErrNoWitness` for such a spend. That answer says nothing about the secret. Ask a node that keeps the data.
 
