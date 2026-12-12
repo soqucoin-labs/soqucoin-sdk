@@ -30,6 +30,9 @@ type replies struct {
 	// mempoolSpends is a spend of the output that the mempool holds and no
 	// block: gettxout with the mempool answers null, without it the output.
 	mempoolSpends bool
+	// inMempoolOnly is an output a mempool transaction creates: gettxout
+	// without the mempool answers null.
+	inMempoolOnly bool
 	info          rpc.BlockchainInfo
 	infoErr       error
 	out           *rpc.TxOut
@@ -112,7 +115,7 @@ func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error
 func (r *replies) GetTxOut(_ context.Context, _ string, _ uint32, includeMempool bool) (*rpc.TxOut, error) {
 	r.calls++
 	r.withMempool = append(r.withMempool, includeMempool)
-	if r.outErr != nil || r.out == nil || (includeMempool && r.mempoolSpends) {
+	if r.outErr != nil || r.out == nil || (includeMempool && r.mempoolSpends) || (!includeMempool && r.inMempoolOnly) {
 		return nil, r.outErr
 	}
 	out := *r.out
