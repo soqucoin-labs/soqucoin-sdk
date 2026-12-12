@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -716,33 +717,48 @@ func ClaimPublicSecret(ctx context.Context, node Node, party Party, terms Terms,
 // builds does not, is refused with ErrNoReplacement: a node replaces it with
 // no other spend.
 func waitingSpend(ctx context.Context, node Node, txid string, vout uint32) (*rpc.MempoolSpend, error) {
-	out, err := node.GetTxOut(ctx, txid, vout, true)
-	if err != nil || out != nil {
+	w, t, _, err := mempoolSpend(ctx, node, txid, vout)
+	if err != nil || w == nil {
 		return nil, err
 	}
-	w, err := node.MempoolSpender(ctx, txid, vout, leastSpendVSize)
-	if err != nil {
-		return nil, err
-	}
-	if w == nil {
-		return nil, fmt.Errorf("%w: the mempool spends %s:%d and no transaction read from it does", rpc.ErrTransient, txid, vout)
-	}
-	t, err := tx.DeserializeHex(w.Hex)
-	if err != nil {
-		return nil, fmt.Errorf("the waiting spend %s: %w", w.TxID, err)
-	}
-	spends, signals := false, false
+	signals := false
 	for _, in := range t.Inputs {
-		spends = spends || (strings.EqualFold(displayID(in.TxID), txid) && in.Vout == vout)
 		signals = signals || in.Sequence < ClaimSequence
-	}
-	if !spends || w.Entry.Size <= 0 {
-		return nil, fmt.Errorf("%w: the node gave %s as the spend of %s:%d, and it is not one of %d virtual bytes that spends it", rpc.ErrTransient, w.TxID, txid, vout, w.Entry.Size)
 	}
 	if !signals && t.LockTime == 0 {
 		return nil, fmt.Errorf("%w: the waiting spend %s neither signals replacement nor sets a lock time; a claim of the party's own is raised with Raise", ErrNoReplacement, w.TxID)
 	}
 	return w, nil
+}
+
+// mempoolSpend returns the spend of txid:vout that the node's mempool holds,
+// decoded, with the index of its input that spends the outpoint, or nil when
+// the node shows the output unspent with its mempool counted. An output that
+// no block holds unspent is a caller's check: for it the node's mempool spends
+// nothing, and the answer is rpc.ErrTransient.
+func mempoolSpend(ctx context.Context, node Node, txid string, vout uint32) (*rpc.MempoolSpend, *tx.Transaction, int, error) {
+	out, err := node.GetTxOut(ctx, txid, vout, true)
+	if err != nil || out != nil {
+		return nil, nil, 0, err
+	}
+	w, err := node.MempoolSpender(ctx, txid, vout, leastSpendVSize)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if w == nil {
+		return nil, nil, 0, fmt.Errorf("%w: the mempool spends %s:%d and no transaction read from it does", rpc.ErrTransient, txid, vout)
+	}
+	t, err := tx.DeserializeHex(w.Hex)
+	if err != nil {
+		return nil, nil, 0, fmt.Errorf("the waiting spend %s: %w", w.TxID, err)
+	}
+	index := slices.IndexFunc(t.Inputs, func(in tx.TxInput) bool {
+		return strings.EqualFold(displayID(in.TxID), txid) && in.Vout == vout
+	})
+	if index < 0 || w.Entry.Size <= 0 {
+		return nil, nil, 0, fmt.Errorf("%w: the node gave %s as the spend of %s:%d, and it is not one of %d virtual bytes that spends it", rpc.ErrTransient, w.TxID, txid, vout, w.Entry.Size)
+	}
+	return w, t, index, nil
 }
 
 // claimChecks are the checks of Claim and ClaimPublicSecret that ask no node:
@@ -782,7 +798,9 @@ func claimChecks(party Party, terms Terms, preimage [32]byte, s Spend) (depth in
 // an outpoint with no unspent output or with a spend in the mempool
 // (ErrNotFunded); an output with another script (ErrFundedOutput). The refund
 // is built by BuildRefund on the value the node holds. It shows no secret, so
-// no depth and no activation rule is asked of it.
+// no depth and no activation rule is asked of it. Refund sends once. From the
+// next block on the payer calls RefundAgain once a block, until a refund is in
+// a block at the depth.
 func Refund(ctx context.Context, node Node, party Party, p Params, txid string, vout uint32, s Spend, record Record) (*tx.Transaction, error) {
 	own, err := party.keyHash()
 	if err != nil {
@@ -821,7 +839,8 @@ func Refund(ctx context.Context, node Node, party Party, p Params, txid string, 
 // transaction that spends the outpoint and returns the secret its witness
 // shows (SecretFromWitness) with the transaction's id. A spend whose witness
 // shows no secret, as a refund's does not, gives ErrNoSecret with the id; no
-// spend in the range gives ErrNoSpend. The node's mempool is not read.
+// spend in the range gives ErrNoSpend. The node's mempool is not read:
+// WaitingSecret reads it.
 //
 // A spend the node prints with no witness items gives ErrNoWitness with the
 // id, and says nothing about the secret: a node started with -witnessprune

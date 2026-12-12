@@ -27,7 +27,7 @@ fuzz:
 SOQUCOIND ?= $(shell command -v soqucoind 2>/dev/null)
 integration:
 	@test -n "$(SOQUCOIND)" || { echo "set SOQUCOIND=/path/to/soqucoind (regtest-capable, v2.3.0+)"; exit 1; }
-	go test -tags integration ./integration -soqucoind "$(SOQUCOIND)" -count=1 -v
+	go test -tags integration ./integration -soqucoind "$(SOQUCOIND)" -count=1 -timeout 30m -v
 	SOQUCOIND="$(SOQUCOIND)" go test -tags integration ./integration/adaptorside -count=1 -v
 
 docs:
