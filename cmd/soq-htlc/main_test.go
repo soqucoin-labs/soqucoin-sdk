@@ -1023,11 +1023,15 @@ func TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim(t *testing.T) {
 	b.node.spentInMempool = map[string]bool{contract: true}
 	b.node.spender = &rpc.MempoolSpend{TxID: claim.TxID(), Hex: claim.SerializeHex(), Entry: rpc.MempoolEntry{Size: claim.VSize()}}
 	third := filepath.Join(b.dir, "refund-3.json")
-	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", again, "-to", b.payer, "-record", third})...); err != nil {
-		t.Fatal(err)
+	// The secret is printed and nothing is sent: the status is 3, never 0,
+	// so a script that runs the step each block does not read it as a
+	// refund sent.
+	err = b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", again, "-to", b.payer, "-record", third})...)
+	if !errors.Is(err, htlc.ErrClaimWaiting) || !strings.Contains(err.Error(), claim.TxID()) || exitCode(err) != 3 {
+		t.Errorf("refund -waiting over a waiting claim: %v, exit status %d; want htlc.ErrClaimWaiting naming the claim, status 3", err, exitCode(err))
 	}
-	if want := fmt.Sprintf("secret    %x\n", b.secret); !strings.HasPrefix(b.stdout.String(), want) || !strings.Contains(b.stdout.String(), claim.TxID()) {
-		t.Errorf("refund -waiting over a waiting claim printed %q, want the secret and the claim", b.stdout.String())
+	if want := fmt.Sprintf("secret    %x\n", b.secret); b.stdout.String() != want {
+		t.Errorf("refund -waiting over a waiting claim printed %q, want %q", b.stdout.String(), want)
 	}
 	if _, err := os.Lstat(third); err == nil || len(b.node.sent) != 2 {
 		t.Errorf("a waiting claim: %d broadcasts and a record %v; want nothing sent", len(b.node.sent), err)
@@ -1053,6 +1057,81 @@ func TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim(t *testing.T) {
 	b.node.spender = nil
 	if err := b.run(args([]string{"secret"}, b.contract(), []string{"-outpoint", contract, "-from-height", "990"})...); !errors.Is(err, rpc.ErrTransient) {
 		t.Errorf("secret when the mempool read fails: got %v, want the read's rpc.ErrTransient", err)
+	}
+
+	// An outpoint that neither the blocks nor the mempool hold, and that no
+	// block in the range spends, is not answered as a spend in a block.
+	delete(b.node.outs, contract)
+	b.node.spentInMempool = nil
+	err = b.run(args([]string{"secret"}, b.contract(), []string{"-outpoint", contract, "-from-height", "990"})...)
+	if !errors.Is(err, htlc.ErrNotFunded) || errors.Is(err, htlc.ErrSpent) || !strings.Contains(err.Error(), "the node holds no such output, or a block below -from-height spends it") {
+		t.Errorf("secret of an outpoint the node does not hold: got %v, want htlc.ErrNotFunded naming both causes", err)
+	}
+	if exitCode(err) != 1 || exitCode(errors.New("any other")) != 1 {
+		t.Errorf("exit status %d of an error other than a waiting claim, want 1", exitCode(err))
+	}
+}
+
+// After a broadcast whose outcome is unknown, refund -waiting names the
+// record and tells the payer to run it again from that record: the next
+// refund pays more and replaces it whether or not the node took it.
+func TestRefundWaitingAfterAnUnknownOutcome(t *testing.T) {
+	b := newBench(t)
+	b.node.info.Blocks, b.node.info.Headers = benchLock, benchLock
+	first := filepath.Join(b.dir, "refund-1.json")
+	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-outpoint", contract, "-to", b.payer, "-record", first})...); err != nil {
+		t.Fatal(err)
+	}
+	b.node.broadcastErr = rpc.ErrUnknownOutcome
+	failed := filepath.Join(b.dir, "refund-2.json")
+	err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", first, "-to", b.payer, "-record", failed})...)
+	_, failedID, failedHex := b.record(failed)
+	if want := "transaction " + failedID + " is in " + failed + ": run refund -waiting " + failed + " again under a new -record"; !errors.Is(err, rpc.ErrUnknownOutcome) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "build no second one") {
+		t.Errorf("refund -waiting after an unknown outcome: got %v, want it to contain %q", err, want)
+	}
+
+	b.node.broadcastErr = nil
+	next := filepath.Join(b.dir, "refund-3.json")
+	if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-waiting", failed, "-to", b.payer, "-record", next})...); err != nil {
+		t.Fatalf("refund -waiting from the record of the unknown outcome: %v", err)
+	}
+	_, nextID, nextHex := b.record(next)
+	was, err := tx.DeserializeHex(failedHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := tx.DeserializeHex(nextHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nextID == failedID || now.Outputs[0].Value >= was.Outputs[0].Value {
+		t.Errorf("the refund after the unknown outcome: %s paying %d, want a new id paying more than %s", nextID, benchAmount-now.Outputs[0].Value, failedID)
+	}
+}
+
+// refund -waiting passes -bulk on: a last refund at the ceiling of package tx
+// is followed only with -bulk.
+func TestRefundWaitingTakesBulk(t *testing.T) {
+	const value = 20 * benchAmount
+	for _, bulk := range []bool{false, true} {
+		b := newBench(t)
+		b.node.info.Blocks, b.node.info.Headers = benchLock, benchLock
+		b.node.outs[contract].Value = value
+		first := filepath.Join(b.dir, "refund-1.json")
+		if err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), []string{"-outpoint", contract, "-to", b.payer, "-fee-rate", fmt.Sprint(tx.MaxFeeRateShorsPerVB), "-record", first})...); err != nil {
+			t.Fatalf("a refund at the ceiling of package tx: %v", err)
+		}
+		more := []string{"-waiting", first, "-to", b.payer, "-record", filepath.Join(b.dir, "refund-2.json")}
+		if bulk {
+			more = append(more, "-bulk")
+		}
+		err := b.run(args([]string{"refund"}, b.contract(), b.as(b.payer), more)...)
+		if bulk && err != nil {
+			t.Errorf("refund -waiting -bulk above a refund at the ceiling of package tx: %v", err)
+		}
+		if !bulk && !errors.Is(err, tx.ErrFeeTooHigh) {
+			t.Errorf("refund -waiting above a refund at the ceiling of package tx: got %v, want tx.ErrFeeTooHigh", err)
+		}
 	}
 }
 

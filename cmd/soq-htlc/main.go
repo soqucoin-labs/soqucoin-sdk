@@ -73,12 +73,16 @@
 // record of the last refund, sends a new refund that pays more and so has a
 // new id: a node announces a transaction to a peer once, and does not
 // announce again a refund that a spend paying more took the place of. Run it
-// once a block, each time with the record of the refund it sent last, until
-// it answers that a block spends the output. secret then names the spend: a
-// refund is final at the depth, and a claim shows the secret. When a claim
-// waits in the node's mempool, refund -waiting prints the secret and sends
-// nothing: claim the other chain with it at once. secret reads the node's
-// mempool when no block spends the output.
+// once a block, each time with the record of the refund it sent last, until a
+// refund is in a block at the depth. From the first block that spends the
+// output it sends nothing and answers that no unspent output is at the
+// outpoint; secret then names the spend: a claim shows the secret, and a
+// refund is final at the depth. When a claim waits in the node's mempool,
+// refund -waiting prints the secret, sends nothing, writes no record and
+// exits with status 3: claim the other chain with it at once. After an error
+// of refund -waiting that leaves the outcome unknown, run it again with the
+// record it wrote: the next refund pays more. secret reads the node's mempool
+// when no block spends the output.
 //
 // fund, claim and refund write the signed transaction to the -record file
 // before the node receives it, and refuse a record that exists. After an
@@ -156,8 +160,20 @@ func main() {
 		if !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(os.Stderr, "soq-htlc:", err)
 		}
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitClaimWaiting is the exit status of refund -waiting when a claim waits
+// in the node's mempool: the secret is printed, and nothing was sent.
+const exitClaimWaiting = 3
+
+// exitCode is the exit status of a command that returned err.
+func exitCode(err error) int {
+	if errors.Is(err, htlc.ErrClaimWaiting) {
+		return exitClaimWaiting
+	}
+	return 1
 }
 
 // dial returns the client of a node on this machine, held to the network.
@@ -250,7 +266,7 @@ func (o *options) register(fs *flag.FlagSet, groups ...[]string) {
 			case "secret-public":
 				fs.BoolVar(&o.secretPublic, name, false, "the secret is already public (the other chain or a mempool shows it): send inside the margin, at the lock height and past it, while the output is unspent; -inclusion is not used")
 			case "waiting":
-				fs.StringVar(&o.waiting, name, "", "raise: record of the waiting spend, the claim's own or the refund the node holds now; refund: record of the last refund")
+				fs.StringVar(&o.waiting, name, "", "raise: record of the waiting spend, the claim's own or the refund the node holds now; refund: record of the last refund, and when a claim waits in the node's mempool refund prints its secret, sends nothing and exits with status 3")
 			case "from-height":
 				fs.Int64Var(&o.fromHeight, name, 0, "first block to read, the funding's or below")
 			case "first":
@@ -889,11 +905,18 @@ func (e env) refundAgain(ctx context.Context, o *options, network types.Network,
 	t, secret, err := htlc.RefundAgain(ctx, e.node(network), party, p, last,
 		htlc.Spend{PayToAddress: o.to, Bulk: o.bulk, FeeRate: o.feeRate}, record)
 	if errors.Is(err, htlc.ErrClaimWaiting) {
-		_, err = fmt.Fprintf(e.stdout, "secret    %x\n%v\n", secret, err)
-		return err
+		// The secret is the answer; the error names the claim and gives the
+		// exit status, since nothing was sent.
+		_, werr := fmt.Fprintf(e.stdout, "secret    %x\n", secret)
+		return errors.Join(err, werr)
+	}
+	if err != nil && t != nil && !errors.Is(err, htlc.ErrRecord) {
+		// Every refund spends the one output, and the next pays more than
+		// this one: it replaces it whether or not the node took it.
+		return fmt.Errorf("%w\ntransaction %s is in %s: run refund -waiting %s again under a new -record; it sends a refund that pays more", err, t.TxID(), path, path)
 	}
 	if err != nil {
-		return recorded(err, t, path)
+		return err
 	}
 	return e.result(t, path, "new refund %s sent after %s\n", t.TxID(), last.TxID())
 }
@@ -986,6 +1009,9 @@ func (e env) secret(ctx context.Context, o *options) error {
 		if werr == nil {
 			_, err = fmt.Fprintf(e.stdout, "secret    %x\nwaiting   %s\n", waiting, claim)
 			return err
+		}
+		if errors.Is(werr, htlc.ErrNotFunded) {
+			return fmt.Errorf("no block from height %d spends %s:%d, no spend of it waits, and the node holds it unspent nowhere: the node holds no such output, or a block below -from-height spends it: %w", o.fromHeight, txid, vout, werr)
 		}
 		if !errors.Is(werr, htlc.ErrNoSpend) {
 			// A refund that waits names itself in the error, and a failed

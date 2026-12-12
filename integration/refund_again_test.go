@@ -28,8 +28,8 @@ import (
 type payerStep func(t *testing.T) (secret [32]byte, ok bool)
 
 // claimWithInput signs a claim of the contract that also spends coin, an
-// output of the pair's wallet key, and pays fee. Both inputs signal
-// replacement.
+// output of the pair's wallet key, and pays fee. The coin is input 0 and the
+// contract input 1: the payee orders them. Both inputs signal replacement.
 func (s *swapPair) claimWithInput(t *testing.T, terms htlc.Terms, funded, coin types.UTXO, secret [32]byte, fee int64) *tx.Transaction {
 	t.Helper()
 	script, err := terms.Params.Script()
@@ -46,23 +46,23 @@ func (s *swapPair) claimWithInput(t *testing.T, terms htlc.Terms, funded, coin t
 	}
 	c := tx.NewTransaction()
 	c.Version = tx.TxVersion
+	coin.Address = s.hot
+	if err := c.AddInput(coin, hot); err != nil {
+		t.Fatal(err)
+	}
 	in := funded
 	in.Address = s.payee
 	if err := c.AddInput(in, contract); err != nil {
-		t.Fatal(err)
-	}
-	coin.Address = s.hot
-	if err := c.AddInput(coin, hot); err != nil {
 		t.Fatal(err)
 	}
 	for i := range c.Inputs {
 		c.Inputs[i].Sequence = htlc.RefundSequence
 	}
 	c.AddOutput(funded.Value+coin.Value-fee, hot)
-	if err := c.SignInput(1, s.all, tx.SigHashAll); err != nil {
+	if err := c.SignInput(0, s.all, tx.SigHashAll); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := c.ComputeSigHashWithScriptCode(0, script, tx.SigHashAll)
+	digest, err := c.ComputeSigHashWithScriptCode(1, script, tx.SigHashAll)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func (s *swapPair) claimWithInput(t *testing.T, terms htlc.Terms, funded, coin t
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Inputs[0].WitnessData = [][]byte{append(sig, tx.SigHashAll), pub, secret[:], {0x01}, script, append([]byte{0x00}, pub...)}
+	c.Inputs[1].WitnessData = [][]byte{append(sig, tx.SigHashAll), pub, secret[:], {0x01}, script, append([]byte{0x00}, pub...)}
 	return c
 }
 

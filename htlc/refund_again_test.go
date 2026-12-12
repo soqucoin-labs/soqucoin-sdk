@@ -137,6 +137,35 @@ func TestRefundAgainReturnsTheSecretOfAWaitingClaim(t *testing.T) {
 	}
 }
 
+// A claim may spend the contract's output from any of its inputs: the payee
+// orders them. The secret is read from the input that spends the outpoint.
+func TestAWaitingClaimWithTheContractInputSecond(t *testing.T) {
+	ctx := context.Background()
+	b, last := pastLock(t, types.RecommendedFeeRate)
+	claim, err := BuildClaim(b.p, b.funded, b.preimage, b.payee.addr, 5*types.RecommendedFeeRate, b.m, b.payee.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another output of the payee's, first, with a witness that shows no
+	// secret of this contract.
+	other := tx.TxInput{Vout: 7, Sequence: RefundSequence, WitnessData: [][]byte{make([]byte, 2421), make([]byte, 1312)}}
+	other.TxID[0] = 0xaa
+	two := *claim
+	two.Inputs = []tx.TxInput{other, claim.Inputs[0]}
+	b.node.mempoolSpends = true
+	b.node.spender = held(&two, testFundedValue-claim.Outputs[0].Value, false)
+
+	refund, secret, err := RefundAgain(ctx, b.node, b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}, b.keep)
+	if !errors.Is(err, ErrClaimWaiting) || refund != nil || secret != b.preimage {
+		t.Errorf("RefundAgain: refund %v, %v, secret %x; want ErrClaimWaiting with the secret %x", refund != nil, err, secret, b.preimage)
+	}
+	b.quiet(t, "a claim with the contract input second")
+	got, spender, err := WaitingSecret(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout)
+	if err != nil || got != b.preimage || spender != two.TxID() {
+		t.Errorf("WaitingSecret: %x from %s, %v; want the secret from %s", got, spender, err, two.TxID())
+	}
+}
+
 func TestRefundAgainRefusals(t *testing.T) {
 	ctx := context.Background()
 	other := func(b *bench) Params {
@@ -173,7 +202,7 @@ func TestRefundAgainRefusals(t *testing.T) {
 		{"a block spends the output", func(b *bench, last *tx.Transaction) (Party, Params, *tx.Transaction, Spend) {
 			b.node.out = nil
 			return b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}
-		}, ErrSpent, true},
+		}, ErrNotFunded, true},
 		{"another script at the outpoint", func(b *bench, last *tx.Transaction) (Party, Params, *tx.Transaction, Spend) {
 			b.node.out.ScriptPubKey.Hex = "5120" + b.funded.TxID
 			return b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}
@@ -231,8 +260,10 @@ func TestWaitingSecret(t *testing.T) {
 		t.Errorf("nothing waits: %v, want ErrNoSpend", err)
 	}
 	b.node.out = nil
-	if _, _, err := WaitingSecret(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout); !errors.Is(err, ErrSpent) {
-		t.Errorf("a block spends the output: %v, want ErrSpent", err)
+	// The node answers the same for an output a block spends and for one no
+	// transaction made: neither is answered as a spend in a block.
+	if _, _, err := WaitingSecret(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout); !errors.Is(err, ErrNotFunded) || errors.Is(err, ErrSpent) {
+		t.Errorf("no output and no spend waits: %v, want ErrNotFunded", err)
 	}
 
 	b = newBench(t)

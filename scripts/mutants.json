@@ -6721,8 +6721,8 @@
       "file": "htlc/refund_again.go",
       "package": "./htlc",
       "test": "TestWaitingSecret",
-      "find": "fmt.Errorf(\"%w: %s:%d\", ErrSpent, txid, vout)",
-      "replace": "fmt.Errorf(\"%w: %s:%d\", ErrNoSpend, txid, vout)",
+      "find": "fmt.Errorf(\"%w: neither the node's blocks nor its mempool hold %s:%d unspent, and no spend of it waits: a block spends it, or the node holds no such output\", ErrNotFunded, txid, vout)",
+      "replace": "fmt.Errorf(\"%w: neither the node's blocks nor its mempool hold %s:%d unspent, and no spend of it waits: a block spends it, or the node holds no such output\", ErrNoSpend, txid, vout)",
       "why": "An output a block spends is read from the blocks with FindSecret. Answering that no spend waits would tell the caller nothing spent it."
     },
     {
@@ -6778,6 +6778,87 @@
       "find": "out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, waiting == nil)",
       "replace": "out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, false)",
       "why": "Refund refunds a funding no block holds yet. Read from the blocks alone, the next step would find no output and stop."
+    },
+    {
+      "id": "htlc-refund-again-reads-the-secret-from-input-0",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestAWaitingClaimWithTheContractInputSecond",
+      "find": "SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {",
+      "replace": "SecretFromWitness(t.Inputs[0*index].WitnessData, p); err == nil {",
+      "why": "The payee orders a claim's inputs. Read from input 0, a claim whose contract input is another one shows no secret, and the payer sends a refund in its place."
+    },
+    {
+      "id": "htlc-waiting-secret-reads-the-secret-from-input-0",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestAWaitingClaimWithTheContractInputSecond",
+      "find": "secret, err = SecretFromWitness(t.Inputs[index].WitnessData, p)",
+      "replace": "secret, err = SecretFromWitness(t.Inputs[0*index].WitnessData, p)",
+      "why": "The payee orders a claim's inputs. Read from input 0, a claim whose contract input is another one is reported as showing no secret."
+    },
+    {
+      "id": "soq-htlc-secret-reads-an-absent-output-as-a-spent-one",
+      "file": "htlc/refund_again.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim",
+      "find": "and no spend of it waits: a block spends it, or the node holds no such output\", ErrNotFunded, txid, vout)",
+      "replace": "and no spend of it waits: a block spends it, or the node holds no such output\", ErrSpent, txid, vout)",
+      "why": "The node answers the same for an output a block spends and for one no transaction made. secret has just read the blocks and found no spend; answering that a block spends the output contradicts it."
+    },
+    {
+      "id": "soq-htlc-secret-names-an-absent-output-as-no-spend",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim",
+      "find": "if errors.Is(werr, htlc.ErrNotFunded) {",
+      "replace": "if errors.Is(werr, htlc.ErrNotFunded) && false {",
+      "why": "A mistyped outpoint, or a -from-height above the spend, is told apart from a failed read of the mempool and named as such."
+    },
+    {
+      "id": "soq-htlc-refund-waiting-exits-0-on-a-waiting-claim",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim",
+      "find": "return errors.Join(err, werr)",
+      "replace": "return werr",
+      "why": "A waiting claim sends nothing and writes no record. Status 0 reads as a refund sent to a script that runs the step each block."
+    },
+    {
+      "id": "soq-htlc-claim-waiting-exits-1",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim",
+      "find": "return exitClaimWaiting",
+      "replace": "return 1",
+      "why": "A waiting claim is the one outcome a payer acts on at once with the secret. Status 1 is every failure; a script cannot tell them apart."
+    },
+    {
+      "id": "soq-htlc-claim-waiting-status-is-not-3",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim",
+      "find": "const exitClaimWaiting = 3",
+      "replace": "const exitClaimWaiting = 2",
+      "why": "The help and the guide state status 3. Another number breaks every script written to them."
+    },
+    {
+      "id": "soq-htlc-refund-waiting-drops-bulk",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingTakesBulk",
+      "find": "htlc.Spend{PayToAddress: o.to, Bulk: o.bulk, FeeRate: o.feeRate}, record)",
+      "replace": "htlc.Spend{PayToAddress: o.to, FeeRate: o.feeRate}, record)",
+      "why": "The guide tells a large contract to pass -bulk. Dropped, a refund above the ceiling of package tx is refused, and the payer can send no refund that pays more."
+    },
+    {
+      "id": "soq-htlc-refund-waiting-after-an-unknown-outcome-builds-no-second",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingAfterAnUnknownOutcome",
+      "find": "\t\treturn fmt.Errorf(\"%w\\ntransaction %s is in %s: run refund -waiting",
+      "replace": "\t\treturn recorded(err, t, path)\n\t\treturn fmt.Errorf(\"%w\\ntransaction %s is in %s: run refund -waiting",
+      "why": "A refund whose outcome is unknown is followed by one that pays more. Telling the payer to build no second one stops the refunds a peer has not seen."
     }
   ]
 }

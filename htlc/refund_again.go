@@ -19,10 +19,13 @@ import (
 var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the node's mempool")
 
 // RefundAgain sends a new refund of the contract's output. The payer calls it
-// once a block, from the block after its first refund (Refund) until a refund
-// is in a block at the depth. last is the refund the payer sent last, as
-// Refund, RefundAgain or
-// Raise returned it or as its record holds it, read back with tx.Deserialize.
+// once a block, from the block after its first refund (Refund), until a
+// refund is in a block at the depth. From the first block that spends the
+// output it sends nothing and returns ErrNotFunded, each call while that
+// block holds; FindSecret from the funding's height then names the spend: a
+// claim shows the secret, and a refund is final at the depth. last is the
+// refund the payer sent last, as Refund, RefundAgain or Raise returned it or
+// as its record holds it, read back with tx.Deserialize.
 // The outpoint is its input's. The party is the payer.
 //
 // A node announces a transaction to a peer once. A refund that a node
@@ -47,8 +50,8 @@ var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the nod
 // VerifySpend refuses at the output's value; a party whose key is not the payer's
 // (ErrWrongKey); a node on another chain or not synchronised; a tip below the
 // lock height (ErrBeforeLockHeight); an output that neither the node's
-// mempool nor its blocks hold unspent, with no spend of it waiting (ErrSpent),
-// where FindSecret from the lock height tells a claim from a refund; a refund
+// mempool nor its blocks hold unspent, with no spend of it waiting
+// (ErrNotFunded): a block spends it, or the node holds no such output; a refund
 // waiting on a funding no block holds yet (ErrShallow), which a later call
 // replaces once a block holds it; an output with another script
 // (ErrFundedOutput). A funding no block holds yet, with nothing waiting on it,
@@ -86,7 +89,7 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 	funded := types.UTXO{TxID: displayID(in.TxID), Vout: in.Vout}
 	waiting, t, index, err := mempoolSpend(ctx, node, funded.TxID, funded.Vout)
 	if err != nil {
-		return nil, [32]byte{}, spentOr(ctx, node, funded.TxID, funded.Vout, err)
+		return nil, [32]byte{}, notFundedOr(ctx, node, funded.TxID, funded.Vout, err)
 	}
 	if waiting != nil {
 		if secret, err := SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {
@@ -142,7 +145,8 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 // not, gives ErrNoSecret with the id; no waiting spend gives ErrNoSpend. A
 // claim on a funding no block holds yet is read too. An output that neither
 // the mempool nor the blocks hold unspent, with no spend of it waiting, gives
-// ErrSpent: FindSecret reads the blocks.
+// ErrNotFunded: a block spends it, which FindSecret reads, or the node holds
+// no such output.
 //
 // The secret is accepted by its hash alone, so a node cannot supply a wrong
 // one. The answer is the node's mempool at one moment: a claim another node
@@ -155,7 +159,7 @@ func WaitingSecret(ctx context.Context, node Node, p Params, txid string, vout u
 	}
 	waiting, t, index, err := mempoolSpend(ctx, node, txid, vout)
 	if err != nil {
-		return [32]byte{}, "", spentOr(ctx, node, txid, vout, err)
+		return [32]byte{}, "", notFundedOr(ctx, node, txid, vout, err)
 	}
 	if waiting == nil {
 		return [32]byte{}, "", fmt.Errorf("%w: no spend of %s:%d waits in the node's mempool", ErrNoSpend, txid, vout)
@@ -167,11 +171,12 @@ func WaitingSecret(ctx context.Context, node Node, p Params, txid string, vout u
 	return secret, waiting.TxID, nil
 }
 
-// spentOr returns ErrSpent for the error of mempoolSpend when the blocks
-// hold the output spent too: neither the node's mempool nor its blocks then
-// hold it unspent, and no spend of it waits. Every other error is returned
-// as it is.
-func spentOr(ctx context.Context, node Node, txid string, vout uint32, err error) error {
+// notFundedOr returns ErrNotFunded for the error of mempoolSpend when the
+// node's blocks do not hold the output unspent either: then neither its
+// mempool nor its blocks hold it unspent, and no spend of it waits. The node answers the
+// same for an output a block spends and for one no transaction it holds
+// made, so the error names both. Every other error is returned as it is.
+func notFundedOr(ctx context.Context, node Node, txid string, vout uint32, err error) error {
 	if !errors.Is(err, rpc.ErrTransient) {
 		return err
 	}
@@ -179,5 +184,5 @@ func spentOr(ctx context.Context, node Node, txid string, vout uint32, err error
 	if blocksErr != nil || out != nil {
 		return err
 	}
-	return fmt.Errorf("%w: %s:%d", ErrSpent, txid, vout)
+	return fmt.Errorf("%w: neither the node's blocks nor its mempool hold %s:%d unspent, and no spend of it waits: a block spends it, or the node holds no such output", ErrNotFunded, txid, vout)
 }
