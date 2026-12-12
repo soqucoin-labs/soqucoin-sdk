@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 	"github.com/soqucoin-labs/soqucoin-sdk/tx"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
@@ -45,10 +46,14 @@ var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the nod
 // (tx.ErrInvalidAmount), before the node is asked; a last refund that
 // VerifySpend refuses at the output's value; a party whose key is not the payer's
 // (ErrWrongKey); a node on another chain or not synchronised; a tip below the
-// lock height (ErrBeforeLockHeight); an output a block spends (ErrSpent),
-// where FindSecret from the lock height tells a claim from a refund; an
-// output with another script (ErrFundedOutput). record, when set, receives the
-// refund before it is sent.
+// lock height (ErrBeforeLockHeight); an output that neither the node's
+// mempool nor its blocks hold unspent, with no spend of it waiting (ErrSpent),
+// where FindSecret from the lock height tells a claim from a refund; a refund
+// waiting on a funding no block holds yet (ErrShallow), which a later call
+// replaces once a block holds it; an output with another script
+// (ErrFundedOutput). A funding no block holds yet, with nothing waiting on it,
+// is refunded as Refund refunds it. record, when set, receives the refund
+// before it is sent.
 func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx.Transaction, s Spend, record Record) (*tx.Transaction, [32]byte, error) {
 	if last == nil || len(last.Inputs) != 1 || len(last.Outputs) != 1 || len(last.Inputs[0].WitnessData) != refundItems {
 		return nil, [32]byte{}, fmt.Errorf("%w: the last refund has one input, one output and a refund's witness", ErrSpendForm)
@@ -75,15 +80,31 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 		return nil, [32]byte{}, fmt.Errorf("%w: tip %d, lock height %d", ErrBeforeLockHeight, info.Blocks, p.LockHeight)
 	}
 
-	// The contract output as the blocks hold it, and the last refund against it.
+	// The waiting spend first: a claim's secret needs no fee estimate, and a
+	// funding no block holds yet is no spent output.
 	in := last.Inputs[0]
 	funded := types.UTXO{TxID: displayID(in.TxID), Vout: in.Vout}
-	out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, false)
+	waiting, t, index, err := mempoolSpend(ctx, node, funded.TxID, funded.Vout)
+	if err != nil {
+		return nil, [32]byte{}, spentOr(ctx, node, funded.TxID, funded.Vout, err)
+	}
+	if waiting != nil {
+		if secret, err := SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {
+			return nil, secret, fmt.Errorf("%w: %s shows the secret; nothing was sent", ErrClaimWaiting, waiting.TxID)
+		}
+	}
+
+	// The output's value: with the mempool counted when nothing waits, as
+	// Refund reads it, and from the blocks under a waiting refund.
+	out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, waiting == nil)
 	if err != nil {
 		return nil, [32]byte{}, err
 	}
+	if out == nil && waiting != nil {
+		return nil, [32]byte{}, fmt.Errorf("%w: no block holds the funding of %s:%d, and the refund %s waits on it", ErrShallow, funded.TxID, funded.Vout, waiting.TxID)
+	}
 	if out == nil {
-		return nil, [32]byte{}, fmt.Errorf("%w: %s:%d", ErrSpent, funded.TxID, funded.Vout)
+		return nil, [32]byte{}, fmt.Errorf("%w: %s:%d was spent between two replies", rpc.ErrTransient, funded.TxID, funded.Vout)
 	}
 	if out.ScriptPubKey.Hex != hex.EncodeToString(script) {
 		return nil, [32]byte{}, fmt.Errorf("%w: the script at %s:%d is not the one derived from the parameters", ErrFundedOutput, funded.TxID, funded.Vout)
@@ -94,17 +115,6 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 	spend.Inputs[0].ScriptPubKey, spend.Inputs[0].Value = script, out.Value
 	if err := VerifySpend(&spend, p, out.Value); err != nil {
 		return nil, [32]byte{}, err
-	}
-
-	// The waiting spend first: a claim's secret needs no fee estimate.
-	waiting, t, index, err := mempoolSpend(ctx, node, funded.TxID, funded.Vout)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
-	if waiting != nil {
-		if secret, err := SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {
-			return nil, secret, fmt.Errorf("%w: %s shows the secret; nothing was sent", ErrClaimWaiting, waiting.TxID)
-		}
 	}
 	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
 	if err != nil {
@@ -129,8 +139,10 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 // WaitingSecret reads the spend of the outpoint that waits in the node's
 // mempool and returns the secret its witness shows (SecretFromWitness) with
 // the spend's id. A waiting spend that shows no secret, as a refund's does
-// not, gives ErrNoSecret with the id; no waiting spend gives ErrNoSpend. An
-// output a block spends gives ErrSpent: FindSecret reads the blocks.
+// not, gives ErrNoSecret with the id; no waiting spend gives ErrNoSpend. A
+// claim on a funding no block holds yet is read too. An output that neither
+// the mempool nor the blocks hold unspent, with no spend of it waiting, gives
+// ErrSpent: FindSecret reads the blocks.
 //
 // The secret is accepted by its hash alone, so a node cannot supply a wrong
 // one. The answer is the node's mempool at one moment: a claim another node
@@ -141,16 +153,9 @@ func WaitingSecret(ctx context.Context, node Node, p Params, txid string, vout u
 	if err := outpointID(txid); err != nil {
 		return [32]byte{}, "", err
 	}
-	out, err := node.GetTxOut(ctx, txid, vout, false)
-	if err != nil {
-		return [32]byte{}, "", err
-	}
-	if out == nil {
-		return [32]byte{}, "", fmt.Errorf("%w: %s:%d", ErrSpent, txid, vout)
-	}
 	waiting, t, index, err := mempoolSpend(ctx, node, txid, vout)
 	if err != nil {
-		return [32]byte{}, "", err
+		return [32]byte{}, "", spentOr(ctx, node, txid, vout, err)
 	}
 	if waiting == nil {
 		return [32]byte{}, "", fmt.Errorf("%w: no spend of %s:%d waits in the node's mempool", ErrNoSpend, txid, vout)
@@ -160,4 +165,19 @@ func WaitingSecret(ctx context.Context, node Node, p Params, txid string, vout u
 		return [32]byte{}, waiting.TxID, fmt.Errorf("%w: %s", err, waiting.TxID)
 	}
 	return secret, waiting.TxID, nil
+}
+
+// spentOr returns ErrSpent for the error of mempoolSpend when the blocks
+// hold the output spent too: neither the node's mempool nor its blocks then
+// hold it unspent, and no spend of it waits. Every other error is returned
+// as it is.
+func spentOr(ctx context.Context, node Node, txid string, vout uint32, err error) error {
+	if !errors.Is(err, rpc.ErrTransient) {
+		return err
+	}
+	out, blocksErr := node.GetTxOut(ctx, txid, vout, false)
+	if blocksErr != nil || out != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s:%d", ErrSpent, txid, vout)
 }

@@ -6769,6 +6769,15 @@
       "find": "if !errors.Is(werr, htlc.ErrNoSpend) {",
       "replace": "if false {",
       "why": "A failed read of the mempool, or a refund that waits there, is not the answer that nothing spends the output."
+    },
+    {
+      "id": "htlc-refund-again-reads-an-unconfirmed-funding-as-spent",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestAFundingNoBlockHoldsIsNotSpent",
+      "find": "out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, waiting == nil)",
+      "replace": "out, err := node.GetTxOut(ctx, funded.TxID, funded.Vout, false)",
+      "why": "Refund refunds a funding no block holds yet. Read from the blocks alone, the next step would find no output and stop."
     }
   ]
 }

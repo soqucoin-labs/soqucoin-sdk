@@ -102,8 +102,8 @@ func TestRefundAgainSendsAboveTheLastRefund(t *testing.T) {
 		if fee := testFundedValue - refund.Outputs[0].Value; c.asked > 0 && fee < c.asked*(largestForm(refund).VSize()+tx.FeeMarginVBytes) {
 			t.Errorf("%s: the refund pays %d, below the rate asked", c.name, fee)
 		}
-		if !slices.Equal(b.node.withMempool, []bool{false, true}) {
-			t.Errorf("%s: the output was read with the mempool %v, want from the blocks alone, then with the mempool", c.name, b.node.withMempool)
+		if want := []bool{true, c.waiting == 0}; !slices.Equal(b.node.withMempool, want) {
+			t.Errorf("%s: the output was read with the mempool %v, want %v: the waiting spend, then the value", c.name, b.node.withMempool, want)
 		}
 	}
 }
@@ -258,5 +258,39 @@ func TestWaitingSecret(t *testing.T) {
 	b.node.spender = held(claim, testFundedValue-claim.Outputs[0].Value, false)
 	if secret, _, err := WaitingSecret(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout); !errors.Is(err, ErrNoSecret) || secret != ([32]byte{}) {
 		t.Errorf("a claim of another hash waits: %x, %v; want ErrNoSecret", secret, err)
+	}
+}
+
+// A funding no block holds yet is not a spent output: with nothing waiting it
+// is refunded as Refund refunds it, a refund waiting on it is refused with
+// ErrShallow, and a claim waiting on it shows its secret.
+func TestAFundingNoBlockHoldsIsNotSpent(t *testing.T) {
+	ctx := context.Background()
+	b, last := pastLock(t, types.RecommendedFeeRate)
+	b.node.inMempoolOnly = true
+	refund, _, err := RefundAgain(ctx, b.node, b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}, b.keep)
+	if err != nil {
+		t.Fatalf("nothing waits on a funding no block holds: %v", err)
+	}
+	paidAbove(t, "a funding no block holds", b, refund, entryOf(last, testFundedValue-last.Outputs[0].Value))
+
+	b, last = pastLock(t, types.RecommendedFeeRate)
+	b.node.inMempoolOnly, b.node.mempoolSpends = true, true
+	b.node.spender = held(last, testFundedValue-last.Outputs[0].Value, false)
+	if refund, _, err := RefundAgain(ctx, b.node, b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}, b.keep); !errors.Is(err, ErrShallow) || refund != nil {
+		t.Errorf("a refund waits on a funding no block holds: %v, %v; want ErrShallow", refund, err)
+	}
+	b.quiet(t, "a refund waits on a funding no block holds")
+
+	claim, err := BuildClaim(b.p, b.funded, b.preimage, b.payee.addr, testFeeRate, b.m, b.payee.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.node.spender = held(claim, testFundedValue-claim.Outputs[0].Value, false)
+	if secret, _, err := WaitingSecret(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout); err != nil || secret != b.preimage {
+		t.Errorf("a claim waits on a funding no block holds: %x, %v; want the secret", secret, err)
+	}
+	if _, secret, err := RefundAgain(ctx, b.node, b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}, b.keep); !errors.Is(err, ErrClaimWaiting) || secret != b.preimage {
+		t.Errorf("RefundAgain over that claim: %v, secret %x; want ErrClaimWaiting with the secret", err, secret)
 	}
 }
