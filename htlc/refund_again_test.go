@@ -119,9 +119,15 @@ func TestRefundAgainReturnsTheSecretOfAWaitingClaim(t *testing.T) {
 	}
 	b.node.mempoolSpends = true
 	b.node.spender = held(claim, testFundedValue-claim.Outputs[0].Value, false)
+	// The secret needs no fee estimate: a node that cannot give one still
+	// gives the claim.
+	b.node.estimateErr = errors.New("no estimate")
 	refund, secret, err := RefundAgain(ctx, b.node, b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}, b.keep)
 	if !errors.Is(err, ErrClaimWaiting) || refund != nil || secret != b.preimage {
 		t.Fatalf("got %v, %v, secret %x; want ErrClaimWaiting with the secret %x", refund, err, secret, b.preimage)
+	}
+	if len(b.node.targets) != 0 {
+		t.Errorf("the estimate was asked for %v before the waiting claim was read", b.node.targets)
 	}
 	b.quiet(t, "a claim waits")
 
@@ -154,6 +160,9 @@ func TestRefundAgainRefusals(t *testing.T) {
 			}
 			return b.party(b.payer), b.p, claim, Spend{PayToAddress: b.payer.addr}
 		}, ErrSpendForm, false},
+		{"a negative rate", func(b *bench, last *tx.Transaction) (Party, Params, *tx.Transaction, Spend) {
+			return b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr, FeeRate: -1}
+		}, tx.ErrInvalidAmount, false},
 		{"the payee as the party", func(b *bench, last *tx.Transaction) (Party, Params, *tx.Transaction, Spend) {
 			return b.party(b.payee), b.p, last, Spend{PayToAddress: b.payer.addr}
 		}, ErrWrongKey, false},

@@ -1039,6 +1039,21 @@ func TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim(t *testing.T) {
 	if want := fmt.Sprintf("secret    %x\nwaiting   %s\n", b.secret, claim.TxID()); b.stdout.String() != want {
 		t.Errorf("secret printed %q, want %q", b.stdout.String(), want)
 	}
+
+	// A refund that waits is named, and a failed read of the mempool is no
+	// answer that nothing spends the output.
+	waitingRefund, err := tx.DeserializeHex(rawHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.node.spender = &rpc.MempoolSpend{TxID: waitingRefund.TxID(), Hex: rawHex, Entry: rpc.MempoolEntry{Size: waitingRefund.VSize()}}
+	if err := b.run(args([]string{"secret"}, b.contract(), []string{"-outpoint", contract, "-from-height", "990"})...); !errors.Is(err, htlc.ErrNoSecret) || !strings.Contains(err.Error(), waitingRefund.TxID()) {
+		t.Errorf("secret over a waiting refund: got %v, want htlc.ErrNoSecret naming it", err)
+	}
+	b.node.spender = nil
+	if err := b.run(args([]string{"secret"}, b.contract(), []string{"-outpoint", contract, "-from-height", "990"})...); !errors.Is(err, rpc.ErrTransient) {
+		t.Errorf("secret when the mempool read fails: got %v, want the read's rpc.ErrTransient", err)
+	}
 }
 
 // What the command refuses before it opens a keystore or a node, and that no

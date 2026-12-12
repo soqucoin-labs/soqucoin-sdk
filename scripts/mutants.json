@@ -6751,6 +6751,24 @@
       "find": "htlc.Spend{PayToAddress: o.to, Bulk: o.bulk, FeeRate: o.feeRate}, record)",
       "replace": "htlc.Spend{PayToAddress: o.to, Bulk: o.bulk}, record)",
       "why": "-fee-rate reaches the refund sent again: a payer that raises its rate raises what each block costs a sender that takes the refund's place."
+    },
+    {
+      "id": "htlc-refund-again-lifts-a-negative-rate",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestRefundAgainRefusals",
+      "find": "if s.FeeRate < 0 {",
+      "replace": "if s.FeeRate < -1 {",
+      "why": "A negative rate is a caller's mistake. Refund and Raise refuse it; lifted to the replacement floor it would be signed and sent."
+    },
+    {
+      "id": "soq-htlc-secret-reads-a-failed-mempool-read-as-no-spend",
+      "file": "cmd/soq-htlc/main.go",
+      "package": "./cmd/soq-htlc",
+      "test": "TestRefundWaitingSendsAgainAndSecretReadsAWaitingClaim",
+      "find": "if !errors.Is(werr, htlc.ErrNoSpend) {",
+      "replace": "if false {",
+      "why": "A failed read of the mempool, or a refund that waits there, is not the answer that nothing spends the output."
     }
   ]
 }

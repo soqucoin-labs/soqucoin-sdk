@@ -41,8 +41,9 @@ var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the nod
 // its hash alone (SecretFromWitness). Claim the other chain with it at once.
 //
 // Refused before the signer is asked: a last refund that is not one input,
-// one output and the refund's witness (ErrSpendForm), or that VerifySpend
-// refuses at the output's value; a party whose key is not the payer's
+// one output and the refund's witness (ErrSpendForm); a negative rate
+// (tx.ErrInvalidAmount), before the node is asked; a last refund that
+// VerifySpend refuses at the output's value; a party whose key is not the payer's
 // (ErrWrongKey); a node on another chain or not synchronised; a tip below the
 // lock height (ErrBeforeLockHeight); an output a block spends (ErrSpent),
 // where FindSecret from the lock height tells a claim from a refund; an
@@ -51,6 +52,9 @@ var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the nod
 func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx.Transaction, s Spend, record Record) (*tx.Transaction, [32]byte, error) {
 	if last == nil || len(last.Inputs) != 1 || len(last.Outputs) != 1 || len(last.Inputs[0].WitnessData) != refundItems {
 		return nil, [32]byte{}, fmt.Errorf("%w: the last refund has one input, one output and a refund's witness", ErrSpendForm)
+	}
+	if s.FeeRate < 0 {
+		return nil, [32]byte{}, fmt.Errorf("%w: fee rate %d shors/vB", tx.ErrInvalidAmount, s.FeeRate)
 	}
 	own, err := party.keyHash()
 	if err != nil {
@@ -92,6 +96,16 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 		return nil, [32]byte{}, err
 	}
 
+	// The waiting spend first: a claim's secret needs no fee estimate.
+	waiting, t, index, err := mempoolSpend(ctx, node, funded.TxID, funded.Vout)
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	if waiting != nil {
+		if secret, err := SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {
+			return nil, secret, fmt.Errorf("%w: %s shows the secret; nothing was sent", ErrClaimWaiting, waiting.TxID)
+		}
+	}
 	rate, err := feeRate(ctx, node, s.FeeRate, s.Bulk)
 	if err != nil {
 		return nil, [32]byte{}, err
@@ -101,14 +115,7 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 	priced, size := largestRelayedVSize(&spend)+tx.FeeMarginVBytes, spend.VSize()
 	paid := out.Value - spend.Outputs[0].Value
 	rate = max(rate, replacementFloor(paid, paid, size, priced, size))
-	waiting, t, index, err := mempoolSpend(ctx, node, funded.TxID, funded.Vout)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
 	if waiting != nil {
-		if secret, err := SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {
-			return nil, secret, fmt.Errorf("%w: %s shows the secret; nothing was sent", ErrClaimWaiting, waiting.TxID)
-		}
 		e := waiting.Entry
 		rate = max(rate, replacementFloor(e.DescendantFees, e.ModifiedFee, e.Size, priced, size))
 	}

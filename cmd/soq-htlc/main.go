@@ -982,9 +982,15 @@ func (e env) secret(ctx context.Context, o *options) error {
 	node := e.node(network)
 	secret, spender, err := htlc.FindSecret(ctx, node, p, txid, vout, o.fromHeight)
 	if errors.Is(err, htlc.ErrNoSpend) {
-		if waiting, claim, werr := htlc.WaitingSecret(ctx, node, p, txid, vout); werr == nil {
+		waiting, claim, werr := htlc.WaitingSecret(ctx, node, p, txid, vout)
+		if werr == nil {
 			_, err = fmt.Fprintf(e.stdout, "secret    %x\nwaiting   %s\n", waiting, claim)
 			return err
+		}
+		if !errors.Is(werr, htlc.ErrNoSpend) {
+			// A refund that waits names itself in the error, and a failed
+			// read of the mempool is no answer that nothing spends the output.
+			return fmt.Errorf("no block spends the output; the node's mempool: %w", werr)
 		}
 	}
 	if err != nil {
