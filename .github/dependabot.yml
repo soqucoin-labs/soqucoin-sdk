@@ -1,4 +1,4 @@
-# Keep the three direct dependencies and the pinned actions current. Every bump
+# Keep the three Go dependencies, the Node.js kit's one, and the pinned actions current. Every bump
 # arrives as a pull request that runs the full test, race, docs, vulnerability
 # and secret-scan jobs before anyone merges it.
 version: 2
@@ -12,3 +12,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: npm
+    directory: /js
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
