@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { seedForIndex, addressFromSeed, seedKey } from './soq-keys.mjs';
-import { withdraw, toShors, formatSOQ, MAX_INPUTS } from './withdraw.mjs';
+import { withdraw, rpcClient, toShors, formatSOQ, MAX_INPUTS } from './withdraw.mjs';
 
 const V = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)));
 const unhex = (s) => Uint8Array.from(Buffer.from(s, 'hex'));
@@ -43,7 +43,7 @@ const SEED = new Uint8Array(32).fill(7);
 const coin = (i) => ({ txid: i.toString(16).padStart(64, '0'), vout: 0, seed: SEED });
 
 // A node that holds every outpoint at `value` SOQ and reports `vsize` for the signed transaction.
-function node({ value = 100, vsize = 1073, complete = true, allowed = true } = {}) {
+function node({ value = 100, vsize = 1073, complete = true, allowed = true, sendFails = false } = {}) {
   const calls = [];
   const rpc = async (method, params) => {
     calls.push({ method, params });
@@ -55,10 +55,11 @@ function node({ value = 100, vsize = 1073, complete = true, allowed = true } = {
       case 'signrawtransaction':
         return { hex: 'signed', complete, errors: complete ? undefined : [{ error: 'x' }] };
       case 'decoderawtransaction':
-        return { vsize };
+        return { txid: 'txid', vsize };
       case 'testmempoolaccept':
         return [{ allowed, 'reject-reason': allowed ? undefined : 'min relay fee not met' }];
       case 'sendrawtransaction':
+        if (sendFails) throw new Error('fetch failed');
         return 'txid';
     }
     throw new Error(`unexpected ${method}`);
@@ -83,13 +84,15 @@ await refuses(node({ vsize: 25_001 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, 
 await refuses(node({ vsize: null }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /no vsize/);
 await refuses(node({ allowed: false }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /refused: min relay fee not met/);
 await refuses(node({ complete: false }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /signing incomplete/);
-await refuses(node({ value: 90071992.54740993 }), [coin(1)], { [PAYEE]: 1n }, /not an exact shor count/);
+await refuses(node({ value: 90071992.54740993 }), [coin(1)], { [PAYEE]: 10n ** 8n }, /not an exact shor count/);
 await refuses(node(), [coin(1)], { [PAYEE]: 99.5 }, /positive BigInt shors/);
 await refuses(node(), [coin(1)], { [PAYEE]: 0n }, /positive BigInt shors/);
 await refuses(node(), [coin(1), coin(1)], { [PAYEE]: 1n }, /listed twice/);
 await refuses(node(), [coin(1)], { [PAYEE]: 101n * 10n ** 8n }, /outputs exceed inputs by 1\.00000000/);
 await refuses(node(), [], { [PAYEE]: 1n }, /no inputs/);
 await refuses(node(), [coin(1)], {}, /no outputs/);
+// Change of 0.00999999 SOQ: peers ask a dust fee the withdrawal does not carry.
+await refuses(node(), [coin(1)], { [PAYEE]: 99n * 10n ** 8n, [CHANGE]: 999_999n }, /below 0\.01000000 SOQ/);
 // 1 SOQ of fee on a 500-vbyte transaction is 200,000 shors a vbyte.
 await refuses(node({ vsize: 500 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /fee rate above 100000/);
 
@@ -107,8 +110,37 @@ await refuses(node({ vsize: 500 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /fe
     [PAYEE]: '0.20000000',
     [CHANGE]: '0.09990000',
   });
-  assert.equal(n.calls.find((c) => c.method === 'signrawtransaction').params[2].length, 1);
+  const sign = n.calls.find((c) => c.method === 'signrawtransaction').params;
+  assert.equal(sign[2].length, 1);
+  assert.equal(sign[1][0].amount, '0.10000000');
   cases++;
+}
+
+// A send whose answer is lost: the error carries the txid and the signed bytes to reconcile with.
+await assert.rejects(withdraw(node({ sendFails: true }).rpc, 'mainnet', [coin(1)], { [PAYEE]: 99n * 10n ** 8n }), (err) =>
+  err.txid === 'txid' && err.hex === 'signed');
+cases++;
+
+// rpcClient: no plain http off this host, no redirect, amounts kept as the node wrote them.
+assert.throws(() => rpcClient('http://10.0.0.5:22555', 'u', 'p'), /on this host, or https/);
+assert.throws(() => rpcClient('http://node.example:22555', 'u', 'p'), /on this host, or https/);
+{
+  const realFetch = globalThis.fetch;
+  let init;
+  globalThis.fetch = async (_url, i) => {
+    init = i;
+    return new Response('{"result":{"value":67108864.00000002,"note":"1.5","n":3},"error":null}');
+  };
+  try {
+    for (const url of ['http://127.0.0.1:1', 'http://localhost:1', 'http://[::1]:1', 'https://node.example']) {
+      const out = await rpcClient(url, 'u', 'p')('gettxout', []);
+      assert.equal(init.redirect, 'error');
+      assert.deepEqual(out, { value: '67108864.00000002', note: '1.5', n: 3 });
+      assert.equal(toShors(out.value), 6_710_886_400_000_002n);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 }
 
 assert.equal(toShors(0.1), 10_000_000n);
@@ -116,5 +148,10 @@ assert.equal(toShors(100000), 10_000_000_000_000n);
 assert.equal(formatSOQ(1n), '0.00000001');
 assert.equal(formatSOQ(250_000_000_000_000n), '2500000.00000000');
 assert.throws(() => toShors(0.123456789), /exact shor count/);
+assert.equal(toShors('0.1'), 10_000_000n);
+assert.equal(toShors('20000000000.00000000'), 2_000_000_000_000_000_000n);
+assert.throws(() => toShors('0.123456789'), /exact shor count/);
+assert.throws(() => toShors('-1.0'), /exact shor count/);
+assert.throws(() => toShors('1e8'), /exact shor count/);
 
 console.log(`ok: ${vectors} vectors, ${cases} withdrawal cases`);

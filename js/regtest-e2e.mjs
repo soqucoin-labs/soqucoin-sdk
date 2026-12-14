@@ -34,5 +34,5 @@ const txid = await withdraw(rpc, 'regtest', [{ txid: cb.txid, vout: 0, seed: pay
 await rpc('generatetoaddress', [1, payer.address]);
 const tx = await rpc('getrawtransaction', [txid, true]);
 const paid = await rpc('gettxout', [txid, 0, false]);
-if (tx.confirmations !== 1 || paid.value !== 1000) throw new Error('withdrawal not confirmed as sent');
+if (tx.confirmations !== 1 || toShors(paid.value) !== amount) throw new Error('withdrawal not confirmed as sent');
 console.log(`ok: ${txid} confirmed, ${paid.value} SOQ to ${payee.address}, vsize ${tx.vsize}`);

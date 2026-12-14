@@ -5,7 +5,7 @@
   "description": "SOQ deposit addresses and RPC withdrawals for an exchange, in Node.js",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=20.19.0" },
   "scripts": { "test": "node test.mjs" },
   "dependencies": { "@noble/post-quantum": "0.6.1" }
 }
