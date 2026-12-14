@@ -1,0 +1,116 @@
+// Checks soq-keys.mjs against vectors.json and withdraw.mjs against a scripted node. No node needed.
+// Run: npm ci && npm test
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { seedForIndex, addressFromSeed, seedKey } from './soq-keys.mjs';
+import { withdraw, toShors, formatSOQ, MAX_INPUTS } from './withdraw.mjs';
+
+const V = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)));
+const unhex = (s) => Uint8Array.from(Buffer.from(s, 'hex'));
+const NET = { sq: 'mainnet', ssq: 'stagenet' };
+let vectors = 0;
+let cases = 0;
+
+// The Go SDK's per-index seeds and their addresses, one key the node refuses among them.
+const master = unhex(V.sdk_derivation.master);
+for (const v of V.sdk_derivation.vectors) {
+  const seed = seedForIndex(master, NET[v.hrp], v.index);
+  assert.equal(Buffer.from(seed).toString('hex'), v.seed, `seed ${v.hrp}/${v.index}`);
+  assert.equal(addressFromSeed(seed, NET[v.hrp]), v.invalid_key ? null : v.address, `address ${v.hrp}/${v.index}`);
+  vectors++;
+}
+assert.ok(V.sdk_derivation.vectors.some((v) => v.invalid_key), 'a refused key is covered');
+
+// The keys the node signed with, and the addresses it spent from.
+for (const v of V.node_signing.vectors) {
+  const seed = unhex(v.seed);
+  assert.equal(addressFromSeed(seed, 'regtest'), v.address, `node address ${v.seed_rule}`);
+  assert.equal(seedKey(seed, 'regtest'), v.seed_key_regtest, `node seed key ${v.seed_rule}`);
+  vectors++;
+}
+
+assert.throws(() => seedForIndex(new Uint8Array(31), 'mainnet', 0), /32 bytes/);
+assert.throws(() => addressFromSeed(new Uint8Array(32), 'testnet'), /unknown network/);
+
+// ---- withdraw against a scripted node ----
+
+const PAYEE = 'sq1payee';
+const CHANGE = 'sq1change';
+const SEED = new Uint8Array(32).fill(7);
+const coin = (i) => ({ txid: i.toString(16).padStart(64, '0'), vout: 0, seed: SEED });
+
+// A node that holds every outpoint at `value` SOQ and reports `vsize` for the signed transaction.
+function node({ value = 100, vsize = 1073, complete = true, allowed = true } = {}) {
+  const calls = [];
+  const rpc = async (method, params) => {
+    calls.push({ method, params });
+    switch (method) {
+      case 'gettxout':
+        return { value, scriptPubKey: { hex: '5120' + '00'.repeat(32) } };
+      case 'createrawtransaction':
+        return 'raw';
+      case 'signrawtransaction':
+        return { hex: 'signed', complete, errors: complete ? undefined : [{ error: 'x' }] };
+      case 'decoderawtransaction':
+        return { vsize };
+      case 'testmempoolaccept':
+        return [{ allowed, 'reject-reason': allowed ? undefined : 'min relay fee not met' }];
+      case 'sendrawtransaction':
+        return 'txid';
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+  return { rpc, calls, sent: () => calls.some((c) => c.method === 'sendrawtransaction') };
+}
+
+async function refuses(n, inputs, outputs, pattern) {
+  await assert.rejects(withdraw(n.rpc, 'mainnet', inputs, outputs), pattern);
+  assert.equal(n.sent(), false, `nothing sent for ${pattern}`);
+  cases++;
+}
+
+// A change output with a digit dropped leaves 90 SOQ as fee.
+{
+  const n = node();
+  await refuses(n, [coin(1)], { [PAYEE]: 9n * 10n ** 8n, [CHANGE]: 10n ** 8n }, /fee 90\.00000000 SOQ is above 2\.00000000/);
+  assert.equal(n.calls.some((c) => c.method === 'signrawtransaction'), false, 'no key leaves before the fee check');
+}
+await refuses(node(), Array.from({ length: MAX_INPUTS + 1 }, (_, i) => coin(i)), { [PAYEE]: 1n }, /over 25 inputs/);
+await refuses(node({ vsize: 25_001 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /weight 100004 is above 100000/);
+await refuses(node({ allowed: false }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /refused: min relay fee not met/);
+await refuses(node({ complete: false }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /signing incomplete/);
+await refuses(node({ value: 90071992.54740993 }), [coin(1)], { [PAYEE]: 1n }, /not an exact shor count/);
+await refuses(node(), [coin(1)], { [PAYEE]: 99.5 }, /positive BigInt shors/);
+await refuses(node(), [coin(1)], { [PAYEE]: 0n }, /positive BigInt shors/);
+await refuses(node(), [coin(1), coin(1)], { [PAYEE]: 1n }, /listed twice/);
+await refuses(node(), [coin(1)], { [PAYEE]: 101n * 10n ** 8n }, /outputs exceed inputs by 1\.00000000/);
+await refuses(node(), [], { [PAYEE]: 1n }, /no inputs/);
+await refuses(node(), [coin(1)], {}, /no outputs/);
+// 1 SOQ of fee on a 500-vbyte transaction is 200,000 shors a vbyte.
+await refuses(node({ vsize: 500 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /fee rate above 100000/);
+
+// A good withdrawal: three coins under one seed, exact amounts as strings, one key, the send last.
+{
+  const n = node({ value: 0.1, vsize: 3000 });
+  const txid = await withdraw(n.rpc, 'mainnet', [coin(1), coin(2), coin(3)], {
+    [PAYEE]: 20_000_000n,
+    [CHANGE]: 9_990_000n,
+  });
+  assert.equal(txid, 'txid');
+  const order = n.calls.map((c) => c.method).filter((m) => m !== 'gettxout');
+  assert.deepEqual(order, ['createrawtransaction', 'signrawtransaction', 'decoderawtransaction', 'testmempoolaccept', 'sendrawtransaction']);
+  assert.deepEqual(n.calls.find((c) => c.method === 'createrawtransaction').params[1], {
+    [PAYEE]: '0.20000000',
+    [CHANGE]: '0.09990000',
+  });
+  assert.equal(n.calls.find((c) => c.method === 'signrawtransaction').params[2].length, 1);
+  cases++;
+}
+
+assert.equal(toShors(0.1), 10_000_000n);
+assert.equal(toShors(100000), 10_000_000_000_000n);
+assert.equal(formatSOQ(1n), '0.00000001');
+assert.equal(formatSOQ(250_000_000_000_000n), '2500000.00000000');
+assert.throws(() => toShors(0.123456789), /exact shor count/);
+
+console.log(`ok: ${vectors} vectors, ${cases} withdrawal cases`);

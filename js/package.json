@@ -1,0 +1,11 @@
+{
+  "name": "soqucoin-exchange-kit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SOQ deposit addresses and RPC withdrawals for an exchange, in Node.js",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node test.mjs" },
+  "dependencies": { "@noble/post-quantum": "0.6.1" }
+}
