@@ -43,7 +43,7 @@ const SEED = new Uint8Array(32).fill(7);
 const coin = (i) => ({ txid: i.toString(16).padStart(64, '0'), vout: 0, seed: SEED });
 
 // A node that holds every outpoint at `value` SOQ and reports `vsize` for the signed transaction.
-function node({ value = 100, vsize = 1073, complete = true, allowed = true, sendFails = false } = {}) {
+function node({ value = 100, vsize = 1073, complete = true, allowed = true, sendFails = false, sendReturns = 'txid' } = {}) {
   const calls = [];
   const rpc = async (method, params) => {
     calls.push({ method, params });
@@ -60,7 +60,7 @@ function node({ value = 100, vsize = 1073, complete = true, allowed = true, send
         return [{ allowed, 'reject-reason': allowed ? undefined : 'min relay fee not met' }];
       case 'sendrawtransaction':
         if (sendFails) throw new Error('fetch failed');
-        return 'txid';
+        return sendReturns === 'nothing' ? undefined : sendReturns;
     }
     throw new Error(`unexpected ${method}`);
   };
@@ -120,6 +120,12 @@ await refuses(node({ vsize: 500 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /fe
 await assert.rejects(withdraw(node({ sendFails: true }).rpc, 'mainnet', [coin(1)], { [PAYEE]: 99n * 10n ** 8n }), (err) =>
   err.txid === 'txid' && err.hex === 'signed');
 cases++;
+// A send that answers with no txid, or another one, is not taken as sent.
+for (const sendReturns of ['nothing', null, '', 'other']) {
+  await assert.rejects(withdraw(node({ sendReturns }).rpc, 'mainnet', [coin(1)], { [PAYEE]: 99n * 10n ** 8n }), (err) =>
+    /sendrawtransaction returned/.test(err.message) && err.txid === 'txid' && err.hex === 'signed');
+}
+cases++;
 
 // rpcClient: no plain http off this host, no redirect, amounts kept as the node wrote them.
 assert.throws(() => rpcClient('http://10.0.0.5:22555', 'u', 'p'), /on this host, or https/);
@@ -138,6 +144,10 @@ assert.throws(() => rpcClient('http://node.example:22555', 'u', 'p'), /on this h
       assert.deepEqual(out, { value: '67108864.00000002', note: '1.5', n: 3 });
       assert.equal(toShors(out.value), 6_710_886_400_000_002n);
     }
+  globalThis.fetch = async () => new Response('{"message":"upstream unavailable"}', { status: 502 });
+  await assert.rejects(rpcClient('http://127.0.0.1:1', 'u', 'p')('sendrawtransaction', []), /HTTP 502, not a JSON-RPC reply/);
+  globalThis.fetch = async () => new Response('null');
+  await assert.rejects(rpcClient('http://127.0.0.1:1', 'u', 'p')('sendrawtransaction', []), /not a JSON-RPC reply/);
   } finally {
     globalThis.fetch = realFetch;
   }

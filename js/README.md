@@ -23,7 +23,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-The expected line is `ok: 11 vectors, 17 withdrawal cases`.
+The expected line is `ok: 11 vectors, 18 withdrawal cases`.
 
 ## Run it end to end
 

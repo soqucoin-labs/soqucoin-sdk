@@ -63,7 +63,8 @@ export function rpcClient(url, user, password) {
       body: JSON.stringify({ jsonrpc: '1.0', id: method, method, params }),
     });
     const body = JSON.parse(quoteDecimals(await res.text()));
-    if (body.error) throw new Error(`${method}: ${body.error.message} (code ${body.error.code})`);
+    if (body?.error) throw new Error(`${method}: ${body.error.message} (code ${body.error.code})`);
+    if (!body || !('result' in body)) throw new Error(`${method}: HTTP ${res.status}, not a JSON-RPC reply`);
     return body.result;
   };
 }
@@ -116,7 +117,9 @@ export async function withdraw(rpc, network, inputs, outputs) {
   const [check] = await rpc('testmempoolaccept', [[signed.hex]]);
   if (!check.allowed) throw new Error(`refused: ${check['reject-reason']}`);
   try {
-    return await rpc('sendrawtransaction', [signed.hex]);
+    const sent = await rpc('sendrawtransaction', [signed.hex]);
+    if (sent !== txid) throw new Error(`sendrawtransaction returned ${JSON.stringify(sent)}, not ${txid}`);
+    return sent;
   } catch (err) {
     throw Object.assign(err, { txid, hex: signed.hex });
   }
