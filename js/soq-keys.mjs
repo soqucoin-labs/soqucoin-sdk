@@ -31,6 +31,7 @@ function net(network) {
 // seed = HMAC-SHA256(master, "soqucoin-sdk/keys/seed/v2/" || hrp || "/" || uint32be(index)).
 // The master is at least 32 bytes of secret random data from your key store.
 export function seedForIndex(master, network, index) {
+  if (!(master instanceof Uint8Array)) throw new Error('master must be bytes (Uint8Array or Buffer), not a string');
   if (master.length < MIN_MASTER) throw new Error('master shorter than 32 bytes');
   if (!Number.isInteger(index) || index < 0 || index > 0xffffffff) throw new Error('index out of range');
   const idx = Buffer.alloc(4);
@@ -44,7 +45,7 @@ export function seedForIndex(master, network, index) {
 // key. Returns null when the public key begins with 0xFF: the node treats that byte as its invalid-key
 // marker, so coins sent there can never be spent. Skip that index and use the next one.
 export function addressFromSeed(seed, network) {
-  if (seed.length !== 32) throw new Error('seed must be 32 bytes');
+  if (!(seed instanceof Uint8Array) || seed.length !== 32) throw new Error('seed must be 32 bytes');
   const { publicKey } = ml_dsa44.keygen(seed);
   if (publicKey[0] === 0xff) return null;
   const program = createHash('sha256').update(publicKey).digest();
@@ -53,7 +54,7 @@ export function addressFromSeed(seed, network) {
 
 // The seed as signrawtransaction takes it in privkeys: base58check(prefix || seed || 0x02).
 export function seedKey(seed, network) {
-  if (seed.length !== 32) throw new Error('seed must be 32 bytes');
+  if (!(seed instanceof Uint8Array) || seed.length !== 32) throw new Error('seed must be 32 bytes');
   return base58check(Uint8Array.from([net(network).keyPrefix, ...seed, 0x02]));
 }
 

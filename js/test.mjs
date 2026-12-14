@@ -31,6 +31,9 @@ for (const v of V.node_signing.vectors) {
 
 assert.throws(() => seedForIndex(new Uint8Array(31), 'mainnet', 0), /32 bytes/);
 assert.throws(() => addressFromSeed(new Uint8Array(32), 'testnet'), /unknown network/);
+assert.throws(() => seedForIndex('ab'.repeat(32), 'mainnet', 0), /not a string/);
+assert.throws(() => seedKey('x'.repeat(32), 'mainnet'), /32 bytes/);
+assert.throws(() => addressFromSeed('x'.repeat(32), 'mainnet'), /32 bytes/);
 
 // ---- withdraw against a scripted node ----
 
@@ -77,6 +80,7 @@ async function refuses(n, inputs, outputs, pattern) {
 }
 await refuses(node(), Array.from({ length: MAX_INPUTS + 1 }, (_, i) => coin(i)), { [PAYEE]: 1n }, /over 25 inputs/);
 await refuses(node({ vsize: 25_001 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /weight 100004 is above 100000/);
+await refuses(node({ vsize: null }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /no vsize/);
 await refuses(node({ allowed: false }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /refused: min relay fee not met/);
 await refuses(node({ complete: false }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /signing incomplete/);
 await refuses(node({ value: 90071992.54740993 }), [coin(1)], { [PAYEE]: 1n }, /not an exact shor count/);

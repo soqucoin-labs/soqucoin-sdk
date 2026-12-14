@@ -81,6 +81,7 @@ export async function withdraw(rpc, network, inputs, outputs) {
   if (!signed.complete) throw new Error(`signing incomplete: ${JSON.stringify(signed.errors)}`);
 
   const { vsize } = await rpc('decoderawtransaction', [signed.hex]);
+  if (!Number.isSafeInteger(vsize) || vsize <= 0) throw new Error('decoderawtransaction returned no vsize');
   if (vsize * 4 > MAX_TX_WEIGHT) throw new Error(`weight ${vsize * 4} is above ${MAX_TX_WEIGHT}: fewer inputs`);
   if (fee > MAX_FEE_RATE * BigInt(vsize)) throw new Error(`fee rate above ${MAX_FEE_RATE} shors per vbyte`);
 
