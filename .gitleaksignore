@@ -18,3 +18,10 @@ fb1d9d0a8e810bf25658e30d4ccc2fdb8fba1704:otherchain/testdata/vectors.json:generi
 fb1d9d0a8e810bf25658e30d4ccc2fdb8fba1704:otherchain/testdata/vectors.json:generic-api-key:18
 fb1d9d0a8e810bf25658e30d4ccc2fdb8fba1704:otherchain/testdata/vectors.json:generic-api-key:19
 fb1d9d0a8e810bf25658e30d4ccc2fdb8fba1704:otherchain/testdata/vectors.json:generic-api-key:20
+
+# js/vectors.json holds two regtest seed keys. Each encodes a test seed the file
+# states, seed[i] = 0xA5 ^ i and seed[i] = 0x5A ^ i, with the regtest prefix
+# 0xef, and a regtest node signed with each. The generic rule matched "key" in
+# the field name.
+f3face8625184515a7586dac1682459e5a48ce4f:js/vectors.json:generic-api-key:77
+f3face8625184515a7586dac1682459e5a48ce4f:js/vectors.json:generic-api-key:83
