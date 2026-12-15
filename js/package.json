@@ -7,5 +7,5 @@
   "license": "MIT",
   "engines": { "node": ">=20.19.0" },
   "scripts": { "test": "node test.mjs" },
-  "dependencies": { "@noble/post-quantum": "0.6.1" }
+  "dependencies": { "@noble/post-quantum": "0.8.0" }
 }
