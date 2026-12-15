@@ -97,6 +97,25 @@ jobs:
           go-version-file: go.mod
           go-package: ./...
 
+  # The Node.js kit in js/: its key vectors and its withdrawal guards. The Go
+  # test keys/js_vectors_test.go holds the same vectors to the SDK, so the two
+  # cannot drift. The runner's own Node.js runs it; the lockfile pins every
+  # package by hash and no install script runs.
+  js:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Node.js kit
+        run: |
+          node --version
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+
   secrets:
     runs-on: ubuntu-latest
     permissions:

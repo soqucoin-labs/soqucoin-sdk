@@ -1,0 +1,87 @@
+{
+  "sdk_derivation": {
+    "master": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "rule": "seed = HMAC-SHA256(master, \"soqucoin-sdk/keys/seed/v2/\" || hrp || \"/\" || uint32be(index))",
+    "vectors": [
+      {
+        "hrp": "sq",
+        "index": 0,
+        "seed": "d69ce1bf3460d6d29ac7fda99eb661d8d3e356f503517488230da95bfa2522da",
+        "pubkey_sha256": "22aaebd033db1e3540d60ea02055714a5c894376b15ceb6daede951da292751a",
+        "address": "sq1py24wh5pnmv0r2sxkp6szq4t3ffwgjsmkk9wwkmdwm623mg5jw5dqpvfrfg"
+      },
+      {
+        "hrp": "sq",
+        "index": 1,
+        "seed": "bf84c2ed07fe03340293480578bbd2be6b46aaeb642ffee9a86b2af2aef783ad",
+        "pubkey_sha256": "3740a4b0f2d27a417d04c64baf3bc9e136031170b553c509a431df91fa5cfa0f",
+        "address": "sq1pxaq2fv8j6fayzlgyce967w7fuymqxytsk4fu2zdyx80er7julg8s4uyqdp"
+      },
+      {
+        "hrp": "sq",
+        "index": 2,
+        "seed": "1a7f665601305a1fc12bd18882b49f7b56cffd92e6ac211ea6bb7e65c5ce2fd0",
+        "pubkey_sha256": "b735cc4ac544e5da5312ae7f8beb3ec0493a9ac7f3b8843d6aaff8d0d68a41c8",
+        "address": "sq1pku6ucjk9gnja55cj4elch6e7cpyn4xk87wugg0t24ludp452g8yqxltfeg"
+      },
+      {
+        "hrp": "sq",
+        "index": 3,
+        "seed": "5461a32134fe6546b46dfcee4ef1d0c91328d29d5f684b9428bfb567bcccd988",
+        "pubkey_sha256": "e69d106623459f1230ec01fca761c76f9aa711270e200a149d3cdd5c281794b8",
+        "address": "sq1pu6w3qe3rgk03yv8vq872wcw8d7d2wyf8pcsq59ya8nw4c2qhjjuqmarg60"
+      },
+      {
+        "hrp": "ssq",
+        "index": 0,
+        "seed": "3e8199d248b1937624e7957516bc76f48ea3da350a2cd502fe0e0e759f68ca48",
+        "pubkey_sha256": "7c712dfe563ef63e6572457575441002fe263bed6eb4e7702ac23db7f7ce2879",
+        "address": "ssq1p03cjmljk8mmruetjg46h23qsqtlzvwldd66wwup2cg7m0a7w9pussyseaz"
+      },
+      {
+        "hrp": "ssq",
+        "index": 1,
+        "seed": "192ac037c943c34c02e2a4a5e1b616fcb2008dd0a0812259d545d8995c47d5cf",
+        "pubkey_sha256": "ff14bacde17a41e4e6c58917d0bdfdb5577ce9ad4ab1a7426e32c11dc5028e80",
+        "address": "ssq1plu2t4n0p0fq7fek93ytap00ak4the6ddf2c6wsnwxtq3m3gz36qqs9y3pc"
+      },
+      {
+        "hrp": "ssq",
+        "index": 2,
+        "seed": "03049e44b5d49494e2de9506f25ecc11354b82b5f7fdf6fa6d6b938e4a31cffc",
+        "pubkey_sha256": "2ee166b17b54dca98e3eae5954668cd6d4fbf611947c0333aecd148a4a43e882",
+        "address": "ssq1p9mskdvtm2nw2nr374ev4ge5v6m20has3j37qxvawe52g5jjrazpqv9pa56"
+      },
+      {
+        "hrp": "ssq",
+        "index": 3,
+        "seed": "5d2847e0101253e27df5e4ef2e4707235b3ff43acee837f7869e002ab3df460e",
+        "pubkey_sha256": "12f41ea85690913968258b6da3236d7e9d0c2f7dc7ecb29825febc5b39addb04",
+        "address": "ssq1pzt6pa2zkjzgnj6p93dk6xgmd06wsctmaclkt9xp9l679kwddmvzquckq99"
+      },
+      {
+        "hrp": "sq",
+        "index": 53,
+        "seed": "c2bec9e16a6ceefd5153408faaedfd92c92f090729d434eb24090cd1d430fb47",
+        "invalid_key": true
+      }
+    ]
+  },
+  "node_signing": {
+    "source": "node /Soqucoin Core:2.6.1/ on regtest, disablewallet=1, 2026-12-14: signrawtransaction with seed_key_regtest signed a spend of a coinbase paid to address; testmempoolaccept allowed; one confirmation",
+    "vectors": [
+      {
+        "seed_rule": "seed[i] = 0xA5 ^ i",
+        "seed": "a5a4a7a6a1a0a3a2adacafaea9a8abaab5b4b7b6b1b0b3b2bdbcbfbeb9b8bbba",
+        "address": "sq1pqygc9numnvpzk6dctt3sphscwc9kh25h3z2p8nkwcfw4ykxs9fhqshtzcn",
+        "seed_key_regtest": "cT8gzZtZSuBbPe8dEjeGcdLGDx8a2nrKSmEsoB4TvU2eEBDYwDKU"
+      },
+      {
+        "seed_rule": "seed[i] = 0x5A ^ i",
+        "seed": "5a5b58595e5f5c5d52535051565754554a4b48494e4f4c4d4243404146474445",
+        "address": "sq1p3u2q4njmjt9mt0ss5a2tkdm3r6dwt85msf9pl0z9fmvs2vkdwyvqq48ctr",
+        "seed_key_regtest": "cQcLsjiLQjfGNEDKfZRVijz2zB6tqf2tXr9ZEQttGjyHdtjp3TUZ"
+      }
+    ]
+  }
+}

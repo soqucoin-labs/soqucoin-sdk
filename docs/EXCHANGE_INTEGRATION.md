@@ -61,6 +61,18 @@ construction, which this SDK handles. Be aware, however, that this is **not** th
 and withdrawal flow, plus an ElectrumX indexer. See the next section, which is the item most likely
 to affect your estimate.
 
+### From Node.js, without Go
+
+The [Node.js kit](../js) derives the same deposit addresses as `keys.DeriveSeed` and `keys.FromSeed`,
+and sends a withdrawal through the node's RPC in three calls: `createrawtransaction`,
+`signrawtransaction` with the seed key in `privkeys`, and `sendrawtransaction`. It needs node v2.5.1
+or later. CI holds its vectors to this SDK (`keys/js_vectors_test.go`), and its withdrawals keep the
+limits in [Transaction Size](#transaction-size) and [Fee estimation](#fee-estimation).
+
+The kit signs on the node, so the seed key reaches the node over RPC. Run that node on your signing
+host, with RPC bound to localhost and the wallet disabled. The Go path signs in your own process
+and the key never reaches the node.
+
 ### ⚠️ ElectrumX indexer, a decision we need from you
 
 Because the node's wallet is disabled, there is no address index to query for deposits. The SDK
