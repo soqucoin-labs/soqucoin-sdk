@@ -95,20 +95,23 @@ await refuses(node(), [coin(1)], {}, /no outputs/);
 await refuses(node(), [coin(1)], { [PAYEE]: 99n * 10n ** 8n, [CHANGE]: 999_999n }, /below 0\.01000000 SOQ/);
 // 1 SOQ of fee on a 500-vbyte transaction is 200,000 shors a vbyte.
 await refuses(node({ vsize: 500 }), [coin(1)], { [PAYEE]: 99n * 10n ** 8n }, /fee rate above 100000/);
+// One shor under 1,000 a vbyte on the signed size: relayed, but a default miner leaves it out.
+await refuses(node({ value: 0.1, vsize: 3000 }), [coin(1), coin(2), coin(3)], { [PAYEE]: 20_000_000n, [CHANGE]: 7_000_001n }, /fee below 3000000 shors: 1000 shors a vbyte of 3000/);
 
 // A good withdrawal: three coins under one seed, exact amounts as strings, one key, the send last.
+// The fee is 3,000,000 shors on 3,000 vbytes, exactly 1,000 a vbyte.
 {
   const n = node({ value: 0.1, vsize: 3000 });
   const txid = await withdraw(n.rpc, 'mainnet', [coin(1), coin(2), coin(3)], {
     [PAYEE]: 20_000_000n,
-    [CHANGE]: 9_990_000n,
+    [CHANGE]: 7_000_000n,
   });
   assert.equal(txid, 'txid');
   const order = n.calls.map((c) => c.method).filter((m) => m !== 'gettxout');
   assert.deepEqual(order, ['createrawtransaction', 'signrawtransaction', 'decoderawtransaction', 'testmempoolaccept', 'sendrawtransaction']);
   assert.deepEqual(n.calls.find((c) => c.method === 'createrawtransaction').params[1], {
     [PAYEE]: '0.20000000',
-    [CHANGE]: '0.09990000',
+    [CHANGE]: '0.07000000',
   });
   const sign = n.calls.find((c) => c.method === 'signrawtransaction').params;
   assert.equal(sign[2].length, 1);

@@ -11,6 +11,7 @@ export const MAX_INPUTS = 25; // utxo.MaxInputsPerTX
 export const MAX_TX_WEIGHT = 100_000; // tx.MaxTxLaneWeight, weight counted as four times the vsize
 export const MAX_FEE_SHORS = 200_000_000n; // tx.MaxFeeShors, 2 SOQ
 export const MAX_FEE_RATE = 100_000n; // tx.MaxFeeRateShorsPerVB, shors per vbyte
+export const MIN_FEE_RATE = 1_000n; // types.RecommendedFeeRate, the default miner's inclusion floor
 export const MIN_OUTPUT = 1_000_000n; // tx.MinPaymentValue of an address output (tx.SoftDustLimit), 0.01 SOQ
 
 const SHORS_PER_SOQ = 100_000_000n;
@@ -71,7 +72,9 @@ export function rpcClient(url, user, password) {
 
 // inputs:  [{ txid, vout, seed }]  coins you hold, each with the 32-byte seed of its address
 // outputs: { address: shors }      BigInt shors to the payee and to your change
-// The fee is the inputs minus the outputs. It is refused above MAX_FEE_SHORS or MAX_FEE_RATE.
+// The fee is the inputs minus the outputs. It is refused above MAX_FEE_SHORS or MAX_FEE_RATE,
+// and below MIN_FEE_RATE on the signed vsize: peers relay from 100 shors a vbyte, a default miner
+// includes from 1,000.
 // Each output is MIN_OUTPUT or more: peers refuse a smaller one, so fold small change into the fee.
 // Returns the txid. testmempoolaccept runs before the send, so a refusal sends nothing.
 // An error from the send carries txid and hex: look the txid up before spending other coins.
@@ -113,6 +116,7 @@ export async function withdraw(rpc, network, inputs, outputs) {
   if (!Number.isSafeInteger(vsize) || vsize <= 0) throw new Error('decoderawtransaction returned no vsize');
   if (vsize * 4 > MAX_TX_WEIGHT) throw new Error(`weight ${vsize * 4} is above ${MAX_TX_WEIGHT}: fewer inputs`);
   if (fee > MAX_FEE_RATE * BigInt(vsize)) throw new Error(`fee rate above ${MAX_FEE_RATE} shors per vbyte`);
+  if (fee < MIN_FEE_RATE * BigInt(vsize)) throw new Error(`fee below ${MIN_FEE_RATE * BigInt(vsize)} shors: ${MIN_FEE_RATE} shors a vbyte of ${vsize}`);
 
   const [check] = await rpc('testmempoolaccept', [[signed.hex]]);
   if (!check.allowed) throw new Error(`refused: ${check['reject-reason']}`);

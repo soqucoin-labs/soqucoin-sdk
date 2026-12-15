@@ -1,6 +1,6 @@
 // Soqucoin (SOQ) keys and addresses for an exchange, in Node.js.
 //
-// One dependency: @noble/post-quantum 0.6.1 (ML-DSA-44, FIPS 204). Hashes come from node:crypto.
+// One dependency: @noble/post-quantum (ML-DSA-44, FIPS 204), its version pinned in package.json. Hashes come from node:crypto.
 //
 //   seedForIndex(master, network, index)  the 32-byte seed of one deposit index
 //   addressFromSeed(seed, network)        the deposit address, or null if the node refuses the key
