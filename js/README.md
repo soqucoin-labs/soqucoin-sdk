@@ -23,7 +23,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-The expected line is `ok: 11 vectors, 18 withdrawal cases`.
+The expected line is `ok: 11 vectors, 19 withdrawal cases`.
 
 ## Run it end to end
 
@@ -62,9 +62,11 @@ Amounts are BigInt shors (1 SOQ is 100,000,000 shors). Node amounts are converte
 | Inputs | 25 or fewer | `utxo.MaxInputsPerTX` |
 | Weight | 100,000 or less, counted as four times the vsize | `tx.MaxTxLaneWeight` |
 | Fee | 2 SOQ or less, never negative | `tx.MaxFeeShors` |
-| Fee rate | 100,000 shors a vbyte or less | `tx.MaxFeeRateShorsPerVB` |
+| Fee rate | 1,000 to 100,000 shors a vbyte | `types.RecommendedFeeRate`, `tx.MaxFeeRateShorsPerVB` |
 | Each output | 0.01 SOQ or more, change included | `tx.MinPaymentValue` |
 | Node check | `testmempoolaccept` allows it | |
+
+Work the fee out from the vsize of the signed transaction. Peers relay from 100 shors a vbyte, and a default miner includes from 1,000. A fee between the two is relayed and never mined.
 
 A dropped digit in a change output becomes a fee. The fee limit refuses it before any key leaves your process.
 
