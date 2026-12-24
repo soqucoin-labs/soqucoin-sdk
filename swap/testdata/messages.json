@@ -1,0 +1,1066 @@
+{
+  "_comment": [
+    "Vectors of the swap messages, version 1: the terms, the offer and the request.",
+    "",
+    "A message is the UTF-8 bytes of the string in 'message'. Its identifier is the SHA-256 of those bytes.",
+    "'accepted' are canonical: a parser reads each, writes it again to the same bytes and gives the 'id'.",
+    "'refused' are refused by a parser of the 'type' named. Most are JSON that a lax reader accepts.",
+    "'networks' is every pair of chain and genesis hash a message may name, with the network's name.",
+    "'checks' are the checks of step 0 that read no chain, over accepted messages named by 'name':",
+    "'offer' is the taker's check of an offer on a board at the time 'now' (UTC seconds), 'request' the",
+    "maker's check of a request against its offer at 'now', 'terms' the taker's check of terms against",
+    "its offer and its request. 'ok' states whether the check passes.",
+    "",
+    "The canonical bytes were written by a second implementation, not by package swap: Python's",
+    "json.dumps with sort_keys=True and separators=(',', ':'), and hashlib.sha256 for each identifier.",
+    "The refused messages are cut from the accepted ones by text replacement."
+  ],
+  "version": 1,
+  "limits": {
+    "message_bytes": 4096,
+    "answer_seconds": 3600,
+    "boards": 8,
+    "lock_time": 499999999,
+    "time": 4294967295,
+    "amount": "9223372036854775807",
+    "clock_tolerance_seconds": 300
+  },
+  "networks": [
+    {
+      "chain": "soqucoin",
+      "name": "mainnet",
+      "genesis": "0d828600816cbd7c23789660b53f90cb6ec7ff85540698e13845eb2d2f0486a8"
+    },
+    {
+      "chain": "soqucoin",
+      "name": "stagenet",
+      "genesis": "97df3ae79eaf5623c0feecfa1079439f8acdfea06a0f2acb4ef63c6b9ad91bb0"
+    },
+    {
+      "chain": "soqucoin",
+      "name": "regtest",
+      "genesis": "3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5"
+    },
+    {
+      "chain": "bitcoin",
+      "name": "mainnet",
+      "genesis": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+    },
+    {
+      "chain": "bitcoin",
+      "name": "testnet",
+      "genesis": "000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943"
+    },
+    {
+      "chain": "bitcoin",
+      "name": "testnet",
+      "genesis": "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043"
+    },
+    {
+      "chain": "bitcoin",
+      "name": "testnet",
+      "genesis": "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
+    },
+    {
+      "chain": "bitcoin",
+      "name": "regtest",
+      "genesis": "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"
+    },
+    {
+      "chain": "litecoin",
+      "name": "mainnet",
+      "genesis": "12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2"
+    },
+    {
+      "chain": "litecoin",
+      "name": "testnet",
+      "genesis": "4966625a4b2851d9fdee139e56211a0d88575f59ed816ff5e6a63deb4e3e29a0"
+    },
+    {
+      "chain": "litecoin",
+      "name": "regtest",
+      "genesis": "530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9"
+    },
+    {
+      "chain": "dogecoin",
+      "name": "mainnet",
+      "genesis": "1a91e3dace36e2be3bf030a65679fe821aa1d6ef92e7c9902eb318182c355691"
+    },
+    {
+      "chain": "dogecoin",
+      "name": "testnet",
+      "genesis": "bb0a78264637406b6360aad926284d544d7049f45189db5664f3c4d07350559e"
+    },
+    {
+      "chain": "dogecoin",
+      "name": "regtest",
+      "genesis": "3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5"
+    }
+  ],
+  "accepted": [
+    {
+      "name": "terms_soqucoin_litecoin_regtest",
+      "type": "terms",
+      "note": "The initiator locks 250 SOQ, the responder 0.5 LTC.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}",
+      "id": "2fa5938080602db38e39d3d005c3b1cf1ff860907f3526b347bd0dc6997c93c9"
+    },
+    {
+      "name": "terms_litecoin_soqucoin_regtest",
+      "type": "terms",
+      "note": "Soqucoin as the responder's chain.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":900,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"responder_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":700,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"version\":1}",
+      "id": "8582a0c8f4dd8aa44ac2e112fe4c2bf2e5eed601eb69b6b5fc54ae86ca14742d"
+    },
+    {
+      "name": "terms_amount_past_2_53",
+      "type": "terms",
+      "note": "Amounts of 2^53 + 1 and 2^53 + 3 base units. A reader that holds an amount as a double rounds both.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"9007199254740993\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":140000,\"network\":\"0d828600816cbd7c23789660b53f90cb6ec7ff85540698e13845eb2d2f0486a8\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"9007199254740995\",\"chain\":\"bitcoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":930000,\"network\":\"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}",
+      "id": "376d7980c7a3105b77df078da2beea372578d0a08bb0395aae1b82f45912bc71"
+    },
+    {
+      "name": "terms_one_genesis_hash_two_chains",
+      "type": "terms",
+      "note": "Soqucoin's regtest and Dogecoin's regtest have one genesis hash. The smallest amount and lock time.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"1\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"1\",\"chain\":\"dogecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":1,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}",
+      "id": "f4bc37b2c6fcd67a6aa14df972710ac4cb83e3b670506b40d2ad1bccd7ae07b9"
+    },
+    {
+      "name": "terms_largest_values",
+      "type": "terms",
+      "note": "The largest amount and lock time, and key hashes whose bytes pass 0xff.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"9223372036854775807\",\"chain\":\"dogecoin\",\"claim_key_hash\":\"f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff00010203\",\"lock_time\":499999999,\"network\":\"bb0a78264637406b6360aad926284d544d7049f45189db5664f3c4d07350559e\",\"refund_key_hash\":\"000102030405060708090a0b0c0d0e0f10111213\"},\"responder_lock\":{\"amount\":\"9223372036854775807\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff\",\"lock_time\":499999999,\"network\":\"97df3ae79eaf5623c0feecfa1079439f8acdfea06a0f2acb4ef63c6b9ad91bb0\",\"refund_key_hash\":\"ff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e\"},\"version\":1}",
+      "id": "cf3c6fe25a8007125f98cb1621b59e87eb8ac10eb3230ca97618d59efb943e19"
+    },
+    {
+      "name": "terms_bitcoin_testnet_000000000933ea01",
+      "type": "terms",
+      "note": "One of the three Bitcoin test networks.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"100000\",\"chain\":\"bitcoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":5000,\"network\":\"000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"responder_lock\":{\"amount\":\"7\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":9000,\"network\":\"97df3ae79eaf5623c0feecfa1079439f8acdfea06a0f2acb4ef63c6b9ad91bb0\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"version\":1}",
+      "id": "22f72f3b96091176db799943673636b0b3fc9210466bdd7d2b14de63cad5d243"
+    },
+    {
+      "name": "terms_bitcoin_testnet_00000000da84f2ba",
+      "type": "terms",
+      "note": "One of the three Bitcoin test networks.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"100000\",\"chain\":\"bitcoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":5000,\"network\":\"00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"responder_lock\":{\"amount\":\"7\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":9000,\"network\":\"97df3ae79eaf5623c0feecfa1079439f8acdfea06a0f2acb4ef63c6b9ad91bb0\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"version\":1}",
+      "id": "1443c34a79d9bcf238c425a8588a9eb968c526a43bb677f0a862b75e3e25a026"
+    },
+    {
+      "name": "terms_bitcoin_testnet_00000008819873e9",
+      "type": "terms",
+      "note": "One of the three Bitcoin test networks.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"100000\",\"chain\":\"bitcoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":5000,\"network\":\"00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"responder_lock\":{\"amount\":\"7\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":9000,\"network\":\"97df3ae79eaf5623c0feecfa1079439f8acdfea06a0f2acb4ef63c6b9ad91bb0\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"version\":1}",
+      "id": "eeaa8f654fe817231d351e67e2bb3ef4b55078f17ee5fff1e93dfde34b96f9ed"
+    },
+    {
+      "name": "terms_another_amount",
+      "type": "terms",
+      "note": "The first terms with one base unit less in the initiator's lock.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"24999999999\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}",
+      "id": "302e8e19fda30a9b4bbab31313f0e536f18cb0a3f26b895d6dbe74edc21af395"
+    },
+    {
+      "name": "terms_another_claim_key",
+      "type": "terms",
+      "note": "The first terms with another claim key hash in the initiator's lock.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"1112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}",
+      "id": "5221c82df08def4ebef5df0dee407539ed3a02d20a1c98a0aa2d20114e65a377"
+    },
+    {
+      "name": "terms_another_refund_key",
+      "type": "terms",
+      "note": "The first terms with another refund key hash in the responder's lock.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4\"},\"version\":1}",
+      "id": "0fd300c43518ec243902a595d13e9a4238001d8e00f975f7f8d87643a2726f2f"
+    },
+    {
+      "name": "terms_another_network",
+      "type": "terms",
+      "note": "The first terms with the responder's lock on Litecoin's test network.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"4966625a4b2851d9fdee139e56211a0d88575f59ed816ff5e6a63deb4e3e29a0\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}",
+      "id": "32d483c540a4d30bbfa3631869f8f6a087e81c58ba5e1882aa0911a1a2d0e167"
+    },
+    {
+      "name": "offer_soqucoin_for_litecoin_regtest",
+      "type": "offer",
+      "note": "A maker gives 250 SOQ for 0.5 LTC, answers within 900 seconds, until 2027-01-01 00:00:00 UTC, on two boards.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}",
+      "id": "822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7"
+    },
+    {
+      "name": "offer_litecoin_for_soqucoin_regtest",
+      "type": "offer",
+      "note": "The other direction, one board, the longest answer time.",
+      "message": "{\"answer_seconds\":3600,\"boards\":[\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"}}",
+      "id": "c7f18a7532bda42b75d1843f819417204f393cc1f8ddabeb064fee946793afb9"
+    },
+    {
+      "name": "offer_largest_values",
+      "type": "offer",
+      "note": "Eight boards in byte order, the last of 253 bytes, the latest end, the shortest answer time.",
+      "message": "{\"answer_seconds\":1,\"boards\":[\"a\",\"a-b.example\",\"a.example\",\"b\",\"c\",\"d\",\"e\",\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"],\"expires\":4294967295,\"gives\":{\"amount\":\"9223372036854775807\",\"chain\":\"soqucoin\",\"network\":\"0d828600816cbd7c23789660b53f90cb6ec7ff85540698e13845eb2d2f0486a8\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"9007199254740993\",\"chain\":\"dogecoin\",\"network\":\"1a91e3dace36e2be3bf030a65679fe821aa1d6ef92e7c9902eb318182c355691\"}}",
+      "id": "db51265e941242abaad1f245d9cd2438a4ee2a86ccdd14c3f3dc58b4ff19982e"
+    },
+    {
+      "name": "request_soqucoin_for_litecoin",
+      "type": "request",
+      "note": "A taker answers the first offer: its claim key on Soqucoin, its refund key on Litecoin.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}",
+      "id": "e96921df24185609c9d2c8433b85deb82a21f47900ad55ac9c7916db326b876c"
+    },
+    {
+      "name": "request_litecoin_for_soqucoin",
+      "type": "request",
+      "note": "A taker answers the second offer: its claim key on Litecoin, its refund key on Soqucoin.",
+      "message": "{\"answer_by\":1798703600,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f20212223\",\"offer_id\":\"c7f18a7532bda42b75d1843f819417204f393cc1f8ddabeb064fee946793afb9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf\"}",
+      "id": "b6c5fdc34bfb72192ad89450ee12c54c1585d554706b04bb45e95ed7f85189c0"
+    },
+    {
+      "name": "request_with_20_byte_hashes",
+      "type": "request",
+      "note": "A request alone names no chain, so both lengths pass a parser. Against the first offer the claim key hash is too short.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f20212223\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}",
+      "id": "30273c8f6d262beec49954f409a94ac4891881bb5b23395778b0e737693cc011"
+    },
+    {
+      "name": "request_with_32_byte_hashes",
+      "type": "request",
+      "note": "Against the first offer the refund key hash is too long.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf\"}",
+      "id": "1bb190edaecb60660941353a3604bd5ca248cc4a24f1a8ad9d6b6d298483364b"
+    },
+    {
+      "name": "request_for_the_other_offer",
+      "type": "request",
+      "note": "The first request with the second offer's identifier.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"c7f18a7532bda42b75d1843f819417204f393cc1f8ddabeb064fee946793afb9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}",
+      "id": "f996f88ff91ca062da4b3fea8cdad675741e6636c435dea4fc389dbec3905f52"
+    },
+    {
+      "name": "request_with_a_far_answer_by",
+      "type": "request",
+      "note": "An answer_by in the year 2106.",
+      "message": "{\"answer_by\":4294967295,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}",
+      "id": "86691718300daf247f868b05631c3660f15b741e8613aa8e8ec4a3227a6a039c"
+    }
+  ],
+  "refused": [
+    {
+      "name": "duplicate_key_last_differs",
+      "type": "terms",
+      "why": "A key twice. A reader that keeps the last finds 1.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"amount\":\"1\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "duplicate_key_first_differs",
+      "type": "terms",
+      "why": "A key twice. A reader that keeps the first finds 1.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"1\",\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "duplicate_key_same_value",
+      "type": "terms",
+      "why": "A key twice with one value.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "key_in_capitals",
+      "type": "terms",
+      "why": "A reader that matches keys in any case finds 1.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"AMOUNT\":\"1\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "unknown_field",
+      "type": "terms",
+      "why": "A field version 1 does not have.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"asset\":\"x\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "unknown_field_at_the_top",
+      "type": "terms",
+      "why": "A field version 1 does not have.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1,\"x\":1}"
+    },
+    {
+      "name": "space_after_colon",
+      "type": "terms",
+      "why": "A space.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\": \"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "space_before_the_end",
+      "type": "terms",
+      "why": "A space.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1 }"
+    },
+    {
+      "name": "line_end_after_the_message",
+      "type": "terms",
+      "why": "A byte after the message.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}\n"
+    },
+    {
+      "name": "two_messages",
+      "type": "terms",
+      "why": "Bytes after the message.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "byte_order_mark",
+      "type": "terms",
+      "why": "Bytes before the message.",
+      "message": "\ufeff{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "keys_out_of_order",
+      "type": "terms",
+      "why": "The version first.",
+      "message": "{\"version\":1,\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}}"
+    },
+    {
+      "name": "escape_in_a_key",
+      "type": "terms",
+      "why": "An escape for the letter a.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"\\u0061mount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "escape_in_a_value",
+      "type": "terms",
+      "why": "An escape for the digit 0.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"2500000000\\u0030\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "hash_in_capitals",
+      "type": "terms",
+      "why": "Hex in capitals.",
+      "message": "{\"hash\":\"07CFD07CB05A656E2FE5D795899C8E43529B7BB735679943409D91C7E67325C8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "hash_of_31_bytes",
+      "type": "terms",
+      "why": "A hash of 31 bytes.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "hash_with_a_prefix",
+      "type": "terms",
+      "why": "A prefix before the hex.",
+      "message": "{\"hash\":\"0x07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_as_a_number",
+      "type": "terms",
+      "why": "An amount is a string.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":25000000000,\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_with_a_leading_zero",
+      "type": "terms",
+      "why": "A leading zero.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"025000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_with_a_sign",
+      "type": "terms",
+      "why": "A sign.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"+25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_with_a_fraction",
+      "type": "terms",
+      "why": "A fraction.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000.0\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_with_an_exponent",
+      "type": "terms",
+      "why": "An exponent.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25e9\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_zero",
+      "type": "terms",
+      "why": "An amount below one base unit.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"0\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_negative",
+      "type": "terms",
+      "why": "An amount below one base unit.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"-25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_empty",
+      "type": "terms",
+      "why": "No amount.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "amount_past_2_63",
+      "type": "terms",
+      "why": "An amount of 2^63.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"9223372036854775808\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "version_2",
+      "type": "terms",
+      "why": "A version this format is not.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":2}"
+    },
+    {
+      "name": "version_0",
+      "type": "terms",
+      "why": "A version this format is not.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":0}"
+    },
+    {
+      "name": "version_as_a_string",
+      "type": "terms",
+      "why": "The version is a number.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":\"1\"}"
+    },
+    {
+      "name": "version_with_a_fraction",
+      "type": "terms",
+      "why": "1.0 for 1.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1.0}"
+    },
+    {
+      "name": "version_with_an_exponent",
+      "type": "terms",
+      "why": "1e0 for 1.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1e0}"
+    },
+    {
+      "name": "version_missing",
+      "type": "terms",
+      "why": "A field is missing.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}}"
+    },
+    {
+      "name": "lock_time_zero",
+      "type": "terms",
+      "why": "A lock time of zero.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":0,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "lock_time_is_a_time",
+      "type": "terms",
+      "why": "From 500,000,000 a node reads a lock time as a time.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":500000000,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "lock_time_is_a_time_on_the_other_chain",
+      "type": "terms",
+      "why": "The same on Litecoin.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":500000000,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "lock_time_past_2_53",
+      "type": "terms",
+      "why": "A number a double rounds.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":9007199254740993,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "lock_time_as_a_string",
+      "type": "terms",
+      "why": "A lock time is a number.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":\"1400\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "lock_time_negative",
+      "type": "terms",
+      "why": "A lock time below one.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":-1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "key_hash_of_20_bytes_on_soqucoin",
+      "type": "terms",
+      "why": "A key hash on Soqucoin is 32 bytes.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f20212223\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "key_hash_of_32_bytes_on_litecoin",
+      "type": "terms",
+      "why": "A key hash on Litecoin is 20 bytes.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "refund_key_hash_of_32_bytes_on_litecoin",
+      "type": "terms",
+      "why": "A key hash on Litecoin is 20 bytes.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf\"},\"version\":1}"
+    },
+    {
+      "name": "key_hash_with_half_a_byte",
+      "type": "terms",
+      "why": "Hex of an odd length.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f808182837\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "chain_unknown",
+      "type": "terms",
+      "why": "A chain version 1 does not carry.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"monero\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "chain_in_capitals",
+      "type": "terms",
+      "why": "A chain's name is in lowercase.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"Litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "genesis_hash_of_another_chain",
+      "type": "terms",
+      "why": "Litecoin named with Bitcoin's regtest genesis hash.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "genesis_hash_unknown",
+      "type": "terms",
+      "why": "A genesis hash of no network.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "genesis_hash_in_capitals",
+      "type": "terms",
+      "why": "Hex in capitals.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827F38F93B43ED12AF0B3AD25A288DC02ED74D6D7857862DF51FC56C416F9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "main_network_against_regtest",
+      "type": "terms",
+      "why": "Soqucoin's main network against Litecoin's regtest.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"0d828600816cbd7c23789660b53f90cb6ec7ff85540698e13845eb2d2f0486a8\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "one_chain_on_both_sides",
+      "type": "terms",
+      "why": "Both locks on Soqucoin.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"5\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"5\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f\",\"lock_time\":620,\"network\":\"97df3ae79eaf5623c0feecfa1079439f8acdfea06a0f2acb4ef63c6b9ad91bb0\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf\"},\"version\":1}"
+    },
+    {
+      "name": "lock_as_a_list",
+      "type": "terms",
+      "why": "A list where a lock stands.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":[{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}],\"version\":1}"
+    },
+    {
+      "name": "no_message",
+      "type": "terms",
+      "why": "No bytes.",
+      "message": ""
+    },
+    {
+      "name": "null",
+      "type": "terms",
+      "why": "No message.",
+      "message": "null"
+    },
+    {
+      "name": "a_list",
+      "type": "terms",
+      "why": "A list around the message.",
+      "message": "[{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}]"
+    },
+    {
+      "name": "a_string",
+      "type": "terms",
+      "why": "The message inside a string.",
+      "message": "\"{\\\"hash\\\":\\\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\\\",\\\"initiator_lock\\\":{\\\"amount\\\":\\\"25000000000\\\",\\\"chain\\\":\\\"soqucoin\\\",\\\"claim_key_hash\\\":\\\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\\\",\\\"lock_time\\\":1400,\\\"network\\\":\\\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\\\",\\\"refund_key_hash\\\":\\\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\\\"},\\\"responder_lock\\\":{\\\"amount\\\":\\\"50000000\\\",\\\"chain\\\":\\\"litecoin\\\",\\\"claim_key_hash\\\":\\\"707172737475767778797a7b7c7d7e7f80818283\\\",\\\"lock_time\\\":620,\\\"network\\\":\\\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\\\",\\\"refund_key_hash\\\":\\\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\\\"},\\\"version\\\":1}\""
+    },
+    {
+      "name": "boards_out_of_order",
+      "type": "offer",
+      "why": "The boards are in byte order.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"swap.example.com\",\"board.example.org\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_twice",
+      "type": "offer",
+      "why": "A board twice.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"board.example.org\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "no_board",
+      "type": "offer",
+      "why": "No board.",
+      "message": "{\"answer_seconds\":900,\"boards\":[],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "boards_missing",
+      "type": "offer",
+      "why": "A field is missing.",
+      "message": "{\"answer_seconds\":900,\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "nine_boards",
+      "type": "offer",
+      "why": "More than eight boards.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_in_capitals",
+      "type": "offer",
+      "why": "A host name is in lowercase.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"Board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_with_a_port",
+      "type": "offer",
+      "why": "A host name has no port.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org:8443\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_with_a_scheme",
+      "type": "offer",
+      "why": "A host name has no scheme.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"https://board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_with_a_last_dot",
+      "type": "offer",
+      "why": "A host name has no last dot.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org.\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_with_a_hyphen_first",
+      "type": "offer",
+      "why": "A label starts with a letter or a digit.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"-board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_with_a_hyphen_last",
+      "type": "offer",
+      "why": "A label ends with a letter or a digit.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board-.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_with_a_label_of_64",
+      "type": "offer",
+      "why": "A label is 63 bytes at most.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_of_254_bytes",
+      "type": "offer",
+      "why": "A host name is 253 bytes at most.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_empty",
+      "type": "offer",
+      "why": "An empty host name.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_with_a_quote",
+      "type": "offer",
+      "why": "A byte no host name has.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board\\\".example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_not_ascii",
+      "type": "offer",
+      "why": "A byte no host name has.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"b\u00f6rse.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "board_null",
+      "type": "offer",
+      "why": "No host name.",
+      "message": "{\"answer_seconds\":900,\"boards\":[null,\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "boards_as_a_string",
+      "type": "offer",
+      "why": "The boards are a list.",
+      "message": "{\"answer_seconds\":900,\"boards\":\"board.example.org\",\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "answer_seconds_zero",
+      "type": "offer",
+      "why": "An answer time below one second.",
+      "message": "{\"answer_seconds\":0,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "answer_seconds_3601",
+      "type": "offer",
+      "why": "An answer time above 3,600 seconds.",
+      "message": "{\"answer_seconds\":3601,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "expires_zero",
+      "type": "offer",
+      "why": "No end.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":0,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "expires_2_32",
+      "type": "offer",
+      "why": "A time of 2^32.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":4294967296,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "time_past_2_53",
+      "type": "offer",
+      "why": "A number a double rounds.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":9007199254740993,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "expires_with_a_fraction",
+      "type": "offer",
+      "why": "A time is a whole number.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600.5,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "offer_one_chain_on_both_sides",
+      "type": "offer",
+      "why": "Both sides on Litecoin.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"5\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"5\",\"chain\":\"litecoin\",\"network\":\"4966625a4b2851d9fdee139e56211a0d88575f59ed816ff5e6a63deb4e3e29a0\"}}"
+    },
+    {
+      "name": "offer_main_network_against_regtest",
+      "type": "offer",
+      "why": "Soqucoin's main network against Litecoin's regtest.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"5\",\"chain\":\"soqucoin\",\"network\":\"0d828600816cbd7c23789660b53f90cb6ec7ff85540698e13845eb2d2f0486a8\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"5\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "offer_regtest_against_main_network",
+      "type": "offer",
+      "why": "Soqucoin's regtest against Litecoin's main network.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"5\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"5\",\"chain\":\"litecoin\",\"network\":\"12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2\"}}"
+    },
+    {
+      "name": "offer_genesis_hash_of_another_chain",
+      "type": "offer",
+      "why": "Litecoin named with Bitcoin's regtest genesis hash.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206\"}}"
+    },
+    {
+      "name": "offer_key_hash_of_20_bytes",
+      "type": "offer",
+      "why": "The hash of the offer's key is 32 bytes.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "offer_version_2",
+      "type": "offer",
+      "why": "A version this format is not.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":2,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "offer_unknown_field",
+      "type": "offer",
+      "why": "A field version 1 does not have.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"via\":\"x\",\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "offer_with_key_hashes",
+      "type": "offer",
+      "why": "The offer of November carried key hashes. This one has none.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\",\"version\":1,\"wants\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "offer_amount_as_a_number",
+      "type": "offer",
+      "why": "An amount is a string.",
+      "message": "{\"answer_seconds\":900,\"boards\":[\"board.example.org\",\"swap.example.com\"],\"expires\":1798761600,\"gives\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\"},\"offer_key_hash\":\"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf\",\"version\":1,\"wants\":{\"amount\":50000000,\"chain\":\"litecoin\",\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\"}}"
+    },
+    {
+      "name": "terms_where_an_offer_stands",
+      "type": "offer",
+      "why": "Another message of the format.",
+      "message": "{\"hash\":\"07cfd07cb05a656e2fe5d795899c8e43529b7bb735679943409d91c7e67325c8\",\"initiator_lock\":{\"amount\":\"25000000000\",\"chain\":\"soqucoin\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"lock_time\":1400,\"network\":\"3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5\",\"refund_key_hash\":\"404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\"},\"responder_lock\":{\"amount\":\"50000000\",\"chain\":\"litecoin\",\"claim_key_hash\":\"707172737475767778797a7b7c7d7e7f80818283\",\"lock_time\":620,\"network\":\"530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"},\"version\":1}"
+    },
+    {
+      "name": "answer_by_zero",
+      "type": "request",
+      "why": "No end of the wait.",
+      "message": "{\"answer_by\":0,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "answer_by_2_32",
+      "type": "request",
+      "why": "A time of 2^32.",
+      "message": "{\"answer_by\":4294967296,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "answer_by_as_a_string",
+      "type": "request",
+      "why": "A time is a number.",
+      "message": "{\"answer_by\":\"1798700900\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "request_key_hash_of_31_bytes",
+      "type": "request",
+      "why": "A key hash is 20 or 32 bytes.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "request_key_hash_of_21_bytes",
+      "type": "request",
+      "why": "A key hash is 20 or 32 bytes.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4\"}"
+    },
+    {
+      "name": "request_key_hash_empty",
+      "type": "request",
+      "why": "A key hash is 20 or 32 bytes.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"\"}"
+    },
+    {
+      "name": "offer_id_in_capitals",
+      "type": "request",
+      "why": "Hex in capitals.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822BA0433CF650C926D6BD0D71CB0F435A2F8D33089720F5A0AB3DBE6801E7E7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "offer_id_of_31_bytes",
+      "type": "request",
+      "why": "An identifier is 32 bytes.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"2ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "request_field_missing",
+      "type": "request",
+      "why": "A field is missing.",
+      "message": "{\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "request_unknown_field",
+      "type": "request",
+      "why": "A field version 1 does not have.",
+      "message": "{\"answer_by\":1798700900,\"board\":\"swap.example.com\",\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "request_duplicate_key",
+      "type": "request",
+      "why": "A key twice.",
+      "message": "{\"answer_by\":1798700900,\"answer_by\":1798700901,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    },
+    {
+      "name": "request_with_a_version",
+      "type": "request",
+      "why": "A request has no version. It names an offer, which has one.",
+      "message": "{\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\",\"version\":1}"
+    },
+    {
+      "name": "request_keys_out_of_order",
+      "type": "request",
+      "why": "The identifier first.",
+      "message": "{\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"answer_by\":1798700900,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}"
+    }
+  ],
+  "checks": [
+    {
+      "name": "offer_on_its_board",
+      "call": "offer",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "board": "swap.example.com",
+      "now": 1798700000,
+      "ok": true,
+      "why": ""
+    },
+    {
+      "name": "offer_at_its_end",
+      "call": "offer",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "board": "swap.example.com",
+      "now": 1798761600,
+      "ok": true,
+      "why": "The end is the last second of the offer."
+    },
+    {
+      "name": "offer_past_its_end",
+      "call": "offer",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "board": "swap.example.com",
+      "now": 1798761601,
+      "ok": false,
+      "why": "The offer has ended."
+    },
+    {
+      "name": "offer_on_another_board",
+      "call": "offer",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "board": "other.example.com",
+      "now": 1798700000,
+      "ok": false,
+      "why": "The offer does not name this board."
+    },
+    {
+      "name": "offer_on_a_board_it_starts_with",
+      "call": "offer",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "board": "swap.example.co",
+      "now": 1798700000,
+      "ok": false,
+      "why": "A board is compared whole."
+    },
+    {
+      "name": "request_at_once",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "now": 1798700000,
+      "ok": true,
+      "why": ""
+    },
+    {
+      "name": "request_at_the_end_of_the_wait",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "now": 1798700900,
+      "ok": true,
+      "why": "answer_by is the last second of the wait."
+    },
+    {
+      "name": "request_after_the_wait",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "now": 1798700901,
+      "ok": false,
+      "why": "The taker's wait is over."
+    },
+    {
+      "name": "request_from_a_clock_300_seconds_ahead",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "now": 1798699700,
+      "ok": true,
+      "why": "The maker's clock may be 300 seconds behind the taker's."
+    },
+    {
+      "name": "request_from_a_clock_301_seconds_ahead",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "now": 1798699699,
+      "ok": false,
+      "why": "answer_by is more than answer_seconds and the tolerance ahead."
+    },
+    {
+      "name": "request_far_ahead",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_with_a_far_answer_by",
+      "now": 1798700000,
+      "ok": false,
+      "why": "A taker that names a wait of years has left before the maker locks."
+    },
+    {
+      "name": "request_for_another_offer",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_for_the_other_offer",
+      "now": 1798700000,
+      "ok": false,
+      "why": "The request names another offer."
+    },
+    {
+      "name": "request_with_a_short_claim_key_hash",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_with_20_byte_hashes",
+      "now": 1798700000,
+      "ok": false,
+      "why": "The claim key is on Soqucoin, 32 bytes."
+    },
+    {
+      "name": "request_with_a_long_refund_key_hash",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_with_32_byte_hashes",
+      "now": 1798700000,
+      "ok": false,
+      "why": "The refund key is on Litecoin, 20 bytes."
+    },
+    {
+      "name": "request_the_other_direction",
+      "call": "request",
+      "offer": "offer_litecoin_for_soqucoin_regtest",
+      "request": "request_litecoin_for_soqucoin",
+      "now": 1798700000,
+      "ok": true,
+      "why": ""
+    },
+    {
+      "name": "request_the_other_direction_with_the_first_lengths",
+      "call": "request",
+      "offer": "offer_litecoin_for_soqucoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "now": 1798700000,
+      "ok": false,
+      "why": "The request names another offer, and its lengths are those of the first."
+    },
+    {
+      "name": "terms_of_the_offer",
+      "call": "terms",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "terms": "terms_soqucoin_litecoin_regtest",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "name": "terms_with_another_amount",
+      "call": "terms",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "terms": "terms_another_amount",
+      "ok": false,
+      "why": "The initiator's lock holds one base unit less than the offer gives."
+    },
+    {
+      "name": "terms_with_another_claim_key",
+      "call": "terms",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "terms": "terms_another_claim_key",
+      "ok": false,
+      "why": "The initiator's lock pays a key the taker did not send."
+    },
+    {
+      "name": "terms_with_another_refund_key",
+      "call": "terms",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "terms": "terms_another_refund_key",
+      "ok": false,
+      "why": "The responder's lock pays back a key the taker did not send."
+    },
+    {
+      "name": "terms_on_another_network",
+      "call": "terms",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "terms": "terms_another_network",
+      "ok": false,
+      "why": "The responder's lock is on Litecoin's test network, the offer on its regtest."
+    },
+    {
+      "name": "terms_with_the_sides_changed",
+      "call": "terms",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_soqucoin_for_litecoin",
+      "terms": "terms_litecoin_soqucoin_regtest",
+      "ok": false,
+      "why": "The initiator's lock is on the chain the offer wants."
+    },
+    {
+      "name": "terms_for_another_request",
+      "call": "terms",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_for_the_other_offer",
+      "terms": "terms_soqucoin_litecoin_regtest",
+      "ok": false,
+      "why": "The request names another offer."
+    }
+  ]
+}

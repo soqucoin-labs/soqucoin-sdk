@@ -128,6 +128,17 @@ var nodeChains = map[Chain]map[Network][]nodeChain{
 	},
 }
 
+// GenesisHashes returns the genesis block hashes of the nodes these
+// parameters accept, in lowercase hex: one for every network but Bitcoin's
+// Testnet, which holds testnet3, testnet4 and signet.
+func (p Params) GenesisHashes() []string {
+	var out []string
+	for _, n := range nodeChains[p.chain][p.network] {
+		out = append(out, n.genesis)
+	}
+	return out
+}
+
 // ParamsFor returns the parameters of a network of a chain.
 func ParamsFor(chain Chain, network Network) (Params, error) {
 	p, ok := networks[chain][network]
