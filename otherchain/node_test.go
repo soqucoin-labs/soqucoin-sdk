@@ -94,7 +94,7 @@ func TestParticipateFundsTheContractAndReadsItsPosition(t *testing.T) {
 		f := newFixture(t, chain)
 		n := fundingNode(t, f, sign, []TxOut{{Value: 5, Script: f.payTo}, contractOutput(t, f, 250_000_000)})
 		c := f.lock.Contract
-		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 250_000_000, c.LockTime, farInitiator())
+		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 250_000_000, c.LockTime, farInitiator(), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", chain, err)
 		}
@@ -108,7 +108,7 @@ func TestParticipateFundsTheContractAndReadsItsPosition(t *testing.T) {
 		if string(outs) != `{"`+addr+`":2.50000000}` {
 			t.Fatalf("%s: createrawtransaction outputs %s", chain, outs)
 		}
-		if got := strings.Join(n.calls, " "); got != "getblockchaininfo getblockhash createrawtransaction fundrawtransaction "+sign+" sendrawtransaction" {
+		if got := strings.Join(n.calls, " "); got != "getblockchaininfo getblockhash createrawtransaction fundrawtransaction "+sign+" getblockchaininfo getblockhash sendrawtransaction" {
 			t.Fatalf("%s: calls %s", chain, got)
 		}
 		if n.params[sign][0] != "01" {
@@ -142,7 +142,7 @@ func TestInitiateFundsOnTheHashOfTheSecretItIsGiven(t *testing.T) {
 	if secret == ([32]byte{}) || NewSecret() == secret {
 		t.Fatal("NewSecret drew zero bytes or the same secret twice")
 	}
-	l, err := Initiate(context.Background(), payingWallet(t, f), f.p, secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+	l, err := Initiate(context.Background(), payingWallet(t, f), f.p, secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestInitiateFundsOnTheHashOfTheSecretItIsGiven(t *testing.T) {
 		t.Fatalf("contract %+v", l.Contract)
 	}
 	n := payingWallet(t, f)
-	if _, err := Initiate(context.Background(), n, f.p, [32]byte{}, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime); err == nil || len(n.calls) != 0 {
+	if _, err := Initiate(context.Background(), n, f.p, [32]byte{}, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, nil); err == nil || len(n.calls) != 0 {
 		t.Fatalf("a secret never set: got %v after %v, want a refusal before the node", err, n.calls)
 	}
 }
@@ -162,7 +162,7 @@ func TestParticipateRefusesAFundingItCannotUse(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	c := f.lock.Contract
 	run := func(n *fakeNode, amount int64) error {
-		_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, amount, c.LockTime, farInitiator())
+		_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, amount, c.LockTime, farInitiator(), nil)
 		return err
 	}
 	good := contractOutput(t, f, 1_000)
@@ -202,10 +202,10 @@ func TestParticipateRefusesAFundingItCannotUse(t *testing.T) {
 	if err := run(n, 0); err == nil || len(n.calls) != 0 {
 		t.Errorf("an amount of 0: %v after %d calls", err, len(n.calls))
 	}
-	if _, err := Participate(context.Background(), n, Params{}, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator()); err == nil {
+	if _, err := Participate(context.Background(), n, Params{}, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator(), nil); err == nil {
 		t.Error("zero Params: no error")
 	}
-	if _, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, 0, farInitiator()); err == nil {
+	if _, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, 0, farInitiator(), nil); err == nil {
 		t.Error("a lock height of 0: no error")
 	}
 }
@@ -406,10 +406,15 @@ func TestSendsKeepTheIdentifierOnAnError(t *testing.T) {
 	for name, answer := range map[string]func([]interface{}) (interface{}, error){"lost": lost, "another id": other} {
 		n := fundingNode(t, f, "signrawtransactionwithwallet", []TxOut{contractOutput(t, f, 1_000)})
 		n.answers["sendrawtransaction"] = answer
-		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator())
+		var recorded []OutPoint
+		record := func(at OutPoint, _ string) error { recorded = append(recorded, at); return nil }
+		l, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator(), record)
 		want, _ := echoID(n.params["sendrawtransaction"])
 		if err == nil || l.OutPoint.TxID != want || l.OutPoint.Index != 0 || l.Value != 1_000 {
 			t.Errorf("funding, %s: %+v, %v", name, l, err)
+		}
+		if len(recorded) != 1 || recorded[0] != l.OutPoint {
+			t.Errorf("funding, %s: the record holds %+v, the Lock beside the error names %+v", name, recorded, l.OutPoint)
 		}
 		n.answers["sendrawtransaction"] = answer
 		n.answers["gettxout"] = txout(t, f, 6, "1.0", nil)

@@ -171,11 +171,11 @@ func TestEveryNodeCallChecksTheChainFirst(t *testing.T) {
 	ctx := context.Background()
 	for name, run := range map[string]func(Node) error{
 		"Initiate": func(n Node) error {
-			_, err := Initiate(ctx, n, f.p, f.secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+			_, err := Initiate(ctx, n, f.p, f.secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, nil)
 			return err
 		},
 		"Participate": func(n Node) error {
-			_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator())
+			_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, farInitiator(), nil)
 			return err
 		},
 		"Audit": func(n Node) error { _, err := Audit(ctx, n, f.p, c, 1, f.lock.OutPoint, 1); return err },

@@ -43,12 +43,14 @@ var (
 	// headers, whose answers are not the chain's.
 	ErrNodeSyncing = errors.New("otherchain: the node is in initial block download or behind its headers")
 	// ErrTipMoved reports a node whose answers were given at two different
-	// tips; ask again.
+	// tips; ask again. To Initiate and Participate it reports a tip that was
+	// lower once the wallet had signed than before; nothing was sent.
 	ErrTipMoved = errors.New("otherchain: the node's tip moved between two answers")
 	// ErrLockTooNear reports a funding, an audit or a claim asked for when
 	// the tip leaves fewer blocks before the lock height than the call
-	// requires: MinDepth + 1 for Initiate and Participate, Audit's
-	// blocksToLock, or MinDepth + inclusion for Redeem. It also
+	// requires: MinDepth + 1 for Initiate and Participate, before the wallet
+	// signs and again before the funding is sent, Audit's blocksToLock, or
+	// MinDepth + inclusion for Redeem. It also
 	// reports a blocksToLock below 1, an inclusion below the chain's
 	// lockpair.MinInclusion, and an inclusion whose sum with MinDepth leaves
 	// int64.
@@ -65,7 +67,14 @@ var (
 	// zero it also reports a replacement the node would take only above that
 	// ceiling. Nothing was built or sent; pass a rate.
 	ErrEstimate = errors.New("otherchain: the node gave no fee estimate the package uses")
+	// ErrRecord reports a funding the record refused. Nothing was sent.
+	ErrRecord = errors.New("otherchain: the record refused the funding")
 )
+
+// Record receives a signed funding before it is sent: the outpoint that
+// will hold the contract, and the transaction's bytes in hexadecimal. An
+// error stops the broadcast. Initiate and Participate call it at most once.
+type Record func(at OutPoint, rawHex string) error
 
 // Node is the JSON-RPC of a Bitcoin Core, Litecoin Core or Dogecoin Core node.
 // The SDK's *rpc.Client is one. Initiate and Participate fund from the
@@ -83,12 +92,14 @@ type Node interface {
 // stored first. A secret of 32 zero bytes, the value of one never set, is
 // refused before the node is asked. A lock height the tip leaves MinDepth
 // blocks or fewer before is refused with ErrLockTooNear, as Participate
-// refuses it. The initiator funds first, so no other lock is checked.
-func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32) (Lock, error) {
+// refuses it, before the wallet signs and again before the funding is sent.
+// The initiator funds first, so no other lock is checked. record is
+// Participate's.
+func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32, record Record) (Lock, error) {
 	if secret == ([32]byte{}) {
 		return Lock{}, errors.New("otherchain: the secret is 32 zero bytes")
 	}
-	return fund(ctx, n, p, sha256.Sum256(secret[:]), claimKeyHash, refundKeyHash, amount, lockHeight, nil)
+	return fund(ctx, n, p, sha256.Sum256(secret[:]), claimKeyHash, refundKeyHash, amount, lockHeight, nil, record)
 }
 
 // Participate funds a contract on secretHash from the wallet of the node:
@@ -110,23 +121,38 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 // claim with. With the node's tip, Participate refuses with lockpair.ErrPair,
 // before anything is signed, a lock height that does not end early enough
 // before the initiator's (lockpair.Check): the initiator could then claim
-// this contract late and still refund its own. The node's wallet is not
-// bounded in time, so the pair is checked again once the funding is signed,
-// just before it is sent; when it no longer holds, nothing is sent.
+// this contract late and still refund its own.
+//
+// record, when set, receives the funding's outpoint and its signed bytes
+// before anything is sent. Store both: after a stop they are how the funding
+// is found on a node and sent again. An error from record stops the
+// broadcast (ErrRecord).
+//
+// The node's wallet and the record are not bounded in time, so the node is
+// read a second time once record has returned, just before the broadcast.
+// Participate then refuses a tip that leaves MinDepth blocks or fewer
+// before the lock height (ErrLockTooNear), a tip below the first
+// (ErrTipMoved), a node that no longer passes the chain check, and a pair
+// that does not hold at that tip and that moment (lockpair.ErrPair). Nothing
+// was sent and the Lock returned is empty. The bytes the record holds are
+// then a signed funding that was not sent: make the same checks before a
+// later send of them.
 //
 // The returned Lock names the funding's identifier, computed before it is
-// sent. When sendrawtransaction fails the Lock is returned with the error:
-// the node may have taken the funding all the same, so Audit that outpoint
-// before funding again. On Dogecoin, whose wallet signs legacy inputs, the same payment
-// can confirm under another identifier; the package does not search for it in
-// this release, and a caller whose Audit of the returned outpoint keeps
-// failing with ErrSpent finds the confirmed transaction itself.
-func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32, initiator lockpair.Lock) (Lock, error) {
-	return fund(ctx, n, p, secretHash, claimKeyHash, refundKeyHash, amount, lockHeight, &initiator)
+// sent, and the tip of the second read. When sendrawtransaction fails the
+// Lock is returned with the error: the node may have taken the funding all
+// the same, so Audit that outpoint before funding again. A second call
+// builds a second funding; Participate cannot see an earlier one. On
+// Dogecoin, whose wallet signs legacy inputs, the same payment can confirm
+// under another identifier; the package does not search for it in this
+// release, and a caller whose Audit of the returned outpoint keeps failing
+// with ErrSpent finds the confirmed transaction itself.
+func Participate(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32, initiator lockpair.Lock, record Record) (Lock, error) {
+	return fund(ctx, n, p, secretHash, claimKeyHash, refundKeyHash, amount, lockHeight, &initiator, record)
 }
 
 // fund is Participate, checking the pair when initiator is set.
-func fund(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32, initiator *lockpair.Lock) (Lock, error) {
+func fund(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32, initiator *lockpair.Lock, record Record) (Lock, error) {
 	if amount <= 0 {
 		return Lock{}, fmt.Errorf("otherchain: amount %d is not positive", amount)
 	}
@@ -141,8 +167,8 @@ func fund(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHa
 	if err != nil {
 		return Lock{}, err
 	}
-	if left, depth := int64(lockHeight)-tip.height, MinDepth(p.chain); left <= depth {
-		return Lock{}, fmt.Errorf("%w: %d blocks from the tip at %d, want %d for a counterparty to audit at the depth", ErrLockTooNear, left, tip.height, depth+1)
+	if err := lockMargin(p, lockHeight, tip.height); err != nil {
+		return Lock{}, err
 	}
 	own := lockpair.Lock{Chain: lockpair.Chain(p.chain), LockHeight: int64(lockHeight), Tip: tip.height}
 	if initiator != nil {
@@ -196,13 +222,42 @@ func fund(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHa
 	if err != nil {
 		return Lock{}, err
 	}
+	at := OutPoint{TxID: idOf(legacy), Index: uint32(vout)}
+	if record != nil {
+		if err := record(at, signed.Hex); err != nil {
+			return Lock{}, fmt.Errorf("%w: %w", ErrRecord, err)
+		}
+	}
+	// The wallet and the record are not bounded in time, so the node is read
+	// a second time here, with only the broadcast after it.
+	again, err := checkNode(ctx, n, p)
+	if err != nil {
+		return Lock{}, fmt.Errorf("%w, at the second read after the wallet signed; nothing was sent", err)
+	}
+	if again.height < tip.height {
+		return Lock{}, fmt.Errorf("%w: at %d, then at %d after the wallet signed; nothing was sent", ErrTipMoved, tip.height, again.height)
+	}
+	if err := lockMargin(p, lockHeight, again.height); err != nil {
+		return Lock{}, fmt.Errorf("%w, at the second read after the wallet signed; nothing was sent", err)
+	}
 	if initiator != nil {
+		own.Tip = again.height
 		if err := lockpair.Check(*initiator, own, time.Now()); err != nil {
 			return Lock{}, fmt.Errorf("%w, at the second check after the wallet signed; nothing was sent", err)
 		}
 	}
-	l := Lock{Contract: c, OutPoint: OutPoint{TxID: idOf(legacy), Index: uint32(vout)}, Value: amount, Tip: tip.height}
+	l := Lock{Contract: c, OutPoint: at, Value: amount, Tip: again.height}
 	return l, broadcast(ctx, n, l.OutPoint.TxID, signed.Hex)
+}
+
+// lockMargin refuses with ErrLockTooNear a lock height that the tip leaves
+// MinDepth blocks or fewer before: a funding sent then has MinDepth
+// confirmations no earlier than the lock height.
+func lockMargin(p Params, lockHeight uint32, tip int64) error {
+	if left, depth := int64(lockHeight)-tip, MinDepth(p.chain); left <= depth {
+		return fmt.Errorf("%w: %d blocks from the tip at %d, want %d for a counterparty to audit at the depth", ErrLockTooNear, left, tip, depth+1)
+	}
+	return nil
 }
 
 // Audit reads the output at from the node (gettxout, the mempool included)

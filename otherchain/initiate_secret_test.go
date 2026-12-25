@@ -60,7 +60,7 @@ func TestInitiateSendsOnlyAFundingWhoseSecretTheCallerHolds(t *testing.T) {
 		defer func() { _ = recover() }()
 		secret := NewSecret()
 		stored = append(stored, secret)
-		_, _ = Initiate(context.Background(), n, f.p, secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime)
+		_, _ = Initiate(context.Background(), n, f.p, secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, nil)
 	}()
 	if funded == nil {
 		t.Fatal("no funding was sent")

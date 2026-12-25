@@ -24,11 +24,11 @@ func TestAuditOfALockWhoseHeightIsReached(t *testing.T) {
 			claimKey, refundKey := key(t, 1), key(t, 2)
 			depth := otherchain.MinDepth(chain)
 			const amount = 10_000_000_000
-			if _, err := otherchain.Initiate(ctx, r.rpc, r.p, otherchain.NewSecret(), claimKey.KeyHash(), refundKey.KeyHash(), amount, uint32(r.height()+depth)); !errors.Is(err, otherchain.ErrLockTooNear) {
+			if _, err := otherchain.Initiate(ctx, r.rpc, r.p, otherchain.NewSecret(), claimKey.KeyHash(), refundKey.KeyHash(), amount, uint32(r.height()+depth), nil); !errors.Is(err, otherchain.ErrLockTooNear) {
 				t.Fatalf("initiate %d blocks before the lock height: got %v, want ErrLockTooNear", depth, err)
 			}
 			lockAt := uint32(r.height() + depth + 1)
-			lock, err := otherchain.Initiate(ctx, r.rpc, r.p, otherchain.NewSecret(), claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt)
+			lock, err := otherchain.Initiate(ctx, r.rpc, r.p, otherchain.NewSecret(), claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt, nil)
 			if err != nil {
 				t.Fatalf("initiate: %v", err)
 			}
