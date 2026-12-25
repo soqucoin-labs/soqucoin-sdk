@@ -32,6 +32,11 @@
 // secret is shown, if it is ever shown, and React is the participant's own
 // time to notice it and broadcast.
 //
+// Check is the safety rule. Room is the rule that the swap can complete at
+// all: the participant's lock height far enough from its tip for both locks
+// to gain their depth. Plan returns the smallest pair of lock heights that
+// passes both, and Hold the least time ahead to plan it for.
+//
 // Every factor has a floor in this package. A depth or an inclusion of zero
 // selects the floor, and less than the floor is refused. The rates and React
 // are not settable.
@@ -132,7 +137,8 @@ type Lock struct {
 	Tip int64
 	// ReadAt is when Tip was read. Check reads it on the initiator's lock
 	// only; a participant's tip read earlier only makes the check stricter.
-	// Pass the value time.Now returned, unaltered: a time stored and read
+	// Room reads it on the participant's lock, where an older tip leaves
+	// fewer blocks than it shows, and Plan on both. Pass the value time.Now returned, unaltered: a time stored and read
 	// back, or passed through UTC or Round, loses its monotonic reading, and
 	// a wall clock set back then shortens the elapsed time.
 	ReadAt time.Time
@@ -142,6 +148,10 @@ type Lock struct {
 	// the initiator's lock only. Zero selects the chain's floor, 30 on
 	// Soqucoin, where terms with a zero depth wait htlc.MinDepth, 288 with no
 	// lines: resolve the terms' depth before you pass it.
+	//
+	// Room and Plan read it on the participant's lock as well: the
+	// confirmations the initiator waits for on that lock before it claims,
+	// and that its claim is to lie below the lock height.
 	Depth int64
 	// Inclusion is the blocks allowed for a spend to get into a block on
 	// the lock's chain: on the initiator's lock, the inclusion the

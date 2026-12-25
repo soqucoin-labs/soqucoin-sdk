@@ -5907,6 +5907,123 @@
       "why": "Redeem would accept an inclusion the pair check refuses, so the claim deadline would count fewer blocks than the pair."
     },
     {
+      "id": "lockpair-room-boundary",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanGivesTheTwelvePairsAtTheFloors",
+      "find": "left < p.need {",
+      "replace": "left+1 < p.need {",
+      "why": "A participant's lock one block short of the room the swap needs passes: the initiator funds a swap whose claim cannot be in time, and its coin is locked until its height for nothing."
+    },
+    {
+      "id": "lockpair-room-rounds-up",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanGivesTheTwelvePairsAtTheFloors",
+      "find": "(wait*p.rr.fast.num+den-1)/den",
+      "replace": "(wait*p.rr.fast.num)/den",
+      "why": "A part of a block of the participant's chain is dropped, so the planned height is a block short of the rule."
+    },
+    {
+      "id": "lockpair-room-counts-depth-and-inclusion-twice",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanGivesTheTwelvePairsAtTheFloors",
+      "find": "+ 2*(p.depthR+p.inclR)",
+      "replace": "+ 1*(p.depthR+p.inclR)",
+      "why": "The room holds the participant's lock gaining its depth and nothing for the initiator's claim to lie that depth below the lock height."
+    },
+    {
+      "id": "lockpair-room-counts-time-since-the-read",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanCountsTheTimeSinceEachTipWasRead",
+      "find": "+seconds(now.Sub(participant.ReadAt)))*p.ri.slow.den",
+      "replace": "+0*seconds(now.Sub(participant.ReadAt)))*p.ri.slow.den",
+      "why": "A tip of the participant's chain read minutes earlier counts as read now, while the chain has moved toward the lock height."
+    },
+    {
+      "id": "lockpair-room-refuses-a-read-time-after-now",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAndRoomRefuseWhatTheyCannotRead",
+      "find": "if participant.ReadAt.IsZero() || participant.ReadAt.After(now) {",
+      "replace": "if participant.ReadAt.IsZero() {",
+      "why": "A read time after now gives a negative elapsed time, which takes blocks off the room the swap needs."
+    },
+    {
+      "id": "lockpair-room-holds-the-participants-depth-to-its-floor",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAndRoomRefuseWhatTheyCannotRead",
+      "find": "figure(\"the participant's depth\", participant.Depth, p.rr.depth)",
+      "replace": "figure(\"the participant's depth\", participant.Depth, 1)",
+      "why": "A depth below the chain's floor on the participant's lock plans a pair that a party at the floor refuses."
+    },
+    {
+      "id": "lockpair-plan-returns-the-smallest-initiator-height",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanReturnsTheSmallestPairThatPasses",
+      "find": "(right+per-1)/per",
+      "replace": "(right+per-1)/per + 1",
+      "why": "The initiator's coin is locked a block longer than the rule asks."
+    },
+    {
+      "id": "lockpair-plan-rounds-the-initiator-height-up",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanGivesTheTwelvePairsAtTheFloors",
+      "find": "(right+per-1)/per",
+      "replace": "right/per",
+      "why": "A part of a block of the initiator's chain is dropped: the pair is a block short of Check, and Plan has no pair to return for terms that need one."
+    },
+    {
+      "id": "lockpair-plan-counts-the-time-ahead",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAheadByHoldPassesAtEveryLaterTip",
+      "find": "+seconds(at.Sub(initiator.ReadAt)))*scale",
+      "replace": "+0*seconds(at.Sub(initiator.ReadAt)))*scale",
+      "why": "A pair planned for a later moment is the pair of the moment of the read, which fails Check one block later."
+    },
+    {
+      "id": "lockpair-plan-refuses-an-initiators-read-time-after-the-plan",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAndRoomRefuseWhatTheyCannotRead",
+      "find": "if initiator.ReadAt.IsZero() || initiator.ReadAt.After(at) {",
+      "replace": "if initiator.ReadAt.IsZero() {",
+      "why": "A read time far after the planned moment is answered with a height out of range in place of the refusal that names the read time."
+    },
+    {
+      "id": "lockpair-plan-checks-its-own-pair",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAndRoomRefuseWhatTheyCannotRead",
+      "find": "if err := Check(initiator, participant, at); err != nil {",
+      "replace": "if err := Check(initiator, participant, at); err != nil && false {",
+      "why": "Plan returns a pair for an initiator's tip Check refuses, a negative one among them."
+    },
+    {
+      "id": "lockpair-plan-refuses-a-height-a-chain-reads-as-a-time",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAtTheLimitOfHeights",
+      "find": "if initiator.LockHeight > maxHeight || participant.LockHeight > maxHeight {",
+      "replace": "if initiator.LockHeight > maxHeight+1 || participant.LockHeight > maxHeight+1 {",
+      "why": "Plan returns a lock height of 500,000,000, which every one of the four chains reads as a time: the contract packages refuse it after the terms are made."
+    },
+    {
+      "id": "lockpair-hold-counts-the-participants-block",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAheadByHoldPassesAtEveryLaterTip",
+      "find": "num := ri.spacing*ri.fast.den*rr.slow.den + rr.spacing*rr.slow.num*ri.fast.num",
+      "replace": "num := ri.spacing * ri.fast.den * rr.slow.den",
+      "why": "The hold covers one block of the initiator's chain and none of the participant's, so a pair planned that far ahead fails Check before the participant's chain makes its next block."
+    },
+    {
       "id": "otherchain-estimate-for-a-negative-rate",
       "file": "otherchain/node.go",
       "package": "./otherchain",
