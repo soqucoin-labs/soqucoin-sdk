@@ -10,9 +10,16 @@ import (
 )
 
 // ErrShort reports a participant's lock whose height is too near its chain's
-// tip for the swap to complete. It is no safety refusal: such a swap ends in
-// two refunds.
+// tip for the swap to complete. Room protects no coin; Check does. A pair
+// that passes Check and fails Room leaves too little time for the claims,
+// and a swap under it is expected to end in both refunds.
 var ErrShort = errors.New("lockpair: the participant's lock leaves too few blocks for the swap to complete")
+
+// maxHeight is the largest lock height Plan returns. From 500,000,000 on,
+// each of the four chains reads a lock time as a time, and no contract of
+// the SDK carries such a height (htlc.MaxLockHeight, and the same line in
+// package otherchain).
+const maxHeight int64 = 499_999_999
 
 // plan holds the figures Room and Plan resolve from a pair.
 type plan struct {
@@ -123,7 +130,7 @@ func Room(initiator, participant Lock, now time.Time) error {
 // follows the amount: pass what htlc.MinDepth resolves.
 //
 // Plan refuses with ErrPair what it cannot read, and a pair with a height of
-// 2^32 or more.
+// 500,000,000 or more, which a chain reads as a time and no contract carries.
 func Plan(initiator, participant Lock, at time.Time) (initiatorHeight, participantHeight int64, err error) {
 	initiator.LockHeight, participant.LockHeight = 0, 0
 	p, err := resolve(initiator, participant, at)
@@ -144,11 +151,14 @@ func Plan(initiator, participant Lock, at time.Time) (initiatorHeight, participa
 	initiator.LockHeight = initiator.Tip + p.depthI + p.inclI + (right+per-1)/per
 
 	// No pair leaves Plan that Check refuses. Check also refuses an
-	// initiator's tip out of range, whatever the sum above came to, and
-	// holds both heights below 2^32. The participant's height is the least
-	// Room passes by the line that set it.
+	// initiator's tip out of range, whatever the sum above came to. The
+	// participant's height is the least Room passes by the line that set it.
 	if err := Check(initiator, participant, at); err != nil {
 		return 0, 0, err
+	}
+	if initiator.LockHeight > maxHeight || participant.LockHeight > maxHeight {
+		return 0, 0, fmt.Errorf("%w: the plan's lock heights %d and %d, want %d or less, which a chain still reads as a height",
+			ErrPair, initiator.LockHeight, participant.LockHeight, maxHeight)
 	}
 	return initiator.LockHeight, participant.LockHeight, nil
 }

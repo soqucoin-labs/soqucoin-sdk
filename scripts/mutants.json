@@ -6000,10 +6000,19 @@
       "id": "lockpair-plan-checks-its-own-pair",
       "file": "lockpair/plan.go",
       "package": "./lockpair",
-      "test": "TestPlanAtTheLimitOfHeights",
+      "test": "TestPlanAndRoomRefuseWhatTheyCannotRead",
       "find": "if err := Check(initiator, participant, at); err != nil {",
       "replace": "if err := Check(initiator, participant, at); err != nil && false {",
-      "why": "Plan returns a lock height of 2^32 or more, which Check refuses and no contract can carry."
+      "why": "Plan returns a pair for an initiator's tip Check refuses, a negative one among them."
+    },
+    {
+      "id": "lockpair-plan-refuses-a-height-a-chain-reads-as-a-time",
+      "file": "lockpair/plan.go",
+      "package": "./lockpair",
+      "test": "TestPlanAtTheLimitOfHeights",
+      "find": "if initiator.LockHeight > maxHeight || participant.LockHeight > maxHeight {",
+      "replace": "if initiator.LockHeight > maxHeight+1 || participant.LockHeight > maxHeight+1 {",
+      "why": "Plan returns a lock height of 500,000,000, which every one of the four chains reads as a time: the contract packages refuse it after the terms are made."
     },
     {
       "id": "lockpair-hold-counts-the-participants-block",

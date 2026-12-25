@@ -338,27 +338,33 @@ func TestPlanAndRoomRefuseWhatTheyCannotRead(t *testing.T) {
 	}
 }
 
-// A plan that puts either height at 2^32 is refused, and the same plan one
-// block lower is returned: no sum wraps and no height leaves Plan that Check
-// refuses. Soqucoin at 288 then Litecoin plans 320 and 2,222 blocks ahead.
+// A plan with either height at 500,000,000 is refused, and the same plan one
+// block lower is returned: from that height on a chain reads a lock time as
+// a time, and no contract carries it. No sum wraps on the way. Soqucoin at
+// 288 then Litecoin plans 320 and 2,222 blocks ahead.
 func TestPlanAtTheLimitOfHeights(t *testing.T) {
+	const asHeight = "which a chain still reads as a height"
 	i, r := side(Soqucoin, 288, 0), side(Litecoin, 0, 0)
-	i.Tip, r.Tip = limit-1-2_222, limit-1-320
+	i.Tip, r.Tip = maxHeight-2_222, maxHeight-320
 	hi, hr, err := Plan(i, r, now)
-	if err != nil || hi != limit-1 || hr != limit-1 {
-		t.Fatalf("both heights at 2^32 - 1: got %d, %d, %v", hi, hr, err)
+	if err != nil || hi != 499_999_999 || hr != 499_999_999 {
+		t.Fatalf("both heights at 499,999,999: got %d, %d, %v", hi, hr, err)
 	}
 	i.Tip++
-	if _, _, err := Plan(i, r, now); !errors.Is(err, ErrPair) || !strings.Contains(err.Error(), "the initiator's lock height") {
-		t.Errorf("the initiator's height at 2^32: got %v, want ErrPair", err)
+	if _, _, err := Plan(i, r, now); !errors.Is(err, ErrPair) || !strings.Contains(err.Error(), asHeight) {
+		t.Errorf("the initiator's height at 500,000,000: got %v, want ErrPair", err)
 	}
 	i.Tip--
 	r.Tip++
-	if _, _, err := Plan(i, r, now); !errors.Is(err, ErrPair) || !strings.Contains(err.Error(), "the participant's lock height") {
-		t.Errorf("the participant's height at 2^32: got %v, want ErrPair", err)
+	if _, _, err := Plan(i, r, now); !errors.Is(err, ErrPair) || !strings.Contains(err.Error(), asHeight) {
+		t.Errorf("the participant's height at 500,000,000: got %v, want ErrPair", err)
 	}
-	// The largest figures the bounds let through wrap nothing: the plan is
-	// far past 2^32 and is refused as such.
+	// Tips at the top of the range Check reads, and the largest figures the
+	// bounds let through: nothing wraps, and each plan is refused.
+	i.Tip, r.Tip = limit-1, limit-1
+	if _, _, err := Plan(i, r, now); !errors.Is(err, ErrPair) || !strings.Contains(err.Error(), "is out of range") {
+		t.Errorf("tips of 2^32 - 1: got %v, want ErrPair for a height out of range", err)
+	}
 	big := Lock{Chain: Bitcoin, Tip: limit - 1, ReadAt: time.Unix(0, 0), Depth: limit - 1, Inclusion: limit - 1}
 	if _, _, err := Plan(big, big, now); !errors.Is(err, ErrPair) || !strings.Contains(err.Error(), "is out of range") {
 		t.Errorf("the largest figures: got %v, want ErrPair for a height out of range", err)

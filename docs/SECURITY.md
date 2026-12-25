@@ -640,7 +640,7 @@ An example. An initiator's SOQ lock leaves 400 blocks once your 288 confirmation
 
 ### Plan the two lock heights
 
-`lockpair.Plan` plans both lock heights from two tips. It gives the smallest pair that passes. Pass each lock with its chain, tip and read time. Add its depth and its inclusion. Pass the moment the pair must still pass. You get the initiator's height first, then the participant's. `Plan` reads no node. It signs nothing.
+`lockpair.Plan` plans both lock heights from two tips. It gives the smallest pair that passes. Pass each lock with its chain, tip and read time. Add its depth and its inclusion. Pass the moment the pair must still pass. You get the initiator's height first, then the participant's. `Plan` reads no node. It signs nothing. It refuses a pair with a height of 500,000,000 or more. A chain reads such a lock time as a time.
 
 A second rule sets the participant's height. `lockpair.Room` checks it:
 
@@ -651,7 +651,7 @@ T_R - tip_R >= ceil(((depth_I + incl_I) * spacing_I * slow_I + 2 hours + elapsed
 
 Chain R makes blocks before the initiator can claim. The initiator's lock gains its depth in that time. Each party reacts once. The term in `ceil` counts those blocks. `elapsed` is the time since the participant's tip was read. The last term is the participant's lock gaining its depth. The same number of blocks comes again before its height. The initiator's claim needs those.
 
-A pair that fails `Room` loses no coin. Both locks run out. Both parties refund. The error is `lockpair.ErrShort`. Run `Room` when you read terms. Run it before you fund first. Don't run it when you fund second. The initiator's lock has its depth by then. `Check` is your rule there.
+`Room` protects no coin. `Check` does that. A pair can pass `Check` and fail `Room`. The claims then have too little time. Expect both locks to run out and both parties to refund. The error is `lockpair.ErrShort`. Run `Room` when you read terms. Run it before you fund first. Don't run it when you fund second. The initiator's lock has its depth by then. `Check` is your rule there.
 
 A pair planned for the moment of the read has no slack. The initiator's chain makes one block. `Check` then refuses the pair. Plan for a later moment. `lockpair.Hold` gives the least time ahead. It is one block of each chain. The initiator's chain counts at its fast rate. The participant's counts at its slow rate. That is 940 seconds for a SOQ lock against Bitcoin. Against Litecoin it is 265. A pair planned that far ahead still passes `Check` at later tips. That holds up to the participant's lock height. Both chains have to stay inside the rates of the table. Add the time you give the other party to answer.
 
