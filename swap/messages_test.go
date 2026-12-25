@@ -425,6 +425,28 @@ func TestInvalidStructsAreRefused(t *testing.T) {
 	if _, err := r.Encode(); !errors.Is(err, ErrMessage) {
 		t.Errorf("a request with no answer_by is written: %v", err)
 	}
+	// The terms check reads no time, so only the request's own range
+	// refuses this one.
+	if err := CheckTerms(sampleOffer(), r, sampleTerms()); !errors.Is(err, ErrMessage) {
+		t.Errorf("a request with no answer_by passes CheckTerms: %v", err)
+	}
+	// An offer that ends in the last second of the range, read in that
+	// second: a request one second past the range is inside every time
+	// check, so only its own range refuses it.
+	last := sampleOffer()
+	last.Expires = maxTime
+	id, err := last.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = Request{OfferID: id, ClaimKeyHash: fill(0x10, 32), RefundKeyHash: fill(0xa0, 20), AnswerBy: maxTime}
+	if err := CheckRequest(last, r, time.Unix(maxTime, 0)); err != nil {
+		t.Errorf("a request at the end of the range does not pass, so the refusal below shows nothing: %v", err)
+	}
+	r.AnswerBy = maxTime + 1
+	if err := CheckRequest(last, r, time.Unix(maxTime, 0)); !errors.Is(err, ErrMessage) {
+		t.Errorf("a request with an answer_by past the range passes CheckRequest: %v", err)
+	}
 }
 
 // TestMessageTooLong: a parser reads no more than MaxMessageBytes.

@@ -7030,6 +7030,24 @@
       "find": "\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
       "replace": "\tif id != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
       "why": "Terms for a request that names another offer would be accepted against this one."
+    },
+    {
+      "id": "swap-request-ranges-before-the-request-check",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestInvalidStructsAreRefused",
+      "find": "\tif err := r.check(); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif g, w",
+      "replace": "\tif err := error(nil); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif g, w",
+      "why": "A request built in Go with an answer_by past the range would pass the maker's check though no parser accepts it."
+    },
+    {
+      "id": "swap-request-ranges-before-the-terms-check",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestInvalidStructsAreRefused",
+      "find": "\tif err := r.check(); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
+      "replace": "\tif err := error(nil); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
+      "why": "The terms check reads no time, so a request with no answer_by would pass it though no parser accepts it."
     }
   ]
 }

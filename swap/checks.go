@@ -39,6 +39,9 @@ func CheckRequest(o Offer, r Request, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if err := r.check(); err != nil {
+		return err
+	}
 	if r.OfferID != id {
 		return refuse("the request answers offer %s, this is %s", r.OfferID, id)
 	}
@@ -73,6 +76,11 @@ func CheckTerms(o Offer, r Request, t Terms) error {
 	}
 	id, err := o.ID()
 	if err != nil {
+		return err
+	}
+	// The request is held to its own ranges here too: this check reads no
+	// time, so nothing else would refuse an answer_by out of range.
+	if err := r.check(); err != nil {
 		return err
 	}
 	if r.OfferID != id {
