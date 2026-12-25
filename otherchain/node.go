@@ -125,8 +125,7 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 //
 // record, when set, receives the funding's outpoint and its signed bytes
 // before anything is sent. Store both: after a stop they are how the funding
-// is found on a node and sent again. An error from record stops the
-// broadcast (ErrRecord).
+// is found on a node. An error from record stops the broadcast (ErrRecord).
 //
 // The node's wallet and the record are not bounded in time, so the node is
 // read a second time once record has returned, just before the broadcast.
@@ -135,8 +134,8 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 // (ErrTipMoved), a node that no longer passes the chain check, and a pair
 // that does not hold at that tip and that moment (lockpair.ErrPair). Nothing
 // was sent and the Lock returned is empty. The bytes the record holds are
-// then a signed funding that was not sent: make the same checks before a
-// later send of them.
+// then a signed funding that was not sent. Make the same checks before any
+// later send of recorded bytes, also after a broadcast that failed.
 //
 // The returned Lock names the funding's identifier, computed before it is
 // sent, and the tip of the second read. When sendrawtransaction fails the
