@@ -5826,6 +5826,51 @@
       "why": "A wallet that signs slower than the pair's margin is followed by the broadcast of a funding whose lock no longer ends early enough."
     },
     {
+      "id": "otherchain-fund-no-margin-at-the-second-read",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestFundingsRefuseATipThatMovedWhileTheWalletSigned",
+      "find": "\tif err := lockMargin(p, lockHeight, again.height); err != nil {",
+      "replace": "\tif err := lockMargin(p, lockHeight, tip.height); err != nil {",
+      "why": "A block that arrives while the wallet signs is followed by the broadcast of a funding that reaches its depth at the lock height; no audit passes it, in either role."
+    },
+    {
+      "id": "otherchain-fund-takes-an-older-second-tip",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestFundingsRefuseASecondReadTheyCannotUse",
+      "find": "\tif again.height < tip.height {",
+      "replace": "\tif again.height < 0 {",
+      "why": "A node that answers the second read with a lower tip has the margin checked against a height the chain has passed."
+    },
+    {
+      "id": "otherchain-participate-pair-at-the-first-tip",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestParticipateChecksThePairAtTheSecondTip",
+      "find": "\t\town.Tip = again.height\n",
+      "replace": "\t\town.Tip = tip.height\n",
+      "why": "The second check of the pair is made with a tip the chain has passed, and refuses a pair that holds."
+    },
+    {
+      "id": "otherchain-fund-sends-what-the-record-refused",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestFundingsSendNothingTheRecordDidNotTake",
+      "find": "\t\tif err := record(at, signed.Hex); err != nil {",
+      "replace": "\t\tif err := record(at, signed.Hex); err != nil && false {",
+      "why": "A funding whose record failed is sent, and after a stop the caller has no outpoint to look for."
+    },
+    {
+      "id": "otherchain-fund-lock-names-the-first-tip",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestFundingsRefuseATipThatMovedWhileTheWalletSigned",
+      "find": "Value: amount, Tip: again.height}",
+      "replace": "Value: amount, Tip: tip.height}",
+      "why": "The Lock names a tip the chain has passed, and a caller that plans with it counts a block that is gone."
+    },
+    {
       "id": "soq-htlc-refused-pair-is-not-sent-again",
       "file": "cmd/soq-htlc/main.go",
       "package": "./cmd/soq-htlc",

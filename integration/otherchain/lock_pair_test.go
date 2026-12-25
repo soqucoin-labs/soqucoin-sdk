@@ -37,14 +37,14 @@ func TestParticipateRefusesALockThatEndsAfterTheInitiators(t *testing.T) {
 				return lockpair.Lock{Chain: lockpair.Soqucoin, LockHeight: 131_000 + left, Tip: 131_000, ReadAt: time.Now(), Depth: 288, Inclusion: 30}
 			}
 			lockAt := uint32(r.height() + 200)
-			if _, err := otherchain.Participate(ctx, r.rpc, r.p, hash, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt, soq(400)); !errors.Is(err, lockpair.ErrPair) {
+			if _, err := otherchain.Participate(ctx, r.rpc, r.p, hash, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt, soq(400), nil); !errors.Is(err, lockpair.ErrPair) {
 				t.Fatalf("participate against a SOQ lock 400 blocks ahead: got %v, want lockpair.ErrPair", err)
 			}
 			var pool []string
 			if err := json.Unmarshal(r.call("getrawmempool"), &pool); err != nil || len(pool) != 0 {
 				t.Fatalf("the mempool holds %v (%v) after the refusal, want nothing", pool, err)
 			}
-			if _, err := otherchain.Participate(ctx, r.rpc, r.p, hash, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt, soq(5_000)); err != nil {
+			if _, err := otherchain.Participate(ctx, r.rpc, r.p, hash, claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt, soq(5_000), nil); err != nil {
 				t.Fatalf("participate against a SOQ lock 5,000 blocks ahead: %v", err)
 			}
 		})

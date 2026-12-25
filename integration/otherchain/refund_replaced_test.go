@@ -28,7 +28,7 @@ func TestASecondRefundReplacesTheFirst(t *testing.T) {
 			depth := otherchain.MinDepth(chain)
 			const amount = 10_000_000_000
 			lockAt := uint32(r.height() + depth + 1)
-			lock, err := otherchain.Initiate(ctx, r.rpc, r.p, otherchain.NewSecret(), claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt)
+			lock, err := otherchain.Initiate(ctx, r.rpc, r.p, otherchain.NewSecret(), claimKey.KeyHash(), refundKey.KeyHash(), amount, lockAt, nil)
 			if err != nil {
 				t.Fatalf("initiate: %v", err)
 			}

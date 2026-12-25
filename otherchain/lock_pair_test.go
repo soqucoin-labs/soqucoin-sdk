@@ -33,7 +33,7 @@ func TestParticipateRefusesALockThatEndsAfterTheInitiators(t *testing.T) {
 		f := newFixture(t, chain) // lock height 1,500
 		c := f.lock.Contract
 		n := walletAt(t, f, int64(c.LockTime)-200)
-		_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, soqInitiator(400, time.Now()))
+		_, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, soqInitiator(400, time.Now()), nil)
 		if !errors.Is(err, lockpair.ErrPair) || strings.Join(n.calls, " ") != "getblockchaininfo getblockhash" {
 			t.Errorf("%s: got %v after %v, want lockpair.ErrPair after the chain check alone", chain, err, n.calls)
 		}
@@ -50,12 +50,12 @@ func TestParticipateFundsAPairWithTheMargin(t *testing.T) {
 		// Participant: (200 + 3) * 600 * 1.5 + 3,600 = 186,300 s on Bitcoin,
 		// the most of the three; SOQ: (5,000 - 318) * 40 = 187,280 s.
 		n := walletAt(t, f, int64(c.LockTime)-200)
-		if _, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, soqInitiator(5_000, time.Now())); err != nil || !called(n, "sendrawtransaction") {
+		if _, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, soqInitiator(5_000, time.Now()), nil); err != nil || !called(n, "sendrawtransaction") {
 			t.Errorf("%s: got %v after %v, want the funding sent", chain, err, n.calls)
 		}
 		n = walletAt(t, f, int64(c.LockTime)-200)
 		stale := soqInitiator(5_000, time.Now().Add(-52*time.Hour))
-		if _, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, stale); !errors.Is(err, lockpair.ErrPair) || called(n, "createrawtransaction") {
+		if _, err := Participate(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, stale, nil); !errors.Is(err, lockpair.ErrPair) || called(n, "createrawtransaction") {
 			t.Errorf("%s, the SOQ tip read 52 hours ago: got %v after %v, want lockpair.ErrPair before the funding is built", chain, err, n.calls)
 		}
 	}
@@ -105,7 +105,7 @@ func TestParticipateChecksThePairAgainAfterTheWalletSigned(t *testing.T) {
 	}
 	// SOQ 5,000 blocks against Bitcoin 200 leaves 980 seconds (see above).
 	initiator := soqInitiator(5_000, time.Now().Add(-978*time.Second))
-	_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, initiator)
+	_, err := Participate(context.Background(), n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, initiator, nil)
 	if !errors.Is(err, lockpair.ErrPair) || !called(n, "signrawtransactionwithwallet") || called(n, "sendrawtransaction") {
 		t.Errorf("got %v after %v, want lockpair.ErrPair after the wallet signed and nothing sent", err, n.calls)
 	}
