@@ -6859,6 +6859,204 @@
       "find": "\t\treturn fmt.Errorf(\"%w\\ntransaction %s is in %s: run refund -waiting",
       "replace": "\t\treturn recorded(err, t, path)\n\t\treturn fmt.Errorf(\"%w\\ntransaction %s is in %s: run refund -waiting",
       "why": "A refund whose outcome is unknown is followed by one that pays more. Telling the payer to build no second one stops the refunds a peer has not seen."
+    },
+    {
+      "id": "swap-parse-compares-the-bytes",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestOneMessageTwoWays",
+      "find": "\tif !bytes.Equal(b, canonical) {",
+      "replace": "\tif !bytes.Equal(b, b) {",
+      "why": "A parser accepts bytes only when they are the encoder's. Without the comparison a duplicate key, a space, an escape and an unknown field all pass, and two readers hold two messages."
+    },
+    {
+      "id": "swap-lock-time-below-500-million",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestLockTimeIsAHeight",
+      "find": "l.LockHeight > int64(htlc.MaxLockHeight) {",
+      "replace": "l.LockHeight > 1<<40 {",
+      "why": "From 500,000,000 a node reads a lock time as a time, and a refund locked to a past time is valid at once."
+    },
+    {
+      "id": "swap-refund-key-hash-length",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestKeyHashLength",
+      "find": "len(l.ClaimKeyHash) != n || len(l.RefundKeyHash) != n {",
+      "replace": "len(l.ClaimKeyHash) != n {",
+      "why": "A refund key hash of the wrong length for its chain makes a contract its funder cannot take back."
+    },
+    {
+      "id": "swap-main-network-with-main-only",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestNetworkPair",
+      "find": "\tif (an == mainnet) != (bn == mainnet) {",
+      "replace": "\tif false {",
+      "why": "A taker would pay main-network coin for a lock on a test network."
+    },
+    {
+      "id": "swap-two-chains",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestNetworkPair",
+      "find": "\tif a.Chain == b.Chain {",
+      "replace": "\tif false {",
+      "why": "Two locks on one chain are no swap between chains."
+    },
+    {
+      "id": "swap-genesis-hash-of-its-chain",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestNetworkPair",
+      "find": "\tname, ok := networks[chain][genesis]\n",
+      "replace": "\tname, ok := networks[chain][genesis]\n\tfor _, byHash := range networks {\n\t\tif n, found := byHash[genesis]; found && !ok {\n\t\t\tname, ok = n, true\n\t\t}\n\t}\n",
+      "why": "A chain named with another chain's genesis hash would pass, and the name a wallet shows would not be the network a node is on."
+    },
+    {
+      "id": "swap-boards-in-order",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestVectorsRefused",
+      "find": "\t\tif i > 0 && o.Boards[i-1] >= h {",
+      "replace": "\t\tif false {",
+      "why": "Boards in any order give one offer two byte forms and two identifiers."
+    },
+    {
+      "id": "swap-answer-time-ceiling",
+      "file": "swap/messages.go",
+      "package": "./swap",
+      "test": "TestVectorsRefused",
+      "find": "o.AnswerSeconds > MaxAnswerSeconds {",
+      "replace": "o.AnswerSeconds > maxTime {",
+      "why": "An offer's answer time is 3,600 seconds at most in every implementation, or one refuses what another accepts."
+    },
+    {
+      "id": "swap-request-key-lengths-of-the-offer",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "len(r.ClaimKeyHash) != g || len(r.RefundKeyHash) != w {",
+      "replace": "len(r.ClaimKeyHash) != g {",
+      "why": "A request names no chain. Without the offer's chains a maker draws a secret for a key hash no contract of that chain holds."
+    },
+    {
+      "id": "swap-request-not-far-ahead",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif r.AnswerBy > at+o.AnswerSeconds+int64(ClockTolerance/time.Second) {",
+      "replace": "\tif false {",
+      "why": "With no ceiling a taker names a wait of years and leaves, and a maker locks for nobody."
+    },
+    {
+      "id": "swap-request-wait-over",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif at > r.AnswerBy {",
+      "replace": "\tif false {",
+      "why": "A maker does not lock for a taker whose wait has ended."
+    },
+    {
+      "id": "swap-request-of-this-offer",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif g, w",
+      "replace": "\tif id != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif g, w",
+      "why": "A request for another offer would be answered with this offer's coins."
+    },
+    {
+      "id": "swap-terms-give-what-the-offer-gives",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif t.Initiator.Side != o.Gives {",
+      "replace": "\tif false {",
+      "why": "The taker would accept terms whose first lock holds less than the offer gives."
+    },
+    {
+      "id": "swap-terms-want-what-the-offer-wants",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif t.Responder.Side != o.Wants {",
+      "replace": "\tif false {",
+      "why": "The taker would lock on a network or for an amount the offer did not name."
+    },
+    {
+      "id": "swap-terms-claim-key-of-the-request",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif !bytes.Equal(t.Initiator.ClaimKeyHash, r.ClaimKeyHash) {",
+      "replace": "\tif false {",
+      "why": "The maker's lock would pay a key the taker does not hold."
+    },
+    {
+      "id": "swap-terms-refund-key-of-the-request",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif !bytes.Equal(t.Responder.RefundKeyHash, r.RefundKeyHash) {",
+      "replace": "\tif false {",
+      "why": "The taker's lock would pay back a key the taker does not hold."
+    },
+    {
+      "id": "swap-offer-names-the-board",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif !slices.Contains(o.Boards, board) {",
+      "replace": "\tif !slices.Contains(o.Boards, o.Boards[0]) {",
+      "why": "An offer copied to a board its maker did not post to would be shown as the maker's."
+    },
+    {
+      "id": "swap-offer-ended",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif now.Unix() > o.Expires {",
+      "replace": "\tif false {",
+      "why": "A taker would answer an offer that has ended."
+    },
+    {
+      "id": "swap-terms-of-this-offer",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
+      "replace": "\tif id != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
+      "why": "Terms for a request that names another offer would be accepted against this one."
+    },
+    {
+      "id": "swap-request-ranges-before-the-request-check",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestInvalidStructsAreRefused",
+      "find": "\tif err := r.check(); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif g, w",
+      "replace": "\tif err := error(nil); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif g, w",
+      "why": "A request built in Go with an answer_by past the range would pass the maker's check though no parser accepts it."
+    },
+    {
+      "id": "swap-request-ranges-before-the-terms-check",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestInvalidStructsAreRefused",
+      "find": "\tif err := r.check(); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
+      "replace": "\tif err := error(nil); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
+      "why": "The terms check reads no time, so a request with no answer_by would pass it though no parser accepts it."
+    },
+    {
+      "id": "swap-request-after-the-offer-ended",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif at > o.Expires {",
+      "replace": "\tif at > maxTime {",
+      "why": "A maker would lock for a request that reaches it after its offer ended, while the taker still waits."
     }
   ]
 }
