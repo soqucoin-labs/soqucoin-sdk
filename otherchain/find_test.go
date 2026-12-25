@@ -23,6 +23,10 @@ type fakeChain struct {
 	prev  map[int64]string
 	moved map[int64]string
 	asked map[int64]int
+	// lost names, by height, a block the node no longer has once it was
+	// asked for that many times; count answers getblockcount.
+	lost  map[int64]int
+	count int64
 }
 
 // newChain returns a synchronised regtest node of the fixture's chain whose
@@ -45,11 +49,15 @@ func newChain(t *testing.T, f fixture, blocks map[int64][]map[string]interface{}
 			return nil, fmt.Errorf("fake node: no block at %d", h)
 		}
 		c.asked[h]++
+		if times, ok := c.lost[h]; ok && c.asked[h] > times {
+			return nil, errors.New("Block height out of range")
+		}
 		if hash, ok := c.moved[h]; ok && c.asked[h] > 1 {
 			return hash, nil
 		}
 		return fmt.Sprintf("hash-%d", h), nil
 	}
+	c.answers["getblockcount"] = func([]interface{}) (interface{}, error) { return c.count, nil }
 	c.answers["getblock"] = func(p []interface{}) (interface{}, error) {
 		var h int64
 		if _, err := fmt.Sscanf(p[0].(string), "hash-%d", &h); err != nil {
@@ -218,6 +226,25 @@ func TestFindLockAnswersForOneChainAtOneTip(t *testing.T) {
 	c.moved = map[int64]string{3: "hash-of-another-3"}
 	if lock, others, err := find(c, 1); !errors.Is(err, ErrTipMoved) || lock != (Found{}) || others != nil {
 		t.Errorf("the last block is no longer at its height: got %+v, %+v and %v; want ErrTipMoved", lock, others, err)
+	}
+
+	// A tip that fell below a height of the read is a chain being
+	// reorganised: for the last block asked for again, and for a block of
+	// the range. With the tip still at the height the node's error stands.
+	c = chain()
+	c.lost, c.count = map[int64]int{3: 1}, 3
+	if _, _, err := find(c, 1); err == nil || errors.Is(err, ErrTipMoved) || errors.Is(err, ErrNoLock) {
+		t.Errorf("the node fails on the last height and its tip has not moved: got %v, want the node's error", err)
+	}
+	c = chain()
+	c.lost, c.count = map[int64]int{3: 1}, 2
+	if lock, others, err := find(c, 1); !errors.Is(err, ErrTipMoved) || lock != (Found{}) || others != nil {
+		t.Errorf("the tip fell below the last block read: got %+v, %+v and %v; want ErrTipMoved", lock, others, err)
+	}
+	c = chain()
+	c.lost, c.count = map[int64]int{2: 0}, 1
+	if _, _, err := find(c, 1); !errors.Is(err, ErrTipMoved) {
+		t.Errorf("the tip fell below a block of the range: got %v, want ErrTipMoved", err)
 	}
 
 	behind := regtestAt(f, 3)

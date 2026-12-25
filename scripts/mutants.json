@@ -7336,6 +7336,33 @@
       "find": "\tfor height := max(from, 1); height <= tip.height; height++ {",
       "replace": "\tfor height := max(from, 0); height <= tip.height; height++ {",
       "why": "A start computed as a tip less a depth is below zero on a short chain, and a node does not give the transaction of its genesis block. The read would fail where a lock exists."
+    },
+    {
+      "id": "htlc-find-lock-takes-another-coins-node",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\tif genesis != network.GenesisHash {",
+      "replace": "\tif genesis == \"\" {",
+      "why": "A node of another coin reports the same chain name. Its blocks hold outputs with the same script bytes that are no Soqucoin, and a lock found there is no lock."
+    },
+    {
+      "id": "htlc-find-lock-a-fallen-tip-reads-as-the-nodes-error",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "infoErr == nil && info.Blocks < height {",
+      "replace": "infoErr == nil && info.Blocks < 0 {",
+      "why": "While a node reorganises its tip is below the blocks it had. The node's refusal of the height is then a chain that moved, which a caller asks again, and no permanent error."
+    },
+    {
+      "id": "otherchain-find-lock-a-fallen-tip-reads-as-the-nodes-error",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "count < height {",
+      "replace": "count < 0 {",
+      "why": "While a node reorganises its tip is below the blocks it had. The node's refusal of the height is then a chain that moved, which a caller asks again, and no permanent error."
     }
   ]
 }

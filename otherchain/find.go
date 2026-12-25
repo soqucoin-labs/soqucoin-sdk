@@ -60,12 +60,13 @@ func transaction(ctx context.Context, n Node, id string) (*printed, error) {
 //
 // Each block must name the block read before it, and the last block read
 // must still be at its height once all are read; otherwise the chain was
-// reorganised under the read (ErrTipMoved).
+// reorganised under the read (ErrTipMoved). A tip that fell below a height
+// of the read is answered the same (hashAt).
 func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTip, visit func(height int64, hash string, place int, t *printed) error) error {
 	var below string // the hash of the block read before this one
 	for height := max(from, 1); height <= tip.height; height++ {
-		var hash string
-		if err := call(ctx, n, &hash, "getblockhash", height); err != nil {
+		hash, err := hashAt(ctx, n, height)
+		if err != nil {
 			return err
 		}
 		var block struct {
@@ -105,14 +106,31 @@ func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTi
 	if below == "" {
 		return nil
 	}
-	var still string
-	if err := call(ctx, n, &still, "getblockhash", tip.height); err != nil {
+	still, err := hashAt(ctx, n, tip.height)
+	if err != nil {
 		return err
 	}
 	if still != below {
 		return fmt.Errorf("%w: block %d was replaced while the blocks were read", ErrTipMoved, tip.height)
 	}
 	return nil
+}
+
+// hashAt returns the hash of the node's block at height, a height its tip had
+// reached when the read began. When the node gives none and its tip is now
+// below that height, the chain is being reorganised and the answer is
+// ErrTipMoved; every other error is the node's.
+func hashAt(ctx context.Context, n Node, height int64) (string, error) {
+	var hash string
+	err := call(ctx, n, &hash, "getblockhash", height)
+	if err == nil {
+		return hash, nil
+	}
+	var count int64
+	if call(ctx, n, &count, "getblockcount") == nil && count < height {
+		return "", fmt.Errorf("%w: the tip is at %d, below block %d of the read", ErrTipMoved, count, height)
+	}
+	return "", err
 }
 
 // FindLock reads the node's blocks from fromHeight to its tip for the

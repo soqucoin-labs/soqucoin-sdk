@@ -35,11 +35,16 @@ type replies struct {
 	inMempoolOnly bool
 	info          rpc.BlockchainInfo
 	infoErr       error
-	out           *rpc.TxOut
-	outErr        error
-	broadcastErr  error
-	blocks        map[int64]string
-	blockErr      error
+	// later, when set, answers GetBlockchainInfo from the second time it
+	// is asked; genesis, when set, is the hash of block 0.
+	later        *rpc.BlockchainInfo
+	infos        int
+	genesis      string
+	out          *rpc.TxOut
+	outErr       error
+	broadcastErr error
+	blocks       map[int64]string
+	blockErr     error
 	// prev names, by height, a block whose previousblockhash is not the
 	// hash of the block below it; moved names a height whose hash differs
 	// from the second time it is asked for.
@@ -109,6 +114,9 @@ func (r *replies) GetBlockchainInfo(context.Context) (*rpc.BlockchainInfo, error
 		return nil, r.infoErr
 	}
 	info := r.info
+	if r.infos++; r.later != nil && r.infos > 1 {
+		info = *r.later
+	}
 	return &info, nil
 }
 
@@ -134,6 +142,9 @@ func (r *replies) Broadcast(_ context.Context, rawTxHex, txid string) (string, e
 
 func (r *replies) GetBlockHash(_ context.Context, height int64) (string, error) {
 	r.calls++
+	if height == 0 && r.genesis != "" {
+		return r.genesis, nil
+	}
 	if _, ok := r.blocks[height]; !ok {
 		return "", fmt.Errorf("%w: no block at %d", rpc.ErrPermanent, height)
 	}
@@ -153,7 +164,7 @@ func (r *replies) GetBlockHash(_ context.Context, height int64) (string, error) 
 func (r *replies) GetBlock(_ context.Context, hash string, verbosity int) (json.RawMessage, error) {
 	r.calls++
 	var height int64
-	if _, err := fmt.Sscanf(hash, "hash-%d", &height); err != nil || verbosity != 2 {
+	if _, err := fmt.Sscanf(hash, "hash-%d", &height); (err != nil && (hash != r.genesis || hash == "")) || verbosity != 2 {
 		return nil, fmt.Errorf("%w: block %q at verbosity %d", rpc.ErrPermanent, hash, verbosity)
 	}
 	r.read = append(r.read, height)

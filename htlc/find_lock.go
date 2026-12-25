@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
 
@@ -50,11 +51,13 @@ type Found struct {
 // replaces the block changes the hash at that height.
 //
 // A node of another chain than network and one that is not synchronised are
-// refused before a block is read (rpc.ErrWrongChain, rpc.ErrNodeSyncing).
-// Each block read must name the block read before it, and the last one read
-// must still be at its height when the answer is given; otherwise the chain
-// was reorganised under the read and the answer is ErrTipMoved, which is
-// transient.
+// refused before a block is read (rpc.ErrWrongChain, rpc.ErrNodeSyncing). The
+// chain is told by its name and by its genesis block, which must be
+// network.GenesisHash: a node of another coin can report the same name. Each
+// block read must name the block read before it, and the last one read must
+// still be at its height when the answer is given; otherwise the chain was
+// reorganised under the read and the answer is ErrTipMoved, which is
+// transient. A tip that fell below a height of the read is answered the same.
 func FindLock(ctx context.Context, node Node, network types.Network, terms Terms, fromHeight int64) (lock Found, others []Found, err error) {
 	_, script, err := terms.check()
 	if err != nil {
@@ -64,11 +67,18 @@ func FindLock(ctx context.Context, node Node, network types.Network, terms Terms
 	if err != nil {
 		return Found{}, nil, err
 	}
+	genesis, err := node.GetBlockHash(ctx, 0)
+	if err != nil {
+		return Found{}, nil, err
+	}
+	if genesis != network.GenesisHash {
+		return Found{}, nil, fmt.Errorf("%w: the node's genesis block is %s, the network's is %q", rpc.ErrWrongChain, genesis, network.GenesisHash)
+	}
 	pays := hex.EncodeToString(script)
 	found := false
 	var below string // the hash of the block read before this one
 	for height := max(fromHeight, 0); height <= info.Blocks; height++ {
-		hash, err := node.GetBlockHash(ctx, height)
+		hash, err := hashAt(ctx, node, height)
 		if err != nil {
 			return Found{}, nil, err
 		}
@@ -117,7 +127,7 @@ func FindLock(ctx context.Context, node Node, network types.Network, terms Terms
 		}
 	}
 	if below != "" {
-		tip, err := node.GetBlockHash(ctx, info.Blocks)
+		tip, err := hashAt(ctx, node, info.Blocks)
 		if err != nil {
 			return Found{}, nil, err
 		}
@@ -130,4 +140,19 @@ func FindLock(ctx context.Context, node Node, network types.Network, terms Terms
 			ErrNoLock, terms.Amount, max(fromHeight, 0), info.Blocks, len(others))
 	}
 	return lock, others, nil
+}
+
+// hashAt returns the hash of the node's block at height, a height its tip had
+// reached when the read began. When the node gives none and its tip is now
+// below that height, the chain is being reorganised and the answer is
+// ErrTipMoved; every other error is the node's.
+func hashAt(ctx context.Context, node Node, height int64) (string, error) {
+	hash, err := node.GetBlockHash(ctx, height)
+	if err == nil {
+		return hash, nil
+	}
+	if info, infoErr := node.GetBlockchainInfo(ctx); infoErr == nil && info.Blocks < height {
+		return "", fmt.Errorf("%w: the tip is at %d, below block %d of the read", ErrTipMoved, info.Blocks, height)
+	}
+	return "", err
 }

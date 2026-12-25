@@ -56,7 +56,7 @@ func TestFindLockPassesOverALowerValuePlacedFirst(t *testing.T) {
 	}
 	other := append([]byte{0x51, 0x20}, b.payer.kh[:]...)
 	amount := int64(testFundedValue)
-	b.node.info.Blocks, b.node.info.Headers = 8, 8
+	b.node.info.Blocks, b.node.info.Headers, b.node.genesis = 8, 8, types.Mainnet.GenesisHash
 	b.node.blocks = map[int64]string{
 		5: paying([]any{strings.Repeat("a1", 32), script, amount - 1}, []any{strings.Repeat("a2", 32), other, amount}),
 		6: paying([]any{strings.Repeat("a3", 32), other, int64(7)}, []any{strings.Repeat("a4", 32), other, int64(9), script, amount}, []any{strings.Repeat("a5", 32), script, amount + 5}),
@@ -97,6 +97,7 @@ func TestFindLockPassesOverALowerValuePlacedFirst(t *testing.T) {
 	}
 	b.node.blocks = map[int64]string{0: paying(), 1: paying([]any{strings.Repeat("a4", 32), script, amount})}
 	b.node.info.Blocks, b.node.info.Headers, b.node.asked, b.node.read = 1, 1, nil, nil
+	b.node.prev = map[int64]string{1: types.Mainnet.GenesisHash}
 	if lock, _, err = FindLock(ctx, b.node, types.Mainnet, b.terms, -40); err != nil || lock.Output.TxID != strings.Repeat("a4", 32) || fmt.Sprint(b.node.read) != "[0 1]" {
 		t.Errorf("a negative start: got %+v and %v after blocks %v", lock, err, b.node.read)
 	}
@@ -109,10 +110,10 @@ func sameFound(a, b Found) bool {
 func TestFindLockAnswersForOneChainAtOneTip(t *testing.T) {
 	b := newBench(t)
 	script, _ := b.p.OutputScript()
-	b.node.info.Blocks, b.node.info.Headers = 8, 8
+	b.node.info.Blocks, b.node.info.Headers, b.node.genesis = 8, 8, types.Mainnet.GenesisHash
 	ctx := context.Background()
 	find := func() (Found, []Found, error) {
-		b.node.asked = nil
+		b.node.asked, b.node.infos = nil, 0
 		b.node.blocks = map[int64]string{5: paying(), 6: paying([]any{strings.Repeat("a4", 32), script, int64(testFundedValue)}), 7: paying(), 8: paying()}
 		return FindLock(ctx, b.node, types.Mainnet, b.terms, 5)
 	}
@@ -130,6 +131,29 @@ func TestFindLockAnswersForOneChainAtOneTip(t *testing.T) {
 	}
 	b.node.moved = nil
 
+	// A tip that fell below a height of the read is a chain being
+	// reorganised: for the last block asked for again, and for a block of
+	// the range. With the tip still at the height the node's error stands.
+	gone := fmt.Errorf("%w: Block height out of range", rpc.ErrPermanent)
+	b.node.againErr = gone
+	if _, _, err := find(); !errors.Is(err, gone) || errors.Is(err, ErrTipMoved) {
+		t.Errorf("the node fails on the last height and its tip has not moved: got %v, want the node's error", err)
+	}
+	lower := b.node.info
+	lower.Blocks, lower.Headers = 7, 7
+	b.node.later = &lower
+	if lock, others, err := find(); !errors.Is(err, ErrTipMoved) || !sameFound(lock, Found{}) || others != nil {
+		t.Errorf("the tip fell below the last block read: got %+v, %+v and %v; want ErrTipMoved", lock, others, err)
+	}
+	b.node.againErr = nil
+	b.node.asked, b.node.infos = nil, 0
+	b.node.blocks = map[int64]string{5: paying(), 6: paying()}
+	lower.Blocks, lower.Headers = 6, 6
+	if _, _, err := FindLock(ctx, b.node, types.Mainnet, b.terms, 5); !errors.Is(err, ErrTipMoved) {
+		t.Errorf("the tip fell below a block of the range: got %v, want ErrTipMoved", err)
+	}
+	b.node.later = nil
+
 	// A party locks its own coin on the answer, so a node that is behind
 	// and a node of another chain are refused before a block is read.
 	b.node.read = nil
@@ -143,6 +167,13 @@ func TestFindLockAnswersForOneChainAtOneTip(t *testing.T) {
 		t.Errorf("a node of another chain: got %v after blocks %v, want rpc.ErrWrongChain and none", err, b.node.read)
 	}
 	b.node.info.Chain = types.Mainnet.ChainID
+	// A node of another coin can report the same name; its genesis block
+	// is another.
+	b.node.genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+	if _, _, err := find(); !errors.Is(err, rpc.ErrWrongChain) || len(b.node.read) != 0 {
+		t.Errorf("a node with another genesis block: got %v after blocks %v, want rpc.ErrWrongChain and none", err, b.node.read)
+	}
+	b.node.genesis = types.Mainnet.GenesisHash
 
 	// A value the node prints in a form that is not its own is no value.
 	b.node.asked = nil
