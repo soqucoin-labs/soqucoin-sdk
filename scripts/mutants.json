@@ -7219,6 +7219,123 @@
       "find": "\tif at > o.Expires {",
       "replace": "\tif at > maxTime {",
       "why": "A maker would lock for a request that reaches it after its offer ended, while the taker still waits."
+    },
+    {
+      "id": "htlc-find-lock-takes-a-lower-value",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockPassesOverALowerValuePlacedFirst",
+      "find": "\t\t\t\tif !found && value >= terms.Amount {",
+      "replace": "\t\t\t\tif !found {",
+      "why": "Anyone who knows the script can pay it. An output below the amount placed before the real funding would be the lock, fail every audit, and hide the funding behind it."
+    },
+    {
+      "id": "htlc-find-lock-takes-the-last-output",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockPassesOverALowerValuePlacedFirst",
+      "find": "\t\t\t\tif !found && value >= terms.Amount {",
+      "replace": "\t\t\t\tif value >= terms.Amount {",
+      "why": "The lock is the first output of the amount in the order of the chain. Were it the last, a later output would change which outpoint both parties act on."
+    },
+    {
+      "id": "htlc-find-lock-reads-blocks-that-do-not-link",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\t\tif below != \"\" && block.Previous != below {",
+      "replace": "\t\tif below != \"\" && block.Previous == \"\" {",
+      "why": "Blocks read from two branches are no chain. An answer of no lock, or an order of outputs, taken from them is an answer about nothing."
+    },
+    {
+      "id": "htlc-find-lock-answers-after-the-tip-was-replaced",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\t\tif tip != below {",
+      "replace": "\t\tif tip == \"\" {",
+      "why": "The last block read links to nothing above it, so only asking for its height again shows that the chain read is still the node's."
+    },
+    {
+      "id": "htlc-find-lock-skips-the-chain-check",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\tinfo, err := chain(ctx, node, network)",
+      "replace": "\tinfo, err := node.GetBlockchainInfo(ctx)",
+      "why": "A party locks its own coin on the answer. A node of another chain holds another chain's outputs, and one that is behind has not read the block that holds the lock."
+    },
+    {
+      "id": "htlc-find-lock-names-an-output-with-no-identifier",
+      "file": "htlc/find_lock.go",
+      "package": "./htlc",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\t\t\t\tif err := outpointID(t.TxID); err != nil {",
+      "replace": "\t\t\t\tif err := outpointID(\"0000000000000000000000000000000000000000000000000000000000000000\"); err != nil {",
+      "why": "What FindLock returns is passed to Audit. An outpoint with no identifier is refused there with nothing to say where the output is."
+    },
+    {
+      "id": "otherchain-find-lock-takes-a-lower-value",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockPassesOverALowerValuePlacedFirst",
+      "find": "\t\t\tif !found && place > 0 && value >= amount {",
+      "replace": "\t\t\tif !found && place > 0 {",
+      "why": "Anyone who knows the script can pay it. An output below the amount placed before the real funding would be the lock, fail every audit, and hide the funding behind it."
+    },
+    {
+      "id": "otherchain-find-lock-takes-a-coinbase-output",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockPassesOverALowerValuePlacedFirst",
+      "find": "\t\t\tif !found && place > 0 && value >= amount {",
+      "replace": "\t\t\tif !found && value >= amount {",
+      "why": "Audit refuses a coinbase output whatever its depth. Were one the lock, a block producer's payment to the script would hide the funding behind it."
+    },
+    {
+      "id": "otherchain-find-lock-takes-the-last-output",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockPassesOverALowerValuePlacedFirst",
+      "find": "\t\t\tif !found && place > 0 && value >= amount {",
+      "replace": "\t\t\tif place > 0 && value >= amount {",
+      "why": "The lock is the first output of the amount in the order of the chain. Were it the last, a later output would change which outpoint both parties act on."
+    },
+    {
+      "id": "otherchain-find-lock-reads-blocks-that-do-not-link",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\t\tif below != \"\" && block.Previous != below {",
+      "replace": "\t\tif below != \"\" && block.Previous == \"\" {",
+      "why": "Blocks read from two branches are no chain. An answer of no lock, or an order of outputs, taken from them is an answer about nothing."
+    },
+    {
+      "id": "otherchain-find-lock-answers-after-the-tip-was-replaced",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\tif still != below {",
+      "replace": "\tif still == \"\" {",
+      "why": "The last block read links to nothing above it, so only asking for its height again shows that the chain read is still the node's."
+    },
+    {
+      "id": "otherchain-find-lock-skips-the-chain-check",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\ttip, err := checkNode(ctx, n, p)\n\tif err != nil {\n\t\treturn Found{}, nil, err\n\t}\n",
+      "replace": "\ttip, _ := checkNode(ctx, n, p)\n",
+      "why": "A pay-to-script-hash output is the same bytes on every chain and network. A lock found on a test network, or on a node that is behind, is no lock to fund against."
+    },
+    {
+      "id": "otherchain-find-lock-asks-for-block-zero",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\tfor height := max(from, 1); height <= tip.height; height++ {",
+      "replace": "\tfor height := max(from, 0); height <= tip.height; height++ {",
+      "why": "A start computed as a tip less a depth is below zero on a short chain, and a node does not give the transaction of its genesis block. The read would fail where a lock exists."
     }
   ]
 }

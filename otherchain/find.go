@@ -1,0 +1,193 @@
+package otherchain
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+var (
+	// ErrNoLock reports a range of blocks in which no output pays the
+	// contract with the amount or more.
+	ErrNoLock = errors.New("otherchain: no block in the range holds an output of the contract with the amount")
+)
+
+// Found is an output that pays a contract, as a block holds it: the
+// outpoint, its value in the chain's base unit, and the height and hash of
+// its block.
+type Found struct {
+	OutPoint OutPoint
+	Value    int64
+	Height   int64
+	Block    string
+}
+
+// printed is a transaction as a node prints it, in getblock at verbosity 2
+// and in the verbose getrawtransaction. The node's own decoding is read, so
+// a form of transaction ParseTx does not read is no way past the read.
+type printed struct {
+	TxID string `json:"txid"`
+	Vout []struct {
+		Value        json.Number `json:"value"`
+		ScriptPubKey struct {
+			Hex string `json:"hex"`
+		} `json:"scriptPubKey"`
+	} `json:"vout"`
+}
+
+// transaction asks the node for the transaction id in its printed form
+// (getrawtransaction, verbose) and refuses an answer that names another.
+func transaction(ctx context.Context, n Node, id string) (*printed, error) {
+	var t printed
+	if err := call(ctx, n, &t, "getrawtransaction", id, true); err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(t.TxID, id) {
+		return nil, fmt.Errorf("otherchain: the node gave %q for the transaction %s", t.TxID, id)
+	}
+	return &t, nil
+}
+
+// readBlocks reads the node's blocks from height from to tip in order and
+// passes each transaction to visit with its block's height and hash and its
+// place in the block. A from below 1 reads from block 1. Bitcoin Core and
+// Litecoin Core print a block's transactions (getblock, verbosity 2).
+// Dogecoin Core 1.14.9 prints their identifiers, so there each transaction is
+// one more call (transaction), which needs -txindex.
+//
+// Each block must name the block read before it, and the last block read
+// must still be at its height once all are read; otherwise the chain was
+// reorganised under the read (ErrTipMoved).
+func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTip, visit func(height int64, hash string, place int, t *printed) error) error {
+	var below string // the hash of the block read before this one
+	for height := max(from, 1); height <= tip.height; height++ {
+		var hash string
+		if err := call(ctx, n, &hash, "getblockhash", height); err != nil {
+			return err
+		}
+		var block struct {
+			Previous string            `json:"previousblockhash"`
+			Tx       []json.RawMessage `json:"tx"`
+		}
+		verbosity := interface{}(2)
+		if chain == Dogecoin {
+			verbosity = true
+		}
+		if err := call(ctx, n, &block, "getblock", hash, verbosity); err != nil {
+			return err
+		}
+		if below != "" && block.Previous != below {
+			return fmt.Errorf("%w: block %d does not name the block read at %d", ErrTipMoved, height, height-1)
+		}
+		below = hash
+		for place, raw := range block.Tx {
+			t := new(printed)
+			if chain == Dogecoin {
+				var id string
+				err := json.Unmarshal(raw, &id)
+				if err == nil {
+					t, err = transaction(ctx, n, id)
+				}
+				if err != nil {
+					return fmt.Errorf("otherchain: transaction %d of block %d: %w", place, height, err)
+				}
+			} else if err := json.Unmarshal(raw, t); err != nil {
+				return fmt.Errorf("otherchain: transaction %d of block %d: %w", place, height, err)
+			}
+			if err := visit(height, hash, place, t); err != nil {
+				return err
+			}
+		}
+	}
+	if below == "" {
+		return nil
+	}
+	var still string
+	if err := call(ctx, n, &still, "getblockhash", tip.height); err != nil {
+		return err
+	}
+	if still != below {
+		return fmt.Errorf("%w: block %d was replaced while the blocks were read", ErrTipMoved, tip.height)
+	}
+	return nil
+}
+
+// FindLock reads the node's blocks from fromHeight to its tip for the
+// outputs that pay want's pay-to-script-hash script, and returns the lock
+// and the others. No outpoint is given: the script is derived from the
+// contract, so nothing a counterparty sends or holds back after the terms
+// can delay or mislead the read. A fromHeight below 1 reads from block 1.
+//
+// The lock is the first output, in the order of the chain, that pays the
+// script, holds amount base units or more and is no output of a coinbase
+// transaction, which Audit refuses: by the height of its block, the place of
+// its transaction in the block, and its index. Every other output that pays
+// the script is in others, in the same order. Anyone who knows the script
+// can pay it, so an output of a lower value placed first is passed over.
+// With no such output the answer is ErrNoLock, and others holds what pays
+// the script.
+//
+// The answer says where an output is and what it holds. It does not say that
+// the output is unspent or deep enough: Audit says that, and a party funds
+// or claims on Audit's answer alone. The party that claims takes the lock
+// and none of the others. The party that funded takes back the lock and each
+// of the others with Refund. The height and the block hash are for the
+// caller's record: a reorganisation that replaces the block changes the hash
+// at that height.
+//
+// FindLock refuses a node of another chain or network than p and one that
+// is not synchronised, as Audit does, and a chain reorganised under the read
+// with ErrTipMoved. On Dogecoin the read is one call for each transaction of
+// each block in the range and needs -txindex; a caller that has read to a
+// height starts its next read there, less the blocks it allows a
+// reorganisation.
+func FindLock(ctx context.Context, n Node, p Params, want Contract, amount, fromHeight int64) (lock Found, others []Found, err error) {
+	if want.LockUnit != Height {
+		return Found{}, nil, ErrNotHeight
+	}
+	if amount <= 0 {
+		return Found{}, nil, fmt.Errorf("otherchain: amount %d is not positive", amount)
+	}
+	script, err := want.OutputScript(p, P2SH)
+	if err != nil {
+		return Found{}, nil, err
+	}
+	tip, err := checkNode(ctx, n, p)
+	if err != nil {
+		return Found{}, nil, err
+	}
+	pays := hex.EncodeToString(script)
+	found := false
+	err = readBlocks(ctx, n, p.chain, fromHeight, tip, func(height int64, hash string, place int, t *printed) error {
+		for i, out := range t.Vout {
+			if out.ScriptPubKey.Hex != pays {
+				continue
+			}
+			value, err := baseUnits(out.Value)
+			if err != nil {
+				return err
+			}
+			if _, err := txidBytes(t.TxID); err != nil {
+				return fmt.Errorf("otherchain: a transaction of block %d: %w", height, err)
+			}
+			f := Found{OutPoint: OutPoint{TxID: t.TxID, Index: uint32(i)}, Value: value, Height: height, Block: hash}
+			if !found && place > 0 && value >= amount {
+				lock, found = f, true
+			} else {
+				others = append(others, f)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Found{}, nil, err
+	}
+	if !found {
+		return Found{}, others, fmt.Errorf("%w: %d base units or more, from height %d to %d; %d outputs pay the script and are not the lock",
+			ErrNoLock, amount, max(fromHeight, 1), tip.height, len(others))
+	}
+	return lock, others, nil
+}

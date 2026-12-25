@@ -600,6 +600,16 @@ A claim and a refund pay for the largest form a node relays. Two witness items c
 
 The node refuses a public key whose first byte is `0xff`. One ML-DSA-44 key in 256 begins that way. A payer with such a key could never refund. `htlc.KeyHash` refuses that key. Derive your key hash with it before you agree a contract. Each function that signs or audits checks your key before it asks the node and before the signer signs. You can't check the other party's key.
 
+### Find the lock by its script
+
+The other party doesn't have to tell you where its lock is. `htlc.FindLock` and `otherchain.FindLock` read your node's blocks from a start height. They look for outputs that pay the contract's script, and they derive the script from the terms. Start at the tip you recorded with the terms, less the depth.
+
+Anyone who knows the script can pay it. So the lock is the first output in the chain that holds the amount or more. An output with less is passed over, wherever it stands. On Bitcoin, Litecoin and Dogecoin a coinbase output is passed over too, because `Audit` refuses one. `FindLock` returns every other output that pays the script beside the lock. If you claim, claim the lock and none of the others. If you funded, refund each of them.
+
+`FindLock` tells you where an output is. It doesn't tell you that the output is unspent or deep enough. Pass the outpoint to `Audit` before you fund or claim. Store the height and the block hash with it. A reorganisation changes the hash at that height.
+
+`FindLock` refuses a node on another chain and a node that is still syncing. If the chain changes during the read, it answers `ErrTipMoved`. Ask again. On Dogecoin it makes one call for each transaction in the range, and the node needs `-txindex`. Move your start height forward as you record what you have read.
+
 ### Audit before you act
 
 `htlc.Audit` compares the funded output with the terms you agreed. It derives the script from the four parameters. An address the other party sent takes no part. `Audit` refuses a spent output and an output with a spend in the mempool. It refuses a value below the amount. It refuses a funding below the depth.

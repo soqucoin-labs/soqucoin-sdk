@@ -69,6 +69,7 @@ func TestOtherChainCases(t *testing.T) {
 			t.Run("reorganisations", c.reorganisations)
 			t.Run("fee floor", c.feeFloor)
 			t.Run("audit of fundings off the terms", c.audit)
+			t.Run("a lock found by its script", c.findLock)
 			t.Run("payee", c.payee)
 			t.Run("lost answer", c.lostAnswer)
 			t.Run("the secret from other claim shapes", c.claimShapes)
