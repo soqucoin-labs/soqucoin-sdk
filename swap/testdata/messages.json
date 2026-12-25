@@ -244,6 +244,13 @@
       "note": "An answer_by in the year 2106.",
       "message": "{\"answer_by\":4294967295,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}",
       "id": "86691718300daf247f868b05631c3660f15b741e8613aa8e8ec4a3227a6a039c"
+    },
+    {
+      "name": "request_sent_as_the_offer_ends",
+      "type": "request",
+      "note": "A request whose wait runs 100 seconds past the end of the first offer.",
+      "message": "{\"answer_by\":1798761700,\"claim_key_hash\":\"101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f\",\"offer_id\":\"822ba0433cf650c926d6bd0d71cb0f435a2f8d33089720f5a0ab3dbe6801e7e7\",\"refund_key_hash\":\"a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3\"}",
+      "id": "99a21fa9331fc4b87da0a0a679d438f5a31ce5aca4d643fd28111beb25951e5c"
     }
   ],
   "refused": [
@@ -980,6 +987,24 @@
       "now": 1798700000,
       "ok": false,
       "why": "The refund key is on Litecoin, 20 bytes."
+    },
+    {
+      "name": "request_in_the_last_second_of_the_offer",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_sent_as_the_offer_ends",
+      "now": 1798761600,
+      "ok": true,
+      "why": "The end is the last second of the offer."
+    },
+    {
+      "name": "request_after_the_offer_ended",
+      "call": "request",
+      "offer": "offer_soqucoin_for_litecoin_regtest",
+      "request": "request_sent_as_the_offer_ends",
+      "now": 1798761601,
+      "ok": false,
+      "why": "The offer has ended, though the taker still waits."
     },
     {
       "name": "request_the_other_direction",

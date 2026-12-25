@@ -7048,6 +7048,15 @@
       "find": "\tif err := r.check(); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
       "replace": "\tif err := error(nil); err != nil {\n\t\treturn err\n\t}\n\tif r.OfferID != id {\n\t\treturn refuse(\"the request answers offer %s, this is %s\", r.OfferID, id)\n\t}\n\tif t.Initiator.Side",
       "why": "The terms check reads no time, so a request with no answer_by would pass it though no parser accepts it."
+    },
+    {
+      "id": "swap-request-after-the-offer-ended",
+      "file": "swap/checks.go",
+      "package": "./swap",
+      "test": "TestVectorsChecks",
+      "find": "\tif at > o.Expires {",
+      "replace": "\tif at > maxTime {",
+      "why": "A maker would lock for a request that reaches it after its offer ended, while the taker still waits."
     }
   ]
 }
