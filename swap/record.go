@@ -67,7 +67,8 @@ const (
 // Entry is one line of a record: what the party was about to do, or what
 // its node showed it. Entries are written in order and never changed. Time
 // is the writer's clock in UTC seconds. TxID and Index name a transaction or
-// an outpoint, Value an output's value, Height and Block the block of it.
+// an outpoint, Value an output's value, Height and Block the block of it. For
+// a transaction the party signed, Height is the tip it was signed at.
 type Entry struct {
 	Kind   string `json:"kind"`
 	Lock   Which  `json:"lock,omitempty"`

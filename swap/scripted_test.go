@@ -1,0 +1,392 @@
+// Copyright (c) 2026 Soqucoin Labs Inc.
+// Distributed under the MIT software license, see LICENSE.
+
+package swap
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
+	"github.com/soqucoin-labs/soqucoin-sdk/types"
+)
+
+// The machines run here against scripted chains: a leg whose blocks, mempool
+// and refusals a case sets. Each case of the abort table is one such script.
+
+var (
+	errScripted  = errors.New("scripted: the node gives no answer")
+	errStopped   = errors.New("scripted: the process stopped before the send")
+	errNotFunded = errors.New("scripted: no unspent output at the outpoint")
+	errShallow   = errors.New("scripted: the funding is below the depth")
+	errTooNear   = errors.New("scripted: the lock height is too near the tip")
+	errEarly     = errors.New("scripted: the tip is below the lock height")
+)
+
+// figures are the depth and the inclusion a party runs each chain under, the
+// floors of package lockpair.
+var figures = map[lockpair.Chain][2]int64{
+	lockpair.Soqucoin: {30, 10}, lockpair.Litecoin: {12, 6}, lockpair.Bitcoin: {6, 3},
+}
+
+var genesis = map[lockpair.Chain]string{
+	lockpair.Soqucoin: types.Regtest.GenesisHash, lockpair.Litecoin: litecoinRegtest, lockpair.Bitcoin: bitcoinRegtest,
+}
+
+// pending is a funding that waits in the scripted mempool.
+type pending struct {
+	lock  Which
+	found Found
+}
+
+// scripted is a chain whose answers a case sets.
+type scripted struct {
+	chain      lockpair.Chain
+	tip, depth int64
+	// outs are the outputs of each lock's script that blocks hold, pool the
+	// fundings that wait, and spends the spend of an outpoint.
+	outs   map[Which][]Found
+	pool   []pending
+	spends map[string]Spent
+	// fail is the answer of a method by its name, stop ends a signing method
+	// after its note and before its send, and stuck keeps waiting spends out
+	// of every block.
+	fail  map[string]error
+	stop  map[string]bool
+	stuck bool
+	// effects is what sending a transaction's bytes does. calls counts by
+	// name: "secret" every call that was handed the secret, "signed:x" every
+	// transaction of a kind. events is what reached the node, in order.
+	effects map[string]func()
+	calls   map[string]int
+	events  []string
+	sent    []string
+	raised  []string
+	// onSend runs as bytes reach the node, before as a transaction is signed.
+	onSend func(txid, raw string)
+	before func(method string)
+}
+
+func newScripted(chain lockpair.Chain, tip int64) *scripted {
+	return &scripted{chain: chain, tip: tip, depth: figures[chain][0], outs: map[Which][]Found{}, spends: map[string]Spent{},
+		fail: map[string]error{}, stop: map[string]bool{}, effects: map[string]func(){}, calls: map[string]int{}}
+}
+
+func outpoint(f Found) string { return fmt.Sprintf("%s:%d", f.TxID, f.Index) }
+
+func blockHash(height int64) string { return fmt.Sprintf("%064x", height) }
+
+func lockOf(c Contract) Lock {
+	if c.Lock == LockI {
+		return c.Terms.Initiator
+	}
+	return c.Terms.Responder
+}
+
+// mine adds n blocks. The first takes the fundings that wait and, unless the
+// chain is stuck, the spends that wait.
+func (l *scripted) mine(n int64) {
+	for ; n > 0; n-- {
+		l.tip++
+		for _, p := range l.pool {
+			p.found.Height, p.found.Block = l.tip, blockHash(l.tip)
+			l.outs[p.lock] = append(l.outs[p.lock], p.found)
+		}
+		l.pool = nil
+		for at, s := range l.spends {
+			if s.Height == 0 && !l.stuck {
+				s.Height, s.Block = l.tip, blockHash(l.tip)
+				l.spends[at] = s
+			}
+		}
+	}
+}
+
+// sign makes a transaction of a kind, hands it to note, and sends it unless
+// the case stops the process there. The bytes of a claim hold the secret.
+func (l *scripted) sign(what string, index uint32, extra []byte, note Note, effect func(txid, raw string)) error {
+	if l.before != nil {
+		l.before(what)
+	}
+	if err := l.fail[what]; err != nil {
+		return err
+	}
+	l.calls["signed:"+what]++
+	seed := fmt.Appendf(nil, "%s %s %d ", l.chain, what, len(l.effects))
+	sum := sha256.Sum256(seed)
+	txid, raw := hex.EncodeToString(sum[:]), hex.EncodeToString(append(seed, extra...))
+	l.effects[raw] = func() {
+		if l.onSend != nil {
+			l.onSend(txid, raw)
+		}
+		l.events = append(l.events, what)
+		effect(txid, raw)
+	}
+	if err := note(txid, index, raw); err != nil {
+		return err
+	}
+	if l.stop[what] {
+		return errStopped
+	}
+	l.effects[raw]()
+	return nil
+}
+
+func (l *scripted) Tip(context.Context) (Tip, error) {
+	return Tip{Height: l.tip, Hash: blockHash(l.tip)}, l.fail["tip"]
+}
+
+func (l *scripted) KeyHash(context.Context) ([]byte, error) { return fill(0x40, 32), l.fail["keyhash"] }
+
+func (l *scripted) Find(_ context.Context, c Contract, _ int64) ([]Found, error) {
+	if err := l.fail["find"]; err != nil {
+		return nil, err
+	}
+	var found []Found
+	for _, f := range l.outs[c.Lock] {
+		if f.Value >= lockOf(c).Amount {
+			found = append(found, f)
+		}
+	}
+	if len(found) == 0 {
+		return nil, ErrNoLock
+	}
+	return found, nil
+}
+
+func (l *scripted) Holds(_ context.Context, txid string, index uint32) (bool, error) {
+	for _, p := range l.pool {
+		if p.found.TxID == txid && p.found.Index == index {
+			return true, l.fail["holds"]
+		}
+	}
+	return false, l.fail["holds"]
+}
+
+func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) error {
+	l.calls["audit"]++
+	_, spent := l.spends[outpoint(at)]
+	switch lock := lockOf(c); {
+	case l.fail["audit"] != nil:
+		return l.fail["audit"]
+	case spent || at.Height == 0:
+		return errNotFunded
+	case l.tip-at.Height+1 < l.depth:
+		return errShallow
+	case lock.LockHeight-l.tip < toLock:
+		return fmt.Errorf("%w: %d blocks left, want %d", errTooNear, lock.LockHeight-l.tip, toLock)
+	}
+	return nil
+}
+
+func (l *scripted) Fund(_ context.Context, c Contract, _ *lockpair.Lock, note Note) error {
+	return l.sign("fund", 1, nil, note, func(txid, raw string) {
+		l.pool = append(l.pool, pending{c.Lock, Found{TxID: txid, Index: 1, Value: lockOf(c).Amount, Raw: raw}})
+	})
+}
+
+func (l *scripted) Send(_ context.Context, raw string) error {
+	if err := l.fail["send"]; err != nil {
+		return err
+	}
+	l.sent = append(l.sent, raw)
+	if effect := l.effects[raw]; effect != nil {
+		effect()
+	}
+	return nil
+}
+
+func (l *scripted) Claim(ctx context.Context, c Contract, at Found, secret [32]byte, inclusion int64, note Note) error {
+	l.calls["secret"]++
+	if err := l.Audit(ctx, c, at, l.depth+inclusion); err != nil {
+		return err
+	}
+	return l.sign("claim", 0, secret[:], note, func(txid, _ string) {
+		l.spends[outpoint(at)] = Spent{TxID: txid, Secret: &secret}
+	})
+}
+
+func (l *scripted) ClaimPublic(_ context.Context, _ Contract, at Found, secret [32]byte, note Note) error {
+	l.calls["secret"]++
+	if s, spent := l.spends[outpoint(at)]; spent && s.Height > 0 {
+		return errNotFunded
+	}
+	return l.sign("claim-public", 0, secret[:], note, func(txid, _ string) {
+		l.spends[outpoint(at)] = Spent{TxID: txid, Secret: &secret}
+	})
+}
+
+func (l *scripted) Raise(_ context.Context, _ Contract, at Found, waiting string, note Note) error {
+	l.raised = append(l.raised, waiting)
+	was := l.spends[outpoint(at)]
+	var extra []byte
+	if l.chain == lockpair.Bitcoin {
+		extra = was.Secret[:]
+	}
+	return l.sign("raise", 0, extra, note, func(txid, _ string) {
+		if l.chain == lockpair.Bitcoin {
+			was.TxID = txid
+			l.spends[outpoint(at)] = was
+		}
+	})
+}
+
+func (l *scripted) Refund(_ context.Context, c Contract, at Found, last string, note Note) error {
+	if s, spent := l.spends[outpoint(at)]; spent && (s.Height > 0 || s.Secret != nil) {
+		return errNotFunded
+	}
+	if l.tip < lockOf(c).LockHeight {
+		return errEarly
+	}
+	return l.sign("refund", 0, []byte(last), note, func(txid, _ string) {
+		l.spends[outpoint(at)] = Spent{TxID: txid}
+	})
+}
+
+func (l *scripted) Spend(_ context.Context, _ Contract, at Found) (Spent, error) {
+	if err := l.fail["spend"]; err != nil {
+		return Spent{}, err
+	}
+	s, spent := l.spends[outpoint(at)]
+	if !spent {
+		return Spent{}, ErrNoSpend
+	}
+	return s, nil
+}
+
+// bench is an initiator with its two scripted chains, its store on disk and
+// its clock.
+type bench struct {
+	t     *testing.T
+	i, r  *scripted
+	dir   string
+	m     *InitiatorMachine
+	clock time.Time
+	offer Offer
+	req   Request
+	terms Terms
+	id    ID
+}
+
+// newBench returns an initiator that gives 250 coins of one chain for half a
+// coin of another, both on regtest, with no swap yet.
+func newBench(t *testing.T, gives, wants lockpair.Chain) *bench {
+	t.Helper()
+	fastStretch(t)
+	b := &bench{t: t, dir: filepath.Join(t.TempDir(), "swaps"), clock: time.Unix(1_800_000_000, 0),
+		i: newScripted(gives, 150_000), r: newScripted(wants, 3_000)}
+	b.i.onSend, b.r.onSend = b.onDisk, b.onDisk
+	b.restart()
+	b.offer = Offer{Version: Version, Gives: Side{Chain: gives, Network: genesis[gives], Amount: 25_000_000_000},
+		Wants: Side{Chain: wants, Network: genesis[wants], Amount: 50_000_000}, AnswerSeconds: 600,
+		Expires: b.clock.Unix() + 3_600, Boards: []string{"board.example"}, OfferKeyHash: [32]byte(fill(0x90, 32))}
+	id, err := b.offer.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.req = Request{OfferID: id, ClaimKeyHash: fill(0x10, keyHashLen(gives)), RefundKeyHash: fill(0xa0, keyHashLen(wants)),
+		AnswerBy: b.clock.Unix() + 600}
+	return b
+}
+
+// restart opens the store again and makes a new machine: all a process has
+// after a stop is the directory.
+func (b *bench) restart() {
+	b.t.Helper()
+	s, err := OpenStore(b.dir, testPassphrase)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	fi, fr := figures[b.i.chain], figures[b.r.chain]
+	b.m = &InitiatorMachine{Party: Party{I: Chain{b.i, fi[0], fi[1]}, R: Chain{b.r, fr[0], fr[1]}, Store: s,
+		Now: func() time.Time { return b.clock }}}
+}
+
+// onDisk fails the case when bytes reach a node and the record on disk does
+// not hold them: every transaction is written before it is sent.
+func (b *bench) onDisk(txid, raw string) {
+	b.t.Helper()
+	r := b.rec()
+	for _, e := range r.Entries {
+		if e.TxID == txid && (e.Raw == raw || r.Claims[txid] == raw) {
+			return
+		}
+	}
+	b.t.Errorf("transaction %s reached a node and the record on disk does not hold it", txid)
+}
+
+func (b *bench) take() {
+	b.t.Helper()
+	terms, err := b.m.Take(context.Background(), b.offer, b.req)
+	if err != nil {
+		b.t.Fatalf("Take: %v", err)
+	}
+	b.terms = terms
+	if b.id, err = terms.ID(); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *bench) rec() *Record {
+	b.t.Helper()
+	r, err := b.m.Store.Get(b.id)
+	if err != nil {
+		b.t.Fatalf("Get: %v", err)
+	}
+	return r
+}
+
+// step makes one pass and fails the case on an error.
+func (b *bench) step() State {
+	b.t.Helper()
+	state, err := b.m.Step(context.Background(), b.id)
+	if err != nil {
+		b.t.Fatalf("Step: %v (state %q)", err, state)
+	}
+	return state
+}
+
+// want makes one pass and fails the case on another state.
+func (b *bench) want(state State) {
+	b.t.Helper()
+	if got := b.step(); got != state {
+		b.t.Fatalf("state %q, want %q; chain I sent %v, chain R sent %v", got, state, b.i.events, b.r.events)
+	}
+}
+
+// locked takes the request and brings lock I to its depth.
+func (b *bench) locked() Found {
+	b.t.Helper()
+	b.take()
+	b.want(StateFunding)
+	b.i.mine(b.i.depth)
+	b.want(StateLocked)
+	return b.i.outs[LockI][0]
+}
+
+// lockR is the responder's funding of lock R: an output of a value in the
+// next block, then at a depth.
+func (b *bench) lockR(value, depth int64) Found {
+	f := Found{TxID: fmt.Sprintf("%064x", 0xb200+len(b.r.outs[LockR])), Index: 1, Value: value, Raw: rawPublic}
+	b.r.pool = append(b.r.pool, pending{LockR, f})
+	b.r.mine(depth)
+	return b.r.outs[LockR][len(b.r.outs[LockR])-1]
+}
+
+// secrets is how many calls of either leg were handed the secret.
+func (b *bench) secrets() int { return b.i.calls["secret"] + b.r.calls["secret"] }
+
+// kinds returns the kinds of the record's entries, in order.
+func (b *bench) kinds() []string {
+	var kinds []string
+	for _, e := range b.rec().Entries {
+		kinds = append(kinds, e.Kind)
+	}
+	return kinds
+}
