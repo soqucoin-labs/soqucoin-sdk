@@ -617,21 +617,9 @@ func waitingSpend(ctx context.Context, n Node, l Lock) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	var spends []*struct {
-		TxID         string  `json:"txid"`
-		Vout         *uint32 `json:"vout"`
-		SpendingTxID string  `json:"spendingtxid"`
-	}
-	at := []map[string]interface{}{{"txid": l.OutPoint.TxID, "vout": l.OutPoint.Index}}
-	if err := call(ctx, n, &spends, "gettxspendingprevout", at); err != nil {
+	id, err := spendingPrevout(ctx, n, l.OutPoint)
+	if err != nil || id == "" {
 		return "", false, err
-	}
-	if len(spends) != 1 || spends[0] == nil || !strings.EqualFold(spends[0].TxID, l.OutPoint.TxID) || spends[0].Vout == nil || *spends[0].Vout != l.OutPoint.Index {
-		return "", false, fmt.Errorf("otherchain: the node's answer to gettxspendingprevout does not name %s:%d alone", l.OutPoint.TxID, l.OutPoint.Index)
-	}
-	id := spends[0].SpendingTxID
-	if id == "" {
-		return "", false, nil
 	}
 	var raw string
 	if err := call(ctx, n, &raw, "getrawtransaction", id); err != nil {
@@ -651,6 +639,26 @@ func waitingSpend(ctx context.Context, n Node, l Lock) (string, bool, error) {
 		}
 	}
 	return "", false, fmt.Errorf("otherchain: the node named %s as the spend of %s:%d, which does not spend it", id, l.OutPoint.TxID, l.OutPoint.Index)
+}
+
+// spendingPrevout asks a Bitcoin node which transaction of its mempool
+// spends the output at (gettxspendingprevout, Bitcoin Core 24.0 and later)
+// and returns its identifier, empty when none does. An answer that does not
+// name that output alone is refused.
+func spendingPrevout(ctx context.Context, n Node, at OutPoint) (string, error) {
+	var spends []*struct {
+		TxID         string  `json:"txid"`
+		Vout         *uint32 `json:"vout"`
+		SpendingTxID string  `json:"spendingtxid"`
+	}
+	asked := []map[string]interface{}{{"txid": at.TxID, "vout": at.Index}}
+	if err := call(ctx, n, &spends, "gettxspendingprevout", asked); err != nil {
+		return "", err
+	}
+	if len(spends) != 1 || spends[0] == nil || !strings.EqualFold(spends[0].TxID, at.TxID) || spends[0].Vout == nil || *spends[0].Vout != at.Index {
+		return "", fmt.Errorf("otherchain: the node's answer to gettxspendingprevout does not name %s:%d alone", at.TxID, at.Index)
+	}
+	return spends[0].SpendingTxID, nil
 }
 
 // ExtractSecret reads the transaction spendTxID from the node
@@ -689,7 +697,8 @@ type nodeTip struct {
 // getblockhash 0) and refuses one whose chain name and genesis block are
 // not a pair p's network accepts (ErrWrongChain), and one in initial block
 // download, behind its headers or not saying (ErrNodeSyncing). Every call
-// that reads the node makes it first. It returns the node's tip.
+// that reads the node makes it first. It returns the node's tip, also beside
+// ErrNodeSyncing: a function that sends nothing reads such a node (reading).
 func checkNode(ctx context.Context, n Node, p Params) (nodeTip, error) {
 	accepted, ok := nodeChains[p.chain][p.network]
 	if !ok {
@@ -717,7 +726,7 @@ func checkNode(ctx context.Context, n Node, p Params) (nodeTip, error) {
 		return nodeTip{}, fmt.Errorf("%w: the node reports chain %q with genesis %s; the parameters are %s %s", ErrWrongChain, info.Chain, genesis, p.chain, p.network)
 	}
 	if info.InitialBlockDownload == nil || *info.InitialBlockDownload || info.Headers > info.Blocks {
-		return nodeTip{}, fmt.Errorf("%w (blocks %d, headers %d)", ErrNodeSyncing, info.Blocks, info.Headers)
+		return nodeTip{height: info.Blocks, hash: info.BestBlockHash}, fmt.Errorf("%w (blocks %d, headers %d)", ErrNodeSyncing, info.Blocks, info.Headers)
 	}
 	return nodeTip{height: info.Blocks, hash: info.BestBlockHash}, nil
 }

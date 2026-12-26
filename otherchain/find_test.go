@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// fakeChain is a fakeNode that answers a chain of blocks in the nodes'
-// printed forms.
+// fakeChain is a fakeNode that answers a chain of blocks and a mempool in
+// the nodes' printed forms.
 type fakeChain struct {
 	*fakeNode
 	f fixture
@@ -27,13 +27,19 @@ type fakeChain struct {
 	// asked for that many times; count answers getblockcount.
 	lost  map[int64]int
 	count int64
+	// pool is the mempool; gone are entries getrawtransaction no longer
+	// finds.
+	pool []map[string]interface{}
+	gone map[string]bool
+	// unspent answers gettxout by whether the mempool is counted.
+	unspent map[bool]bool
 }
 
 // newChain returns a synchronised regtest node of the fixture's chain whose
 // tip is the highest block given.
 func newChain(t *testing.T, f fixture, blocks map[int64][]map[string]interface{}) *fakeChain {
 	t.Helper()
-	c := &fakeChain{fakeNode: &fakeNode{}, f: f, blocks: blocks, asked: map[int64]int{}}
+	c := &fakeChain{fakeNode: &fakeNode{}, f: f, blocks: blocks, asked: map[int64]int{}, unspent: map[bool]bool{}}
 	var tip int64
 	for h := range blocks {
 		tip = max(tip, h)
@@ -86,6 +92,9 @@ func newChain(t *testing.T, f fixture, blocks map[int64][]map[string]interface{}
 		if len(p) != 2 || p[1] != true {
 			return nil, fmt.Errorf("fake node: getrawtransaction %v is not verbose", p)
 		}
+		if c.gone[p[0].(string)] {
+			return nil, errors.New("No such mempool or blockchain transaction")
+		}
 		for _, txs := range c.blocks {
 			for _, tx := range txs {
 				if tx["txid"] == p[0] {
@@ -93,7 +102,25 @@ func newChain(t *testing.T, f fixture, blocks map[int64][]map[string]interface{}
 				}
 			}
 		}
+		for _, tx := range c.pool {
+			if tx["txid"] == p[0] {
+				return tx, nil
+			}
+		}
 		return nil, errors.New("No such mempool or blockchain transaction")
+	}
+	c.answers["getrawmempool"] = func([]interface{}) (interface{}, error) {
+		ids := []interface{}{}
+		for _, tx := range c.pool {
+			ids = append(ids, tx["txid"])
+		}
+		return ids, nil
+	}
+	c.answers["gettxout"] = func(p []interface{}) (interface{}, error) {
+		if !c.unspent[p[2].(bool)] {
+			return nil, nil
+		}
+		return txout(t, f, 1, "1.00000000", nil)(p)
 	}
 	return c
 }
@@ -124,6 +151,17 @@ func pay(txid string, script []byte, values ...int64) map[string]interface{} {
 		"vin":  []interface{}{map[string]interface{}{"txid": id(0xee), "vout": 0, "scriptSig": map[string]string{"hex": "00"}}},
 		"vout": vout,
 	}
+}
+
+// spendWith prints a transaction with the given identifier whose inputs
+// spend the outpoints with the scriptSigs, in order.
+func spendWith(txid string, ins ...interface{}) map[string]interface{} {
+	vin := []interface{}{}
+	for i := 0; i < len(ins); i += 2 {
+		at := ins[i].(OutPoint)
+		vin = append(vin, map[string]interface{}{"txid": at.TxID, "vout": at.Index, "scriptSig": map[string]string{"hex": hex.EncodeToString(ins[i+1].([]byte))}})
+	}
+	return map[string]interface{}{"txid": txid, "vin": vin, "vout": []interface{}{}}
 }
 
 func coinbase(txid string, script []byte, value int64) map[string]interface{} {

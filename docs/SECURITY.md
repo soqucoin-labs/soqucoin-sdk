@@ -757,7 +757,7 @@ The funder can answer your claim with a refund that pays more again, and Bitcoin
 
 Does a claim of yours wait on Bitcoin? `RedeemPublicSecret` then refuses with `otherchain.ErrClaimWaiting`, and the error names the claim. Raise it with `Raise`.
 
-Litecoin Core and Dogecoin Core have no call that names the spend of an output. `RedeemPublicSecret` can't price a replacement there, and it refuses whatever spend waits. A claim of yours that waits is raised with `Raise`.
+Litecoin Core and Dogecoin Core have no call that names the spend of an output. `RedeemPublicSecret` can't price a replacement there, and it refuses whatever spend waits. A claim of yours that waits is raised with `Raise`. `otherchain.WaitingSpend` reads a waiting spend there from the mempool's entries.
 
 `RedeemPublicSecret` reads the mempool of your own node, once. A refund that waits only at other nodes isn't counted. On Bitcoin it needs Bitcoin Core 24.0 or later, for `gettxspendingprevout`.
 
@@ -774,6 +774,18 @@ Litecoin Core and Dogecoin Core have no call that names the spend of an output. 
 `htlc.WaitingSecret` reads your node's mempool for a claim that waits there. It accepts the secret by its SHA-256 too. Its answer holds for one moment at your node. `soq-htlc secret` reads the mempool when no block spends the output.
 
 A node started with `-witnessprune` discards the witness data of old blocks. It prints a claim there with no witness. `FindSecret` answers `htlc.ErrNoWitness` for such a spend. That answer says nothing about the secret. Ask a node that keeps the data.
+
+### Read the secret on the other chain
+
+`otherchain.FindSpend` reads your node's blocks for the spend of a lock. Give it the lock and the height of the lock's block. It asks the node for the output first. An unspent output has no spend in a block. `FindSpend` then reads no block and answers `otherchain.ErrNoSpend`.
+
+`otherchain.WaitingSpend` reads your node's mempool for the same spend. Its answer holds for one moment at your node. A Bitcoin node names the spend. Litecoin Core and Dogecoin Core have no such call. `WaitingSpend` reads their mempool entries one by one, up to 5,000 in a call. Past that it answers `otherchain.ErrMempoolUnread`. Keep one `otherchain.Seen` for each lock and pass it on every call. Entries it has read are skipped the next time.
+
+Both functions accept a secret by its SHA-256. They read it from the input that spends the lock. A node can't give you a wrong one. Both return a spend with the secret from a node that is still syncing. `FindSpend` gives one from a block that left the chain too. Claim the other lock with it.
+
+A refund shows no secret. Both functions return it with `otherchain.ErrNoSecret`. `FindSpend` first checks that the refund's block is still in the chain. A node that is still syncing answers `otherchain.ErrNodeSyncing` for a refund. The chain it hasn't read may hold a claim.
+
+`otherchain.ErrSpent` means the output is gone and the read found no spend. When `WaitingSpend` answers it, call `FindSpend`. When `FindSpend` answers it, the spend may be below your start height. Or no block holds the lock any more. Find the lock again. Store the height and the block hash of a spend. Compare them with the node on each pass.
 
 ### The `soq-htlc` command
 
