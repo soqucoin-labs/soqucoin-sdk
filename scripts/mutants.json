@@ -7603,8 +7603,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows = funded && r.Secret != nil && seen[at] &&",
-      "replace": "follows = r.Secret != nil && seen[at] &&",
+      "find": "follows = funded && r.Secret != nil && (r.Role",
+      "replace": "follows = r.Secret != nil && (r.Role",
       "why": "An initiator that claims before its own lock is funded takes the responder's coin and leaves it nothing to claim."
     },
     {
@@ -7612,8 +7612,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "r.Secret != nil && seen[at] && (",
-      "replace": "r.Secret != nil && (",
+      "find": "secretSeen) && seen[at] &&",
+      "replace": "secretSeen) &&",
       "why": "The output a claim names was read from the party's node at the amount. An intent for any other output is a claim of a lock nobody checked."
     },
     {
@@ -7657,8 +7657,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows = !withdrawn && (r.Role == Initiator || len(seen) > 0)",
-      "replace": "follows = withdrawn || r.Role == Initiator || len(seen) > 0",
+      "find": "follows = !fundIntent && !withdrawn && (r.Role == Initiator || len(seen) > 0)",
+      "replace": "follows = !fundIntent && (withdrawn || r.Role == Initiator || len(seen) > 0)",
       "why": "A withdrawn swap told the other party nothing will be locked. A funding after it locks a coin for terms that were given up."
     },
     {
@@ -7666,8 +7666,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows = !withdrawn && (r.Role == Initiator || len(seen) > 0)",
-      "replace": "follows = !withdrawn",
+      "find": "follows = !fundIntent && !withdrawn && (r.Role == Initiator || len(seen) > 0)",
+      "replace": "follows = !fundIntent && !withdrawn",
       "why": "A responder that funds before the initiator's lock is on its node's chain has locked a coin against nothing."
     },
     {
@@ -7747,8 +7747,8 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestNoPublicFieldHoldsTheSecret",
-      "find": "bytes.Contains(aad, []byte(hidden))",
-      "replace": "bytes.HasPrefix(aad, []byte(hidden))",
+      "find": "strings.Contains(e.Raw, h) })",
+      "replace": "strings.HasPrefix(e.Raw, h) })",
       "why": "A claim recorded as a raise puts the secret in the readable part of the file before any chain shows it."
     },
     {
@@ -7756,8 +7756,8 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestModes",
-      "find": "\tif err != nil || openToOthers(info) || info.Size() > maxRecordBytes {",
-      "replace": "\tif err != nil || info.Size() > maxRecordBytes {",
+      "find": "\tif err != nil || !info.Mode().IsRegular() || openToOthers(info) || info.Size() > maxRecordBytes {",
+      "replace": "\tif err != nil || !info.Mode().IsRegular() || info.Size() > maxRecordBytes {",
       "why": "A record another user can write is one they can replace with an older copy; one they can read gives them the sealed part to guess at."
     },
     {
@@ -7804,6 +7804,105 @@
       "find": "old.OfferID == r.OfferID && !old.Closed()",
       "replace": "old.OfferID == r.OfferID && old.Closed()",
       "why": "Two open swaps of one offer are two locks of the maker's coin for an offer it posted once."
+    },
+    {
+      "id": "swap-store-refuses-a-record-for-the-other-partys-bytes",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "e.Kind != EntryLockSeen && slices.ContainsFunc",
+      "replace": "slices.ContainsFunc",
+      "why": "The other party writes its own funding. With the secret in those bytes a record could not be written again, and the party could not record its claim or raise it."
+    },
+    {
+      "id": "swap-store-searches-a-responders-record-for-the-secret",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "\tif r.Role == Initiator {\n\t\thidden = append(hidden, sec.Secret)",
+      "replace": "\tif r.Role != \"\" {\n\t\thidden = append(hidden, sec.Secret)",
+      "why": "The initiator chooses the secret and can choose it from bytes the responder signs. A responder refused for them never records its claim and loses its coin."
+    },
+    {
+      "id": "swap-store-reads-what-is-no-regular-file",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestANamedPipeIsNotRead",
+      "find": "!info.Mode().IsRegular() || openToOthers(info)",
+      "replace": "openToOthers(info)",
+      "why": "A named pipe under a record's name holds the store's lock until someone writes to it, and every swap of the store stops with it."
+    },
+    {
+      "id": "swap-store-writes-a-file-it-cannot-read-back",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestARecordTooLongIsNotWritten",
+      "find": "if err == nil && len(data) > maxRecordBytes {",
+      "replace": "if err == nil && len(data) > maxRecordBytes*2 {",
+      "why": "A file over the limit of a read replaces a record that could be read, and the swap can no longer be driven."
+    },
+    {
+      "id": "swap-store-keeps-a-salt-for-each-run",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestASecondRunAndAnotherPassphrase",
+      "find": "\ts.salt = f.Salt\n",
+      "replace": "",
+      "why": "A salt for each run is a key for each run, and a store of many runs stretches the passphrase once for each while it holds the lock."
+    },
+    {
+      "id": "swap-record-takes-a-second-intent-to-fund",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows = !fundIntent && !withdrawn && (",
+      "replace": "follows = !withdrawn && (",
+      "why": "A second intent lets a machine build a second funding, and the coin is locked twice for one swap."
+    },
+    {
+      "id": "swap-record-takes-a-second-funding",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows, funded = fundIntent && !funded, true",
+      "replace": "follows, funded = fundIntent, true",
+      "why": "Two fundings of one script are two outputs one secret opens, and the party gets one coin for them."
+    },
+    {
+      "id": "swap-record-notes-a-lock-in-no-block",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "&& e.Height > 0 && isHex(e.Block, 32)",
+      "replace": "&& e.Height > 0",
+      "why": "A lock noted with no block cannot be held against a reorganisation, and a funding or a claim rests on it."
+    },
+    {
+      "id": "swap-record-notes-a-lock-at-no-height",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "&& e.Height > 0 && isHex(e.Block, 32)",
+      "replace": "&& isHex(e.Block, 32)",
+      "why": "A lock with no height has no depth, and a funding or a claim rests on an output that may not be in a block."
+    },
+    {
+      "id": "swap-record-lets-a-responder-claim-before-the-secret-is-seen",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "(r.Role == Initiator || secretSeen) && seen[at]",
+      "replace": "seen[at]",
+      "why": "A responder's secret comes from a spend on a chain. An intent before that spend is a record of a claim with no source for its secret."
+    },
+    {
+      "id": "swap-record-a-later-entry-opens-a-closed-swap",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestCreateRefusesAHashHeldAndAnOpenOffer",
+      "find": "return slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Kind == EntryClosed })",
+      "replace": "return len(r.Entries) > 0 && r.Entries[len(r.Entries)-1].Kind == EntryClosed",
+      "why": "An entry after the close would open the swap again while its offer is taken by another: two open swaps of one offer."
     }
   ]
 }

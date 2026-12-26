@@ -43,8 +43,8 @@ const (
 	EntryFunded     = "funded"      // the signed funding and its outpoint
 	// EntryLockSeen holds the other party's lock: outpoint, value, block, bytes.
 	EntryLockSeen = "lock-seen"
-	// EntryClaimIntent names the one output the party claims. For an
-	// initiator the secret is possibly public from this entry on.
+	// EntryClaimIntent names the one output the party claims. An initiator's
+	// secret is possibly public from it on.
 	EntryClaimIntent = "claim-intent"
 	// EntryClaim names a signed claim. Its bytes are in Record.Claims.
 	EntryClaim      = "claim"
@@ -83,11 +83,9 @@ type Entry struct {
 }
 
 // Record is one swap as a Store keeps it. The fields from Secret on are
-// sealed on disk; the others are readable there and bound to the sealed
-// part.
+// sealed on disk; the others are readable there and bound to the sealed part.
 type Record struct {
-	// ID is the identifier of the terms, OfferID that of the offer the
-	// swap answers, or zero.
+	// ID is the terms' identifier, OfferID the answered offer's, or zero.
 	ID, OfferID ID
 	Role        Role
 	Terms       Terms
@@ -111,9 +109,9 @@ func (r Record) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprintf(f, "swap %s (%s, %d entries)", r.ID, r.Role, len(r.Entries))
 }
 
-// Closed reports whether the last entry closed the swap.
+// Closed reports whether an entry closed the swap. A later entry does not open it.
 func (r *Record) Closed() bool {
-	return len(r.Entries) > 0 && r.Entries[len(r.Entries)-1].Kind == EntryClosed
+	return slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Kind == EntryClosed })
 }
 
 // kinds holds, for each kind of entry, the lock it names (the party's own, the
@@ -140,8 +138,7 @@ func isHex(s string, n int) bool {
 	return err == nil && hex.EncodeToString(b) == s && (n == 0 || len(b) == n)
 }
 
-// check refuses with ErrRecord a record whose parts do not fit each other,
-// which no machine of this package writes. A Store runs it on every write and read.
+// check refuses with ErrRecord a record whose parts do not fit each other.
 func (r *Record) check() error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w %s: %s", ErrRecord, r.ID, fmt.Sprintf(format, a...))
@@ -158,8 +155,7 @@ func (r *Record) check() error {
 	} else if r.Role != Initiator {
 		return bad("the role is not known")
 	}
-	// The party's key on the chain that is not Soqucoin is its refund key
-	// where it funds there and its claim key where it claims there.
+	// On the other chain the party's key refunds its own lock or claims the other's.
 	keyHash := own.RefundKeyHash
 	if own.Chain == lockpair.Soqucoin {
 		keyHash = theirs.ClaimKeyHash
@@ -196,22 +192,23 @@ func (r *Record) check() error {
 		at, follows := fmt.Sprintf("%s:%d", e.TxID, e.Index), true
 		switch e.Kind {
 		case EntryFundIntent:
-			// A responder funds only after it saw the initiator's lock.
-			follows = !withdrawn && (r.Role == Initiator || len(seen) > 0)
+			// One funding a record: a second output of the script opens with
+			// the same secret. A responder funds only after it saw lock I.
+			follows = !fundIntent && !withdrawn && (r.Role == Initiator || len(seen) > 0)
 			fundIntent = true
 		case EntryFunded:
-			follows, funded = fundIntent, true
+			follows, funded = fundIntent && !funded, true
 		case EntryRefund:
 			follows = funded
 		case EntryLockSeen:
-			// The lock is an output of the amount or more; a lower one is
-			// never noted, so no intent can name it.
-			follows = e.Value >= theirs.Amount
+			// At the amount or more, in a block a reorganisation shows against.
+			follows = e.Value >= theirs.Amount && e.Height > 0 && isHex(e.Block, 32)
 			seen[at] = true
 		case EntryClaimIntent:
-			// After the party's own funding, and one output a swap: a
-			// second intent names the first's.
-			follows = funded && r.Secret != nil && seen[at] && (claimAt == "" || claimAt == at)
+			// After the party's own funding and, for a responder, the spend
+			// that showed the secret. One output a swap.
+			follows = funded && r.Secret != nil && (r.Role == Initiator || secretSeen) && seen[at] &&
+				(claimAt == "" || claimAt == at)
 			claimAt = at
 		case EntryClaim:
 			follows = claimAt != "" && r.Claims[e.TxID] != "" && isHex(r.Claims[e.TxID], 0)

@@ -57,14 +57,12 @@ type kdf struct {
 // writeKDF is what a write uses, as the keystore of package keys does.
 var writeKDF = kdf{Time: 3, Memory: 64 * 1024, Threads: 4}
 
-// ok holds a file's parameters inside the keystore's floor and ceiling,
-// before any key is derived: a file that asks for 64 GiB is not served.
+// ok holds parameters inside the keystore's range before a key is derived.
 func (k kdf) ok() bool {
 	return k.Time >= 3 && k.Time <= 16 && k.Memory >= 64<<10 && k.Memory <= 1<<20 && k.Threads >= 1 && k.Threads <= 16
 }
 
-// file is a record on disk. Everything but Sealed is readable and is the
-// additional data of the seal: a file with one value changed does not open.
+// file is a record on disk. All but Sealed is readable and bound by the seal.
 type file struct {
 	Version int    `json:"version"`
 	KDF     kdf    `json:"kdf"`
@@ -95,15 +93,14 @@ type sealed struct {
 	Claims map[string]string `json:"claims,omitempty"`
 }
 
-// Store keeps the records of a party's swaps, one file a swap, in one directory.
-// The secret, the key and every signed claim of a record are sealed under a key
-// stretched from the passphrase by Argon2id; the rest of the file is readable and
-// bound to the sealed part. A file is replaced whole and synced. One program uses
-// a directory: Put narrows two writers to the time of one write and no further.
+// Store keeps a party's swaps, one file a swap, in one directory. The secret, the
+// key and every signed claim are sealed under a key Argon2id stretches from the
+// passphrase; the rest is readable and bound to the seal. A file is replaced whole
+// and synced. One program uses a directory: Put narrows two writers to one write.
 type Store struct {
 	dir string
 	mu  sync.Mutex
-	// salt is drawn when the store opens, and every write seals under it.
+	// salt is what a write seals under: drawn at the start, then a read file's.
 	pass, salt []byte
 	keys       map[string]cipher.AEAD
 }
@@ -115,7 +112,8 @@ func openToOthers(info fs.FileInfo) bool {
 
 // OpenStore opens the store in dir, which it creates with mode 0700. It refuses
 // an empty passphrase and a directory other users can read or write (ErrStore).
-// It opens no record: another passphrase is seen at the first Get or Create.
+// It reads no owner and, on Windows, no mode: who may open the directory is the
+// operator's to set. Another passphrase shows at the first Get or Create.
 func OpenStore(dir, passphrase string) (*Store, error) {
 	if passphrase == "" {
 		return nil, fmt.Errorf("%w: the passphrase is empty", ErrStore)
@@ -159,8 +157,7 @@ func (s *Store) aead(salt []byte, k kdf) (cipher.AEAD, error) {
 	return a, err
 }
 
-// seal returns the file of a record that passes check. It refuses one whose
-// readable part holds a sealed value, as a claim's bytes in another entry would.
+// seal returns the file of a record that passes check, or refuses it.
 func (s *Store) seal(r *Record) ([]byte, error) {
 	if err := r.check(); err != nil {
 		return nil, err
@@ -183,13 +180,23 @@ func (s *Store) seal(r *Record) ([]byte, error) {
 	if err := errors.Join(errNonce, errPublic, errSealed, errKey); err != nil {
 		return nil, err
 	}
-	for _, hidden := range append(slices.Collect(maps.Values(r.Claims)), sec.Key, sec.Secret) {
-		if hidden != "" && bytes.Contains(aad, []byte(hidden)) {
+	// What the party alone knows stays out of the bytes it signed. The other
+	// party's funding may hold anything, and it chose a responder's secret.
+	hidden := append(slices.Collect(maps.Values(r.Claims)), sec.Key)
+	if r.Role == Initiator {
+		hidden = append(hidden, sec.Secret)
+	}
+	for _, e := range r.Entries {
+		if e.Kind != EntryLockSeen && slices.ContainsFunc(hidden, func(h string) bool { return strings.Contains(e.Raw, h) }) {
 			return nil, fmt.Errorf("%w %s: a readable field holds a sealed value", ErrRecord, r.ID)
 		}
 	}
 	f.Sealed = a.Seal(nil, f.Nonce, plain, aad)
-	return json.Marshal(f)
+	data, err := json.Marshal(f)
+	if err == nil && len(data) > maxRecordBytes {
+		return nil, fmt.Errorf("%w %s: the file would be longer than a read takes", ErrRecord, r.ID)
+	}
+	return data, err
 }
 
 // open reads the record of id from a file's bytes. It refuses bytes that are no
@@ -218,6 +225,8 @@ func (s *Store) open(id ID, data []byte) (*Record, error) {
 	if err := json.Unmarshal(plain, &sec); err != nil {
 		return bad("the sealed part is not read")
 	}
+	// A file the passphrase opened gives the store its salt: later runs stretch once.
+	s.salt = f.Salt
 	r := &Record{ID: unhex32(f.Swap.ID), Role: f.Swap.Role, OfferID: unhex32(f.Swap.OfferID), TipI: f.Swap.TipI,
 		TipR: f.Swap.TipR, Entries: f.Swap.Entries, Key: unhex(sec.Key), Claims: sec.Claims, read: len(f.Swap.Entries)}
 	if r.ID != id {
@@ -244,8 +253,8 @@ func (s *Store) get(id ID) (*Record, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %s", ErrNoRecord, id)
 	}
-	if err != nil || openToOthers(info) || info.Size() > maxRecordBytes {
-		return nil, fmt.Errorf("%w %s: the file is open to other users, too long, or not read: want mode 0600", ErrRecord, id)
+	if err != nil || !info.Mode().IsRegular() || openToOthers(info) || info.Size() > maxRecordBytes {
+		return nil, fmt.Errorf("%w %s: want a regular file of mode 0600 and 16 MiB at most", ErrRecord, id)
 	}
 	data, _ := os.ReadFile(s.path(id)) // a file that is not read is no record
 	return s.open(id, data)
@@ -260,7 +269,6 @@ func (s *Store) Get(id ID) (*Record, error) {
 }
 
 // List returns the identifiers of the records in the directory, ascending.
-// It opens none of them.
 func (s *Store) List() ([]ID, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -275,8 +283,7 @@ func (s *Store) List() ([]ID, error) {
 	return ids, nil
 }
 
-// write replaces the record's file. An error means the record is not known
-// to be on disk, and the step it was written for does not run.
+// write replaces the record's file. An error means: not known to be on disk.
 func (s *Store) write(r *Record, data []byte) error {
 	if err := atomicfile.WriteFile(s.path(r.ID), data, 0o600); err != nil {
 		return fmt.Errorf("swap: record %s is not known to be on disk: %w", r.ID, err)
@@ -285,17 +292,12 @@ func (s *Store) write(r *Record, data []byte) error {
 	return nil
 }
 
-// Create writes a new record. It opens every record of the store first and
-// refuses with ErrHeld an identifier or a hash the store holds, and an offer
-// with a swap not yet closed: a secret is for one swap, an offer one taker's at
-// a time. A record it cannot open is a refusal too, since its hash is not read.
+// Create writes a new record. It opens every record first and refuses with
+// ErrHeld an identifier or a hash the store holds and an offer with a swap not
+// yet closed. A record it cannot open is a refusal too: its hash is not read.
 func (s *Store) Create(r *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := s.seal(r)
-	if err != nil {
-		return err
-	}
 	// The name is asked for as well as listed: a file system that ignores
 	// case holds it in spellings List passes over.
 	if _, err := s.get(r.ID); !errors.Is(err, ErrNoRecord) {
@@ -313,6 +315,11 @@ func (s *Store) Create(r *Record) error {
 		if old.Terms.Hash == r.Terms.Hash || (r.OfferID != ID{} && old.OfferID == r.OfferID && !old.Closed()) {
 			return fmt.Errorf("%w: %s", ErrHeld, r.ID)
 		}
+	}
+	// Sealed after the reads, under the salt of the records the store holds.
+	data, err := s.seal(r)
+	if err != nil {
+		return err
 	}
 	return s.write(r, data)
 }

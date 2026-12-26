@@ -389,6 +389,11 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 		"bytes that are not hex":        entry(1, func(e *Entry) { e.Raw = "zz" }),
 		"a block that is not hex":       entry(2, func(e *Entry) { e.Block = "tip" }),
 		"a lock seen below the amount":  entry(2, func(e *Entry) { e.Value = 49_999_999 }),
+		"a lock seen in no block":       entry(2, func(e *Entry) { e.Block = "" }),
+		"a lock seen in half a hash":    entry(2, func(e *Entry) { e.Block = block[:32] }),
+		"a lock seen at no height":      entry(2, func(e *Entry) { e.Height = 0 }),
+		"a second intent to fund":       add(Entry{Kind: EntryFundIntent, Lock: LockI}),
+		"a second funding":              add(Entry{Kind: EntryFunded, Lock: LockI, TxID: txRefund, Raw: rawPublic}),
 		"a tip with no hash":            func(r *Record) { r.TipI.Hash = "" },
 		"a tip's hash in capitals":      func(r *Record) { r.TipR.Hash = strings.ToUpper(block) },
 		"a claim before the funding": func(r *Record) {
@@ -405,7 +410,7 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 		"a sealed claim no entry names":    func(r *Record) { r.Claims[txRefund] = rawClaim },
 		"an outcome on an open entry":      entry(0, func(e *Entry) { e.Outcome = OutcomeClean }),
 		"a second output to claim": func(r *Record) {
-			r.Entries = append(r.Entries, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: txRefund, Value: 50_000_000, Raw: rawPublic},
+			r.Entries = append(r.Entries, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: txRefund, Value: 50_000_000, Height: 311, Block: block, Raw: rawPublic},
 				Entry{Kind: EntryClaimIntent, Lock: LockR, TxID: txRefund})
 		},
 		"a refund of the other's lock":   add(Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Raw: rawPublic}),
@@ -425,6 +430,7 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 	responder := map[string]change{
 		"a funding before lock I was seen":         func(r *Record) { r.Secret, r.Entries, r.Claims = nil, r.Entries[1:3], nil },
 		"a secret no entry saw":                    drop(3),
+		"a claim intent before the secret is seen": func(r *Record) { r.Entries[3], r.Entries[4] = r.Entries[4], r.Entries[3] },
 		"a claim intent with no secret":            func(r *Record) { r.Secret = nil; r.Entries = slices.Delete(r.Entries, 3, 4) },
 		"a secret seen and none held":              func(r *Record) { r.Secret = nil; r.Entries, r.Claims = r.Entries[:4], nil },
 		"the responder's own lock as the one seen": entry(0, func(e *Entry) { e.Lock = LockR }),
@@ -475,7 +481,39 @@ func TestNoPublicFieldHoldsTheSecret(t *testing.T) {
 		}
 	}
 
+	// The attack on a responder. The initiator chose the secret, and it can
+	// put it in the funding of its own lock, or choose it from bytes the
+	// responder will sign, such as the identifier of the coin the responder
+	// funds with. The responder notes both before it knows the secret. Were
+	// the record refused once it holds the secret, the responder could never
+	// write its claim, and the initiator would take both coins.
 	s := newStore(t)
+	whole := responded(t)
+	whole.Entries[0].Raw, whole.Entries[2].Raw = "0200"+secret+"ac", "0100"+secret+"ffffffff"
+	early := *whole
+	early.Secret, early.Claims, early.Entries = nil, nil, slices.Clone(whole.Entries[:3])
+	create(t, s, &early)
+	early.Secret, early.Claims, early.Entries = whole.Secret, whole.Claims, whole.Entries
+	if err := s.Put(&early); err != nil {
+		t.Fatalf("a responder whose noted bytes hold the secret cannot write: %v", err)
+	}
+	// The same on an initiator, whose claim made the secret public: a later
+	// output of lock R with the secret in its bytes does not stop its writes.
+	s = newStore(t)
+	late := create(t, s, claimed(t))
+	late.Entries = append(late.Entries, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: txRefund, Value: 50_000_000,
+		Height: 312, Block: block, Raw: "0200" + secret + "ac"})
+	if err := s.Put(late); err != nil {
+		t.Fatalf("an initiator that noted a lock holding its secret cannot write: %v", err)
+	}
+	// A responder's key and claim are its own, and stay out of what it signed.
+	own := responded(t)
+	own.Entries[2].Raw = key
+	if err := newStore(t).Create(own); !errors.Is(err, ErrRecord) {
+		t.Fatalf("a responder's key in a readable field: %v, want ErrRecord", err)
+	}
+
+	s = newStore(t)
 	r := create(t, s, claimed(t))
 	data, err := os.ReadFile(s.path(r.ID))
 	if err != nil {
@@ -655,6 +693,12 @@ func TestCreateRefusesAHashHeldAndAnOpenOffer(t *testing.T) {
 	if err := s.Put(first); err != nil {
 		t.Fatal(err)
 	}
+	// An entry after the close, as a refund sent later is, does not open the
+	// swap again: its offer is free, and stays free.
+	first.Entries = append(first.Entries, Entry{Kind: EntryRaise, Lock: LockI, TxID: txRefund, Raw: rawPublic})
+	if err := s.Put(first); err != nil || !first.Closed() {
+		t.Fatalf("an entry after the close: %v, closed %v", err, first.Closed())
+	}
 	second := create(t, s, variant(1_500, 0x31, first.OfferID))
 	// And its hash stays held for good.
 	if err := s.Create(variant(1_600, 0x21, ID{})); !errors.Is(err, ErrHeld) {
@@ -701,6 +745,17 @@ func TestASecondRunAndAnotherPassphrase(t *testing.T) {
 	if err := again.Put(got); err != nil {
 		t.Fatalf("the second run's write: %v", err)
 	}
+	// The second run seals under the salt the first drew, a new record too:
+	// a store has one key however often its program starts.
+	another := sampleRecord(t, Responder)
+	another.Terms.Hash, another.OfferID = sha256.Sum256([]byte("another swap")), ID{}
+	another.ID, _ = another.Terms.ID()
+	create(t, again, another)
+	for _, id := range []ID{r.ID, another.ID} {
+		if salt := saltOf(t, again.path(id)); !bytes.Equal(salt, s.salt) || len(again.keys) != 1 {
+			t.Fatalf("record %s is not under the first run's salt, or the run derived %d keys", id, len(again.keys))
+		}
+	}
 	// The first run's copy is now behind the disk.
 	r.Entries = append(r.Entries, Entry{Kind: EntryClosed, Outcome: OutcomeComplete})
 	if err := s.Put(r); !errors.Is(err, ErrMoved) {
@@ -719,5 +774,44 @@ func TestASecondRunAndAnotherPassphrase(t *testing.T) {
 	}
 	if err := other.Create(responded(t)); !errors.Is(err, ErrRecord) {
 		t.Fatalf("a new record under another passphrase: %v, want ErrRecord", err)
+	}
+}
+
+// saltOf reads the salt of a record's file.
+func saltOf(t testing.TB, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f file
+	if err := json.Unmarshal(data, &f); err != nil || len(f.Salt) == 0 {
+		t.Fatalf("no salt in %s: %v", path, err)
+	}
+	return f.Salt
+}
+
+// A record whose file would be longer than a read takes is not written. The
+// other party chooses the size of its own funding, and a file the store
+// cannot read back is a swap nobody can drive.
+func TestARecordTooLongIsNotWritten(t *testing.T) {
+	s := newStore(t)
+	r := create(t, s, claimed(t))
+	long, err := s.Get(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long.Entries = append(long.Entries, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: txRefund, Value: 50_000_000,
+		Height: 311, Block: block, Raw: strings.Repeat("f1", maxRecordBytes/2)})
+	if err := s.Put(long); !errors.Is(err, ErrRecord) {
+		t.Fatalf("Put of a record over the limit: %v, want ErrRecord", err)
+	}
+	got, err := s.Get(r.ID)
+	if err != nil || !sameRecord(got, r) {
+		t.Fatalf("the record after the refused write: %v, %v", got, err)
+	}
+	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic})
+	if err := s.Put(got); err != nil {
+		t.Fatalf("the next write: %v", err)
 	}
 }
