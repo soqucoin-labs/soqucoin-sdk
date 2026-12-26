@@ -912,6 +912,17 @@ func TestANewDirectoryIsSynced(t *testing.T) {
 			t.Fatalf("OpenStore of %q from inside the directory: %v, synced %v, want %v", name, err, synced, parent)
 		}
 	}
+	// A working directory that is itself reached through a link: a relative
+	// name is taken from the directory the process is in, not from the link.
+	if wd := filepath.Join(t.TempDir(), "wd"); os.Symlink(dir, wd) == nil {
+		t.Chdir(wd)
+		for name, want := range map[string]string{".": dir, filepath.Join("..", "more"): more} {
+			synced = nil
+			if s, err := OpenStore(name, testPassphrase); err != nil || s.dir != want || !slices.Equal(synced, []string{parent}) {
+				t.Fatalf("OpenStore of %q from a linked working directory: %v, synced %v, want the store in %s", name, err, synced, want)
+			}
+		}
+	}
 	// On Windows a directory handle is not synced, and syncDir asks nothing.
 	if err := real(filepath.Join(parent, "none")); err == nil && runtime.GOOS != "windows" {
 		t.Fatal("the sync of a directory that does not exist gave no error")

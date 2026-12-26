@@ -7999,9 +7999,18 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestANewDirectoryIsSynced",
-      "find": "dir, err = filepath.Abs(dir)",
-      "replace": "err = nil",
+      "find": "dir, err = filepath.Join(wd, dir), errWD",
+      "replace": "err = errWD",
       "why": "The directory above a relative name such as a single dot is that name again, so the store's own entry in its parent is never forced out."
+    },
+    {
+      "id": "swap-store-a-working-directory-reached-through-a-link",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestANewDirectoryIsSynced",
+      "find": "wd, errWD = filepath.EvalSymlinks(wd)",
+      "replace": "errWD = nil",
+      "why": "A relative name joined to a working directory named through a link gives another path than the one the directory was made at: the store syncs the wrong parent, or opens another directory."
     }
   ]
 }
