@@ -147,7 +147,13 @@ func OpenStore(dir, passphrase string) (*Store, error) {
 		wd, errWD = filepath.EvalSymlinks(wd)
 	}
 	dir, err := filepath.EvalSymlinks(dir)
-	if err == nil && !filepath.IsAbs(dir) {
+	switch {
+	case err != nil || filepath.IsAbs(dir):
+	case runtime.GOOS == "windows":
+		// There the system reads a relative name, one from a drive's root
+		// too, by the text of the working directory, as Abs does.
+		dir, err = filepath.Abs(dir)
+	default:
 		dir, err = filepath.Join(wd, dir), errWD
 	}
 	if err == nil {
