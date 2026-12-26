@@ -7657,8 +7657,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows = !fundIntent && !withdrawn && (r.Role == Initiator || len(seen) > 0)",
-      "replace": "follows = !fundIntent && (withdrawn || r.Role == Initiator || len(seen) > 0)",
+      "find": "follows = !fundIntent && !withdrawn && !closed && (r.Role == Initiator || len(seen) > 0)",
+      "replace": "follows = !fundIntent && !closed && (withdrawn || r.Role == Initiator || len(seen) > 0)",
       "why": "A withdrawn swap told the other party nothing will be locked. A funding after it locks a coin for terms that were given up."
     },
     {
@@ -7666,8 +7666,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows = !fundIntent && !withdrawn && (r.Role == Initiator || len(seen) > 0)",
-      "replace": "follows = !fundIntent && !withdrawn",
+      "find": "follows = !fundIntent && !withdrawn && !closed && (r.Role == Initiator || len(seen) > 0)",
+      "replace": "follows = !fundIntent && !withdrawn && !closed",
       "why": "A responder that funds before the initiator's lock is on its node's chain has locked a coin against nothing."
     },
     {
@@ -7747,8 +7747,8 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestNoPublicFieldHoldsTheSecret",
-      "find": "strings.Contains(e.Raw, h) })",
-      "replace": "strings.HasPrefix(e.Raw, h) })",
+      "find": "strings.Contains(text, h) })",
+      "replace": "strings.HasPrefix(text, h) })",
       "why": "A claim recorded as a raise puts the secret in the readable part of the file before any chain shows it."
     },
     {
@@ -7810,8 +7810,8 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestNoPublicFieldHoldsTheSecret",
-      "find": "e.Kind != EntryLockSeen && slices.ContainsFunc",
-      "replace": "slices.ContainsFunc",
+      "find": "; e.Kind != EntryLockSeen {",
+      "replace": "; true {",
       "why": "The other party writes its own funding. With the secret in those bytes a record could not be written again, and the party could not record its claim or raise it."
     },
     {
@@ -7855,8 +7855,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows = !fundIntent && !withdrawn && (",
-      "replace": "follows = !withdrawn && (",
+      "find": "follows = !fundIntent && !withdrawn && !closed && (",
+      "replace": "follows = !withdrawn && !closed && (",
       "why": "A second intent lets a machine build a second funding, and the coin is locked twice for one swap."
     },
     {
@@ -7864,8 +7864,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows, funded = fundIntent && !funded, true",
-      "replace": "follows, funded = fundIntent, true",
+      "find": "follows, funded = fundIntent && !funded && !closed, true",
+      "replace": "follows, funded = fundIntent && !closed, true",
       "why": "Two fundings of one script are two outputs one secret opens, and the party gets one coin for them."
     },
     {
@@ -7903,6 +7903,51 @@
       "find": "return slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Kind == EntryClosed })",
       "replace": "return len(r.Entries) > 0 && r.Entries[len(r.Entries)-1].Kind == EntryClosed",
       "why": "An entry after the close would open the swap again while its offer is taken by another: two open swaps of one offer."
+    },
+    {
+      "id": "swap-record-takes-an-intent-to-fund-after-the-close",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "&& !withdrawn && !closed && (",
+      "replace": "&& !withdrawn && (",
+      "why": "A closed swap's offer can be taken again. A funding begun after the close is a second lock of the coin for an offer posted once."
+    },
+    {
+      "id": "swap-record-takes-a-funding-after-the-close",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "fundIntent && !funded && !closed, true",
+      "replace": "fundIntent && !funded, true",
+      "why": "An intent from before the close would let the funding be recorded and sent after the offer went to another swap."
+    },
+    {
+      "id": "swap-record-takes-a-tip-out-of-range",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": " || (r.TipI.Height|r.TipR.Height)>>32 != 0",
+      "replace": "",
+      "why": "A tip below zero or of 2^32 is one the pair's checks refuse, and a record's tips cannot be changed once written."
+    },
+    {
+      "id": "swap-store-leaves-the-tips-and-the-offer-unsearched",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "[]string{f.Swap.OfferID, r.TipI.Hash, r.TipR.Hash}",
+      "replace": "[]string{}",
+      "why": "A key written where a hash belongs would lie in the readable part of the file."
+    },
+    {
+      "id": "swap-store-leaves-an-entrys-identifier-and-block-unsearched",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "open = append(open, e.TxID, e.Block)",
+      "replace": "open = append(open, \"\", \"\")",
+      "why": "A key written as an identifier or a block's hash would lie in the readable part of the file."
     }
   ]
 }

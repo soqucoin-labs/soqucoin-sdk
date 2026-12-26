@@ -395,7 +395,17 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 		"a second intent to fund":       add(Entry{Kind: EntryFundIntent, Lock: LockI}),
 		"a second funding":              add(Entry{Kind: EntryFunded, Lock: LockI, TxID: txRefund, Raw: rawPublic}),
 		"a tip with no hash":            func(r *Record) { r.TipI.Hash = "" },
-		"a tip's hash in capitals":      func(r *Record) { r.TipR.Hash = strings.ToUpper(block) },
+		"a tip below zero":              func(r *Record) { r.TipI.Height = -1 },
+		"a tip of 2^32":                 func(r *Record) { r.TipR.Height = 1 << 32 },
+		"an intent to fund after the close": func(r *Record) {
+			r.Entries = []Entry{{Kind: EntryClosed, Outcome: OutcomeClean}, {Kind: EntryFundIntent, Lock: LockI}}
+			r.Claims = nil
+		},
+		"a funding after the close": func(r *Record) {
+			r.Entries = []Entry{{Kind: EntryFundIntent, Lock: LockI}, {Kind: EntryClosed, Outcome: OutcomeClean}, r.Entries[1]}
+			r.Claims = nil
+		},
+		"a tip's hash in capitals": func(r *Record) { r.TipR.Hash = strings.ToUpper(block) },
 		"a claim before the funding": func(r *Record) {
 			r.Entries = slices.Concat(r.Entries[2:4], r.Entries[:2], r.Entries[4:])
 		},
@@ -478,6 +488,20 @@ func TestNoPublicFieldHoldsTheSecret(t *testing.T) {
 		r.Entries = append(r.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: raw})
 		if err := newStore(t).Create(r); !errors.Is(err, ErrRecord) {
 			t.Fatalf("%s in a readable field: %v, want ErrRecord", name, err)
+		}
+	}
+
+	// The key in any other readable field the party fills is refused too.
+	for name, change := range map[string]func(r *Record){
+		"a tip's hash":           func(r *Record) { r.TipI.Hash = key },
+		"the offer's identifier": func(r *Record) { r.OfferID = ID(fill(0x05, 32)) },
+		"an entry's identifier":  func(r *Record) { r.Entries[1].TxID = key },
+		"an entry's block":       func(r *Record) { r.Entries[2].Block = key },
+	} {
+		r := claimed(t)
+		change(r)
+		if err := newStore(t).Create(r); !errors.Is(err, ErrRecord) {
+			t.Fatalf("the key as %s: %v, want ErrRecord", name, err)
 		}
 	}
 
@@ -755,6 +779,15 @@ func TestASecondRunAndAnotherPassphrase(t *testing.T) {
 		if salt := saltOf(t, again.path(id)); !bytes.Equal(salt, s.salt) || len(again.keys) != 1 {
 			t.Fatalf("record %s is not under the first run's salt, or the run derived %d keys", id, len(again.keys))
 		}
+	}
+	// So does a run whose first call writes a copy another run read.
+	third, err := OpenStore(dir, testPassphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txClaim, Raw: rawPublic})
+	if err := third.Put(got); err != nil || !bytes.Equal(saltOf(t, third.path(r.ID)), s.salt) || len(third.keys) != 1 {
+		t.Fatalf("a third run's first write: %v, or another salt, or %d keys derived", err, len(third.keys))
 	}
 	// The first run's copy is now behind the disk.
 	r.Entries = append(r.Entries, Entry{Kind: EntryClosed, Outcome: OutcomeComplete})

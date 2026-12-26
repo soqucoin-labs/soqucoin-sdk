@@ -103,8 +103,7 @@ type Record struct {
 	read int
 }
 
-// Format prints the identifier, the role and the count of entries under
-// every verb, so that no log or error holds a sealed field.
+// Format prints the identifier, the role and the count of entries under every verb.
 func (r Record) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprintf(f, "swap %s (%s, %d entries)", r.ID, r.Role, len(r.Entries))
 }
@@ -146,8 +145,8 @@ func (r *Record) check() error {
 	if id, err := r.Terms.ID(); err != nil || id != r.ID {
 		return bad("the identifier is not that of the terms")
 	}
-	if !isHex(r.TipI.Hash, 32) || !isHex(r.TipR.Hash, 32) {
-		return bad("a tip's hash is not 32 bytes in lowercase hex")
+	if !isHex(r.TipI.Hash, 32) || !isHex(r.TipR.Hash, 32) || (r.TipI.Height|r.TipR.Height)>>32 != 0 {
+		return bad("a tip's hash is not 32 bytes in lowercase hex, or its height is not below 2^32")
 	}
 	own, theirs, mine := r.Terms.Initiator, r.Terms.Responder, LockI
 	if r.Role == Responder {
@@ -173,7 +172,7 @@ func (r *Record) check() error {
 		return bad("an initiator's record holds no secret")
 	}
 
-	var fundIntent, funded, withdrawn, secretSeen bool
+	var fundIntent, funded, withdrawn, secretSeen, closed bool
 	seen, claimed, claimAt := map[string]bool{}, map[string]bool{}, ""
 	for i, e := range r.Entries {
 		k, known := kinds[e.Kind]
@@ -192,12 +191,12 @@ func (r *Record) check() error {
 		at, follows := fmt.Sprintf("%s:%d", e.TxID, e.Index), true
 		switch e.Kind {
 		case EntryFundIntent:
-			// One funding a record: a second output of the script opens with
-			// the same secret. A responder funds only after it saw lock I.
-			follows = !fundIntent && !withdrawn && (r.Role == Initiator || len(seen) > 0)
+			// One funding a record, and none once it is closed: a second output
+			// opens with the same secret. A responder funds only after it saw lock I.
+			follows = !fundIntent && !withdrawn && !closed && (r.Role == Initiator || len(seen) > 0)
 			fundIntent = true
 		case EntryFunded:
-			follows, funded = fundIntent && !funded, true
+			follows, funded = fundIntent && !funded && !closed, true
 		case EntryRefund:
 			follows = funded
 		case EntryLockSeen:
@@ -218,7 +217,7 @@ func (r *Record) check() error {
 		case EntryWithdrawn:
 			follows, withdrawn = !fundIntent, true
 		case EntryClosed:
-			follows = slices.Contains([]string{OutcomeClean, OutcomeComplete, OutcomeRefunded, OutcomeLost}, e.Outcome)
+			follows, closed = slices.Contains([]string{OutcomeClean, OutcomeComplete, OutcomeRefunded, OutcomeLost}, e.Outcome), true
 		}
 		if !follows {
 			return bad("entry %d, %s, does not follow from the entries before it", i, e.Kind)

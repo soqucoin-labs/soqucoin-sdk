@@ -180,16 +180,19 @@ func (s *Store) seal(r *Record) ([]byte, error) {
 	if err := errors.Join(errNonce, errPublic, errSealed, errKey); err != nil {
 		return nil, err
 	}
-	// What the party alone knows stays out of the bytes it signed. The other
-	// party's funding may hold anything, and it chose a responder's secret.
-	hidden := append(slices.Collect(maps.Values(r.Claims)), sec.Key)
+	// What the party alone knows stays out of the readable fields it fills. The
+	// other party's funding may hold anything, and it chose a responder's secret.
+	hidden, open := append(slices.Collect(maps.Values(r.Claims)), sec.Key), []string{f.Swap.OfferID, r.TipI.Hash, r.TipR.Hash}
 	if r.Role == Initiator {
 		hidden = append(hidden, sec.Secret)
 	}
 	for _, e := range r.Entries {
-		if e.Kind != EntryLockSeen && slices.ContainsFunc(hidden, func(h string) bool { return strings.Contains(e.Raw, h) }) {
-			return nil, fmt.Errorf("%w %s: a readable field holds a sealed value", ErrRecord, r.ID)
+		if open = append(open, e.TxID, e.Block); e.Kind != EntryLockSeen {
+			open = append(open, e.Raw)
 		}
+	}
+	if text := strings.Join(open, " "); slices.ContainsFunc(hidden, func(h string) bool { return strings.Contains(text, h) }) {
+		return nil, fmt.Errorf("%w %s: a readable field holds a sealed value", ErrRecord, r.ID)
 	}
 	f.Sealed = a.Seal(nil, f.Nonce, plain, aad)
 	data, err := json.Marshal(f)
@@ -298,8 +301,7 @@ func (s *Store) write(r *Record, data []byte) error {
 func (s *Store) Create(r *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// The name is asked for as well as listed: a file system that ignores
-	// case holds it in spellings List passes over.
+	// Asked for by name too: a file system that ignores case holds spellings List passes over.
 	if _, err := s.get(r.ID); !errors.Is(err, ErrNoRecord) {
 		return fmt.Errorf("%w: %s", ErrHeld, r.ID)
 	}
@@ -316,8 +318,7 @@ func (s *Store) Create(r *Record) error {
 			return fmt.Errorf("%w: %s", ErrHeld, r.ID)
 		}
 	}
-	// Sealed after the reads, under the salt of the records the store holds.
-	data, err := s.seal(r)
+	data, err := s.seal(r) // after the reads, under the salt of the records the store holds
 	if err != nil {
 		return err
 	}
@@ -331,16 +332,16 @@ func (s *Store) Create(r *Record) error {
 func (s *Store) Put(r *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := s.seal(r)
-	if err != nil {
-		return err
-	}
 	old, err := s.get(r.ID)
 	if err != nil {
 		return err
 	}
 	if len(old.Entries) != r.read {
 		return fmt.Errorf("%w: %s", ErrMoved, r.ID)
+	}
+	data, err := s.seal(r) // after the read, under the salt of the record on disk
+	if err != nil {
+		return err
 	}
 	if !r.extends(old) {
 		return fmt.Errorf("%w %s: it does not extend the record on disk", ErrRecord, r.ID)
