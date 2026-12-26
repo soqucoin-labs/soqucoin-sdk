@@ -86,8 +86,8 @@ type Note func(txid string, index uint32, rawHex string) error
 // nothing about the chain: the machine acts on no error and reads again.
 type Leg interface {
 	// Tip reads the node's tip, the hash as 32 bytes in lowercase hex. It refuses
-	// a node of another chain or network and one that is not synchronised.
-	Tip(ctx context.Context) (Tip, error)
+	// a node that is not of the side's chain and network, and one not synchronised.
+	Tip(ctx context.Context, of Side) (Tip, error)
 	// KeyHash returns the hash of the party's key on Soqucoin. A leg of another
 	// chain is not asked: there the key is the record's.
 	KeyHash(ctx context.Context) ([]byte, error)
@@ -98,8 +98,8 @@ type Leg interface {
 	// Holds reports whether the node holds the output unspent, its mempool counted.
 	Holds(ctx context.Context, txid string, index uint32) (bool, error)
 	// Audit passes an output that is unspent with no spend waiting, pays the
-	// lock's script with the amount or more, lies at the party's depth, and
-	// leaves toLock blocks or more before the lock height.
+	// lock's script with the amount or more at the depth its package audits at,
+	// and leaves toLock blocks or more before the lock height.
 	Audit(ctx context.Context, c Contract, at Found, toLock int64) error
 	// Fund builds and signs the funding of the party's own lock, hands it to
 	// note and sends it. It takes no secret: the contract holds the hash. pair is
@@ -134,9 +134,10 @@ type Chain struct {
 	Depth, Inclusion int64
 }
 
-// deep reports whether a spend lies in a block at the chain's depth below tip.
-func (c Chain) deep(tip Tip, s Spent) bool {
-	return s.Height > 0 && tip.Height-s.Height+1 >= c.Depth
+// deep reports whether a block at height lies at the chain's depth below tip.
+// Zero is the height of what is in no block.
+func (c Chain) deep(tip Tip, height int64) bool {
+	return height > 0 && tip.Height-height+1 >= c.Depth
 }
 
 // spend reads the spend of a lock's output; unspent is the leg's ErrNoSpend. A

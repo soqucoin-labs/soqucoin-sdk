@@ -187,12 +187,12 @@ func TestRow07HonestSwap(t *testing.T) {
 			b.clock = b.clock.Add(2 * DefaultPeriod)
 			b.want(ClosedComplete)
 
-			want := []string{EntryFundIntent, EntryFunded, EntryLockSeen, EntryClaimIntent, EntryClaim, EntryClosed}
+			want := []string{EntryFundIntent, EntryFunded, EntryLockSeen, EntryClaimIntent, EntryClaim, EntrySecretSeen, EntryClosed}
 			if !slices.Equal(b.kinds(), want) || !slices.Equal(b.i.events, []string{"fund"}) || !slices.Equal(b.r.events, []string{"claim"}) {
 				t.Fatalf("the record holds %v; chain I was sent %v and chain R %v", b.kinds(), b.i.events, b.r.events)
 			}
 			r := b.rec()
-			seen, closed, claim := r.Entries[2], r.Entries[5], b.r.spends[outpoint(lock)]
+			seen, closed, claim := r.Entries[2], r.Entries[6], b.r.spends[outpoint(lock)]
 			if seen.TxID != lock.TxID || seen.Value != lock.Value || seen.Height != lock.Height || seen.Block != lock.Block || seen.Raw != lock.Raw {
 				t.Fatalf("the noted lock %+v is not the one found, %+v", seen, lock)
 			}
@@ -274,7 +274,7 @@ func TestRow08TheResponderIsAwayPastTheLockHeight(t *testing.T) {
 	}
 	b.i.mine(3)
 	b.want(ClosedComplete)
-	if sentI(b) != 1 || !slices.Equal(b.kinds()[5:], []string{EntryClosed, EntryRefund}) {
+	if sentI(b) != 1 || !slices.Equal(b.kinds()[5:], []string{EntrySecretSeen, EntryClosed, EntryRefund}) {
 		t.Fatalf("after the refund was mined chain I was sent %v and the record holds %v", b.i.events, b.kinds())
 	}
 
@@ -335,9 +335,14 @@ func TestRow10TheRespondersRefundTakesLockR(t *testing.T) {
 			t.Fatalf("chain I was sent %v; the secret was handed to %d calls", b.i.events, b.secrets())
 		}
 	})
-	t.Run("and lock I is left: refunded at its height", func(t *testing.T) {
+	t.Run("and lock I is left: taken back once the refund of lock R is at its depth", func(t *testing.T) {
 		b, _ := refunded(t)
 		b.i.tip = b.terms.Initiator.LockHeight
+		b.want(StateAttention) // row W3-1: the refund of lock R is in a block, below its depth
+		if len(b.i.events) != 1 {
+			t.Fatalf("a refund of lock I went while the party's claim could still take lock R: %v", b.i.events)
+		}
+		b.r.mine(b.r.depth - 1)
 		b.want(StateRefunding)
 		b.i.mine(b.i.depth)
 		b.want(ClosedRefunded)
@@ -448,7 +453,7 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 		for _, gone := range []bool{false, true} {
 			b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 			b.locked()
-			b.lockR(b.offer.Wants.Amount, b.r.depth)
+			lock := b.lockR(b.offer.Wants.Amount, b.r.depth)
 			b.r.fail["claim"] = errScripted
 			if err := b.stepErr(); !errors.Is(err, errScripted) || b.kinds()[3] != EntryClaimIntent || len(b.kinds()) != 4 {
 				t.Fatalf("Step: %v with the record at %v", err, b.kinds())
@@ -460,7 +465,15 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 				for range 3 {
 					b.want(StateClaiming)
 				}
+				// Row W3-1 holds from the intent on: the entry of a claim can be lost.
 				b.i.tip = b.terms.Initiator.LockHeight
+				b.want(StateAttention)
+				if len(b.i.events) != 1 {
+					t.Fatalf("a refund of lock I went with the intent to claim on disk and lock R unspent: %v", b.i.events)
+				}
+				b.r.tip = b.terms.Responder.LockHeight + 1
+				b.r.spends[outpoint(lock)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
+				b.r.mine(b.r.depth - 1)
 				b.want(StateRefunding)
 			} else {
 				b.want(StateClaiming)
@@ -496,12 +509,12 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 		b.i.spends[outpoint(b.i.outs[LockI][0])] = Spent{TxID: txClaim, Secret: b.rec().Secret}
 		b.r.tip = b.terms.Responder.LockHeight + 2
 		b.want(StateClaiming)
-		b.want(StateClaimed)
 		if !slices.Equal(b.r.sent, []string{raw}) || b.secrets() != 1 {
 			t.Fatalf("chain R was sent %d recorded claims; the secret was handed to %d calls", len(b.r.sent), b.secrets())
 		}
+		b.want(StateClaimed)
 	})
-	t.Run("after the signed claim, past the margin: lock I is taken back at its height", func(t *testing.T) {
+	t.Run("after the signed claim, past the margin: no refund of lock I while lock R is unspent or its chain is not read", func(t *testing.T) {
 		b, _ := stoppedAtClaim(t)
 		b.i.tip, b.r.tip = b.terms.Initiator.LockHeight, b.terms.Responder.LockHeight
 		b.r.fail["tip"] = errScripted
@@ -514,8 +527,10 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 			t.Fatalf("a refund of lock I was sent while a signed claim may be on chain R, which is not read: %v", b.i.events)
 		}
 		b.r.fail["tip"] = nil
-		b.want(StateRefunding)
-		if len(b.r.sent)+len(b.r.events) != 0 || !slices.Equal(b.i.events, []string{"fund", "refund"}) {
+		for range 3 {
+			b.want(StateAttention)
+		}
+		if len(b.r.sent)+len(b.r.events) != 0 || len(b.i.events) != 1 {
 			t.Fatalf("chain I was sent %v and chain R %v", b.i.events, b.r.events)
 		}
 	})
@@ -576,33 +591,46 @@ func TestRow23TwoOutputsForLockR(t *testing.T) {
 // A secret a chain shows is used at once: no margin, no depth, also past
 // lock R's height. Here someone claims lock I before the initiator claimed.
 func TestASecretAChainShowsIsUsedAtOnce(t *testing.T) {
-	public := func(t *testing.T) (*bench, Found) {
-		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+	public := func(t *testing.T, wants lockpair.Chain) (*bench, Found) {
+		b := newBench(t, lockpair.Soqucoin, wants)
 		own := b.locked()
 		lock := b.lockR(b.offer.Wants.Amount, 1)
 		b.r.tip = b.terms.Responder.LockHeight + 3
 		b.i.spends[outpoint(own)] = Spent{TxID: txClaim, Secret: b.rec().Secret}
 		return b, lock
 	}
-	b, _ := public(t)
+	b, _ := public(t, lockpair.Litecoin)
 	b.want(StateClaiming)
 	b.want(StateClaimed)
 	b.r.mine(b.r.depth)
 	b.want(ClosedComplete)
-	if !slices.Equal(b.r.events, []string{"claim-public"}) || b.kinds()[4] != EntryClaim {
+	if !slices.Equal(b.r.events, []string{"claim-public"}) || !slices.Equal(b.kinds()[2:6], []string{EntrySecretSeen, EntryLockSeen, EntryClaimIntent, EntryClaim}) {
 		t.Fatalf("chain R was sent %v; the record holds %v", b.r.events, b.kinds())
 	}
 
-	t.Run("over the responder's waiting refund", func(t *testing.T) {
-		b, lock := public(t)
+	t.Run("over the responder's waiting refund, on a chain whose nodes replace one", func(t *testing.T) {
+		b, lock := public(t, lockpair.Bitcoin)
 		b.r.spends[outpoint(lock)] = Spent{TxID: txRefund}
 		b.want(StateClaiming)
 		if !slices.Equal(b.r.events, []string{"claim-public"}) || b.r.spends[outpoint(lock)].Secret == nil {
 			t.Fatalf("chain R was sent %v", b.r.events)
 		}
 	})
+	// otherchain.RedeemPublicSecret refuses there, and the machine infers nothing.
+	t.Run("not over a waiting refund on Litecoin, whose nodes replace none", func(t *testing.T) {
+		b, lock := public(t, lockpair.Litecoin)
+		b.r.spends[outpoint(lock)] = Spent{TxID: txRefund}
+		for range 3 {
+			if state, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errNoReplacement) || state != StateClaiming {
+				t.Fatalf("state %q, %v, want the leg's refusal beside the state", state, err)
+			}
+		}
+		if len(b.r.events) != 0 || b.r.spends[outpoint(lock)].Secret != nil {
+			t.Fatalf("chain R was sent %v over a refund its nodes do not replace", b.r.events)
+		}
+	})
 	t.Run("not once a block holds the responder's refund", func(t *testing.T) {
-		b, lock := public(t)
+		b, lock := public(t, lockpair.Litecoin)
 		b.r.spends[outpoint(lock)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
 		for range 3 {
 			b.want(StateClaiming)
@@ -638,8 +666,8 @@ func TestAWaitingClaimIsRaisedOnceABlock(t *testing.T) {
 			b.want(StateClaimed)
 			b.want(StateClaimed)
 			r := b.rec()
-			raise := r.Entries[5]
-			if !slices.Equal(b.r.raised, []string{claim}) || raise.Kind != kind || raise.Height != b.r.tip || (kind == EntryClaim) != (r.Claims[raise.TxID] != "") || (kind == EntryRaise) != (raise.Raw != "") {
+			raise := r.Entries[6]
+			if r.Entries[5].Kind != EntrySecretSeen || !slices.Equal(b.r.raised, []string{claim}) || raise.Kind != kind || raise.Height != b.r.tip || (kind == EntryClaim) != (r.Claims[raise.TxID] != "") || (kind == EntryRaise) != (raise.Raw != "") {
 				t.Fatalf("raised %d times; the entry is %+v", len(b.r.raised), raise)
 			}
 			b.r.mine(1)
@@ -808,6 +836,23 @@ func TestSettingsAndRecordsOfAnotherKind(t *testing.T) {
 		if _, err := m.Step(context.Background(), b.id); !errors.Is(err, ErrSettings) || !errors.Is(errTake, ErrSettings) {
 			t.Fatalf("%s: Step %v and Take %v, want ErrSettings", name, err, errTake)
 		}
+		if err := m.Withdraw(b.id); !errors.Is(err, ErrSettings) || len(b.kinds()) != 0 {
+			t.Fatalf("%s: Withdraw %v with the record at %v, want ErrSettings and no entry", name, err, b.kinds())
+		}
+	}
+	// A figure below the floor of package lockpair for the record's chain: a
+	// swap would close, or show its secret, on fewer blocks than any pair allows.
+	for name, low := range map[string]func(m *InitiatorMachine){
+		"a depth of 11 on Litecoin":     func(m *InitiatorMachine) { m.R.Depth = 11 },
+		"an inclusion of 9 on Soqucoin": func(m *InitiatorMachine) { m.I.Inclusion = 9 },
+		"a depth of 29 on Soqucoin":     func(m *InitiatorMachine) { m.I.Depth = 29 },
+		"an inclusion of 5 on Litecoin": func(m *InitiatorMachine) { m.R.Inclusion = 5 },
+	} {
+		m := *b.m
+		low(&m)
+		if _, err := m.Step(context.Background(), b.id); !errors.Is(err, ErrSettings) || len(b.i.events) != 0 {
+			t.Fatalf("%s: Step %v, want ErrSettings and nothing sent", name, err)
+		}
 	}
 	if _, err := b.m.Step(context.Background(), ID{1}); !errors.Is(err, ErrNoRecord) {
 		t.Fatalf("an unknown swap: %v", err)
@@ -815,6 +860,12 @@ func TestSettingsAndRecordsOfAnotherKind(t *testing.T) {
 	r := create(t, b.m.Store, sampleRecord(t, Responder))
 	if _, err := b.m.Step(context.Background(), r.ID); !errors.Is(err, ErrRecord) || len(b.i.events) != 0 {
 		t.Fatalf("a responder's record: %v", err)
+	}
+	if err := b.m.Withdraw(r.ID); !errors.Is(err, ErrRecord) {
+		t.Fatalf("Withdraw of a responder's record: %v, want ErrRecord", err)
+	}
+	if got, err := b.m.Store.Get(r.ID); err != nil || len(got.Entries) != 0 {
+		t.Fatalf("an initiator's machine closed a responder's record: %v, %v", got, err)
 	}
 }
 

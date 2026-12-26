@@ -4,6 +4,7 @@
 package swap
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -31,8 +32,8 @@ const (
 // time only when every check passes on readings of that pass: both nodes
 // answer, lock R passes its audit with the depth and the inclusion left before
 // its height, and lock I stands unspent at its depth as the one output of its
-// script. Whatever only takes back, or takes with a secret a chain already
-// shows, is tried whenever it may be valid.
+// script. A claim with a secret a chain already showed goes whenever it may be
+// valid, and so does a refund, until a claim of lock R is intended (mayRefund).
 type InitiatorMachine struct {
 	Party
 	// Period is how long after the swap closed complete the party sends no
@@ -59,8 +60,8 @@ func (m *InitiatorMachine) Take(ctx context.Context, o Offer, req Request) (Term
 	if err := errors.Join(m.check(), CheckRequest(o, req, at)); err != nil {
 		return Terms{}, err
 	}
-	tipI, errI := m.I.Tip(ctx)
-	tipR, errR := m.R.Tip(ctx)
+	tipI, errI := m.I.Tip(ctx, o.Gives)
+	tipR, errR := m.R.Tip(ctx, o.Wants)
 	offer, errID := o.ID()
 	if err := errors.Join(errI, errR, errID); err != nil {
 		return Terms{}, err
@@ -102,30 +103,39 @@ func (m *InitiatorMachine) Take(ctx context.Context, o Offer, req Request) (Term
 // Withdraw gives a swap up and closes it clean. The store refuses it once the
 // record holds the intent to fund.
 func (m *InitiatorMachine) Withdraw(id ID) error {
-	r, err := m.Store.Get(id)
+	r, err := m.own(id)
 	if err != nil {
 		return err
 	}
 	return m.add(r, "", Entry{Kind: EntryWithdrawn}, Entry{Kind: EntryClosed, Outcome: OutcomeClean})
 }
 
+// own reads an initiator's record, for a machine whose settings pass check.
+func (m *InitiatorMachine) own(id ID) (*Record, error) {
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	r, err := m.Store.Get(id)
+	if err == nil && r.Role != Initiator {
+		return nil, fmt.Errorf("%w %s: not an initiator's", ErrRecord, id)
+	}
+	return r, err
+}
+
 // mayRefund is the one place that decides a refund of lock I. None before its
 // height. After a swap that closed complete, none before the period has also
 // passed, by the party's clock, since the entry that closed it. Before that,
-// none while a signed claim of lock R may be on its chain and that chain is
-// not read.
-func (m *InitiatorMachine) mayRefund(r *Record, tipI Tip, closed *Entry, readR bool) bool {
-	period := m.Period
-	if period == 0 {
-		period = DefaultPeriod
-	}
+// none once the record holds the intent to claim lock R, until another's
+// spend took lock R at its depth (gone): a signed claim can still confirm.
+func (m *InitiatorMachine) mayRefund(r *Record, tipI Tip, closed *Entry, gone bool) bool {
+	period := cmp.Or(m.Period, DefaultPeriod)
 	if tipI.Height < r.Terms.Initiator.LockHeight {
 		return false
 	}
 	if closed != nil {
 		return m.now().Unix() >= closed.Time+int64(period/time.Second)
 	}
-	return readR || r.last(LockR, EntryClaim) == nil
+	return gone || r.last(LockR, EntryClaimIntent) == nil
 }
 
 // Step makes one pass over a swap. It reads the record and both chains, takes
@@ -133,22 +143,21 @@ func (m *InitiatorMachine) mayRefund(r *Record, tipI Tip, closed *Entry, readR b
 // An error means the pass ended early: nothing is inferred from it, and the
 // next pass reads everything again (after ErrMoved too).
 func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
-	if err := m.check(); err != nil {
-		return "", err
-	}
-	r, err := m.Store.Get(id)
+	r, err := m.own(id)
 	if err != nil {
 		return "", err
-	}
-	if r.Role != Initiator {
-		return "", fmt.Errorf("%w %s: not an initiator's", ErrRecord, id)
 	}
 	closed := r.last(0, EntryClosed)
 	if closed != nil && closed.Outcome != OutcomeComplete {
 		return State("closed-" + closed.Outcome), nil
 	}
+	// The depths and inclusions are held to lockpair's floors for the record's chains.
 	at := m.now()
-	tipI, err := m.I.Tip(ctx)
+	li, lr := m.pair(r.Terms.Initiator, r.Terms.Responder, r.TipI, r.TipR, at)
+	if err := lockpair.Room(li, lr, at); errors.Is(err, lockpair.ErrPair) {
+		return "", fmt.Errorf("%w: %v", ErrSettings, err)
+	}
+	tipI, err := m.I.Tip(ctx, r.Terms.Initiator.Side)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +171,14 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	if len(own) == 0 || funded == nil {
 		return m.fund(ctx, r, ci, funded, len(own) > 0, tipI, at)
 	}
+	// Two outputs of lock I open with one secret: none is shown, and each is
+	// taken back in turn, the next once a refund took the one before at its depth.
+	attention, floor := len(own) > 1, int64(0)
 	sI, unspentI, err := m.I.spend(ctx, ci, own[0])
+	for ; err == nil && len(own) > 1 && !unspentI && sI.Secret == nil && m.I.deep(tipI, sI.Height); own = own[1:] {
+		floor = sI.Height
+		sI, unspentI, err = m.I.spend(ctx, ci, own[1])
+	}
 	if err != nil {
 		return "", err
 	}
@@ -174,8 +190,8 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		last, raw := r.last(LockI, EntryRefund), ""
 		if last != nil && last.Height >= tipI.Height {
 			return state, nil // once a block
-		} else if last != nil {
-			raw = last.Raw
+		} else if last != nil && last.Height >= floor {
+			raw = last.Raw // signed below floor, it took back the output before this one
 		}
 		return state, m.I.Refund(ctx, ci, own[0], raw, func(txid string, _ uint32, rawHex string) error {
 			return m.add(r, "", Entry{Kind: EntryRefund, Lock: LockI, TxID: txid, Height: tipI.Height, Raw: rawHex})
@@ -190,7 +206,7 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 
 	// Lock R: the one output the record noted, else the first the chain holds.
 	cr, noted := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}, r.last(LockR, EntryLockSeen)
-	tipR, errR := m.R.Tip(ctx)
+	tipR, errR := m.R.Tip(ctx, r.Terms.Responder.Side)
 	var lockR *Found
 	if noted != nil {
 		lockR = &Found{TxID: noted.TxID, Index: noted.Index, Value: noted.Value, Height: noted.Height, Block: noted.Block, Raw: noted.Raw}
@@ -212,13 +228,14 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	// could carry a public secret too; read this way the party never refunds
 	// lock I early on a claim that did land.
 	claimedR := spentR && sR.Secret != nil
+	gone := spentR && !claimedR && m.R.deep(tipR, sR.Height) // another's spend took lock R
 	closing := Entry{Kind: EntryClosed}
 	switch {
-	case claimedR && m.R.deep(tipR, sR):
+	case claimedR && m.R.deep(tipR, sR.Height):
 		closing.Outcome, closing.Height, closing.Block = OutcomeComplete, sR.Height, sR.Block
-	case !open && !takenI && m.I.deep(tipI, sI):
+	case !open && !takenI && m.I.deep(tipI, sI.Height):
 		closing.Outcome, closing.Height, closing.Block = OutcomeRefunded, sI.Height, sI.Block
-	case takenI && m.I.deep(tipI, sI) && errR == nil && (lockR == nil || (spentR && !claimedR && m.R.deep(tipR, sR))):
+	case takenI && m.I.deep(tipI, sI.Height) && errR == nil && (lockR == nil || gone):
 		closing.Outcome, closing.Height, closing.Block = OutcomeLost, sI.Height, sI.Block
 	}
 	if closing.Outcome != "" {
@@ -227,11 +244,27 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		}
 		return State("closed-" + closing.Outcome), nil
 	}
+	// A secret a chain showed stays public when its spend leaves the node: the
+	// record holds that spend from the pass that read it.
+	public := r.last(LockI, EntrySecretSeen) != nil || r.last(LockR, EntrySecretSeen) != nil
+	if seen := (Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: sR.TxID}); !public && (takenI || claimedR) {
+		if takenI {
+			seen.Lock, seen.TxID = LockI, sI.TxID
+		}
+		if err := m.add(r, "", seen); err != nil {
+			return "", err
+		}
+		public = true
+	}
 	if claimedR {
 		// The claim waits: raised once a block. On Bitcoin a raise is a new claim.
 		newest := r.last(LockR, EntryClaim, EntryRaise)
 		if sR.Height > 0 || newest == nil || newest.Height >= tipR.Height {
 			return StateClaimed, nil
+		}
+		// Recorded, and perhaps never sent: its bytes go before a raise names it.
+		if err := m.R.Send(ctx, newest.Raw+r.Claims[newest.TxID]); err != nil {
+			return StateClaimed, err
 		}
 		return StateClaimed, m.R.Raise(ctx, cr, *lockR, newest.TxID, func(txid string, _ uint32, raw string) error {
 			if e := (Entry{Kind: EntryClaim, Lock: LockR, TxID: txid, Height: tipR.Height}); r.Terms.Responder.Chain == lockpair.Bitcoin {
@@ -240,28 +273,27 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 			return m.add(r, "", Entry{Kind: EntryRaise, Lock: LockR, TxID: txid, Height: tipR.Height, Raw: raw})
 		})
 	}
-	attention := len(own) > 1 // two outputs of lock I open with one secret
 	if lockR != nil && errR == nil && (unspentR || sR.Height == 0) {
 		switch {
-		case takenI: // the secret is public: no margin applies
+		case public: // a chain showed the secret: no margin applies
 			return StateClaiming, m.claim(ctx, r, cr, *lockR, tipR, true)
-		case !attention && unspentI && unspentR && m.I.Audit(ctx, ci, own[0], 1) == nil &&
-			m.R.Audit(ctx, cr, *lockR, m.R.Depth+m.R.Inclusion) == nil:
+		case !attention && unspentI && unspentR && m.I.deep(tipI, own[0].Height) && m.R.deep(tipR, lockR.Height) &&
+			m.I.Audit(ctx, ci, own[0], 1) == nil && m.R.Audit(ctx, cr, *lockR, m.R.Depth+m.R.Inclusion) == nil:
 			// The first show: both nodes answered, both locks are unspent, lock I
 			// is the one output of its script at its depth, and lock R passes
 			// with its depth and inclusion left. A refusal shows nothing.
 			return StateClaiming, m.claim(ctx, r, cr, *lockR, tipR, false)
 		}
 	}
-	if open && m.mayRefund(r, tipI, nil, errR == nil) {
+	if open && m.mayRefund(r, tipI, nil, gone) {
 		return refund(StateRefunding)
 	}
 	switch {
-	case attention:
-		return StateAttention, errR
+	case attention || (open && tipI.Height >= r.Terms.Initiator.LockHeight):
+		return StateAttention, errR // also a refund that waits on a signed claim's lock R
 	case !unspentI && !takenI:
 		return StateRefunding, errR
-	case takenI || r.last(LockR, EntryClaimIntent) != nil:
+	case public || r.last(LockR, EntryClaimIntent) != nil:
 		return StateClaiming, errR
 	}
 	return StateLocked, errR
@@ -282,7 +314,7 @@ func (m *InitiatorMachine) fund(ctx context.Context, r *Record, c Contract, fund
 			return StateFunding, err
 		}
 	}
-	tipR, err := m.R.Tip(ctx)
+	tipR, err := m.R.Tip(ctx, r.Terms.Responder.Side)
 	if err != nil {
 		return "", err
 	}

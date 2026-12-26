@@ -27,6 +27,12 @@ var (
 	errShallow   = errors.New("scripted: the funding is below the depth")
 	errTooNear   = errors.New("scripted: the lock height is too near the tip")
 	errEarly     = errors.New("scripted: the tip is below the lock height")
+	// errOtherChain: the leg is not of the chain and network a reading is for.
+	errOtherChain = errors.New("scripted: the node is of another chain or network")
+	// errNotWaiting: a raise names a transaction the node does not hold.
+	errNotWaiting = errors.New("scripted: the transaction to raise does not wait at the node")
+	// errNoReplacement: a spend waits, and the chain's nodes replace none.
+	errNoReplacement = errors.New("scripted: a spend of the output waits and is not replaced")
 )
 
 // figures are the depth and the inclusion a party runs each chain under, the
@@ -65,9 +71,12 @@ type scripted struct {
 	// transaction of a kind. events is what reached the node, in order.
 	effects map[string]func()
 	calls   map[string]int
-	events  []string
-	sent    []string
-	raised  []string
+	// held are the transactions that reached the node. Sent again they change
+	// nothing; a case that drops one from the node deletes it here.
+	held   map[string]bool
+	events []string
+	sent   []string
+	raised []string
 	// onSend runs as bytes reach the node, before as a transaction is signed.
 	onSend func(txid, raw string)
 	before func(method string)
@@ -75,7 +84,7 @@ type scripted struct {
 
 func newScripted(chain lockpair.Chain, tip int64) *scripted {
 	return &scripted{chain: chain, tip: tip, depth: figures[chain][0], outs: map[Which][]Found{}, spends: map[string]Spent{},
-		fail: map[string]error{}, stop: map[string]bool{}, effects: map[string]func(){}, calls: map[string]int{}}
+		fail: map[string]error{}, stop: map[string]bool{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{}}
 }
 
 func outpoint(f Found) string { return fmt.Sprintf("%s:%d", f.TxID, f.Index) }
@@ -122,6 +131,10 @@ func (l *scripted) sign(what string, index uint32, extra []byte, note Note, effe
 	sum := sha256.Sum256(seed)
 	txid, raw := hex.EncodeToString(sum[:]), hex.EncodeToString(append(seed, extra...))
 	l.effects[raw] = func() {
+		if l.held[txid] {
+			return
+		}
+		l.held[txid] = true
 		if l.onSend != nil {
 			l.onSend(txid, raw)
 		}
@@ -138,8 +151,17 @@ func (l *scripted) sign(what string, index uint32, extra []byte, note Note, effe
 	return nil
 }
 
-func (l *scripted) Tip(context.Context) (Tip, error) {
+func (l *scripted) Tip(_ context.Context, of Side) (Tip, error) {
+	if of.Chain != l.chain || of.Network != genesis[l.chain] {
+		return Tip{}, errOtherChain
+	}
 	return Tip{Height: l.tip, Hash: blockHash(l.tip)}, l.fail["tip"]
+}
+
+// evict drops the spend of an output that waits from the node.
+func (l *scripted) evict(at Found) {
+	delete(l.held, l.spends[outpoint(at)].TxID)
+	delete(l.spends, outpoint(at))
 }
 
 func (l *scripted) KeyHash(context.Context) ([]byte, error) { return fill(0x40, 32), l.fail["keyhash"] }
@@ -216,6 +238,10 @@ func (l *scripted) ClaimPublic(_ context.Context, _ Contract, at Found, secret [
 	l.calls["secret"]++
 	if s, spent := l.spends[outpoint(at)]; spent && s.Height > 0 {
 		return errNotFunded
+	} else if spent && l.chain != lockpair.Bitcoin && l.chain != lockpair.Soqucoin {
+		// otherchain.RedeemPublicSecret: a Litecoin or Dogecoin node names no
+		// waiting spend and replaces none.
+		return errNoReplacement
 	}
 	return l.sign("claim-public", 0, secret[:], note, func(txid, _ string) {
 		l.spends[outpoint(at)] = Spent{TxID: txid, Secret: &secret}
@@ -224,6 +250,9 @@ func (l *scripted) ClaimPublic(_ context.Context, _ Contract, at Found, secret [
 
 func (l *scripted) Raise(_ context.Context, _ Contract, at Found, waiting string, note Note) error {
 	l.raised = append(l.raised, waiting)
+	if !l.held[waiting] {
+		return errNotWaiting
+	}
 	was := l.spends[outpoint(at)]
 	var extra []byte
 	if l.chain == lockpair.Bitcoin {
