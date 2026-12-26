@@ -7765,7 +7765,7 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestModes",
-      "find": "\tif err != nil || openToOthers(info) {",
+      "find": "\tif err != nil || !info.IsDir() || openToOthers(info) {",
       "replace": "\tif err != nil || !info.IsDir() {",
       "why": "In a directory another user can write, any record can be deleted or put back as it was a day ago."
     },
