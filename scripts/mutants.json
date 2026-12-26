@@ -7570,6 +7570,384 @@
       "find": "\tif again != nil {",
       "replace": "\tif again != nil && out != nil {",
       "why": "A spend that waited can leave the mempool between the two calls. The output is then unspent again, and an answer of gone would send the caller to look for a spend no block holds."
+    },
+    {
+      "id": "swap-record-takes-a-secret-of-another-hash",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "\tif r.Secret != nil && sha256.Sum256(r.Secret[:]) != r.Terms.Hash {",
+      "replace": "\tif r.Secret != nil && sha256.Sum256(r.Secret[:]) != r.Terms.Hash && r.Role == Responder {",
+      "why": "A record whose secret does not open the terms' hash sends a claim no node takes, and a responder that stored a wrong secret never claims."
+    },
+    {
+      "id": "swap-record-takes-an-initiator-with-no-secret",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "\tif r.Role == Initiator && r.Secret == nil {",
+      "replace": "\tif r.Role == Initiator && r.Secret == nil && len(r.Entries) > 0 {",
+      "why": "The secret is on disk before its hash leaves the process. A first record without it gives terms nobody can ever open."
+    },
+    {
+      "id": "swap-record-takes-a-key-the-terms-do-not-name",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "err != nil || !bytes.Equal(kh[:], keyHash) {",
+      "replace": "err != nil || !bytes.Equal(kh[:0], keyHash[:0]) {",
+      "why": "The other chain's key is what refunds or claims there. A record with another swap's key locks a coin its holder cannot sign for."
+    },
+    {
+      "id": "swap-record-takes-a-claim-intent-before-the-funding",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows = funded && r.Secret != nil && (r.Role",
+      "replace": "follows = r.Secret != nil && (r.Role",
+      "why": "An initiator that claims before its own lock is funded takes the responder's coin and leaves it nothing to claim."
+    },
+    {
+      "id": "swap-record-takes-an-intent-for-an-output-not-seen",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "secretSeen) && seen[at] &&",
+      "replace": "secretSeen) &&",
+      "why": "The output a claim names was read from the party's node at the amount. An intent for any other output is a claim of a lock nobody checked."
+    },
+    {
+      "id": "swap-record-takes-a-second-output",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "(claimAt == \"\" || claimAt == at)",
+      "replace": "(claimAt == \"\" || claimAt != \"\")",
+      "why": "A swap spends one output. A second intent for another output takes more than the agreed amount from a party that funded twice."
+    },
+    {
+      "id": "swap-record-notes-a-lock-below-the-amount",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows = e.Value >= theirs.Amount",
+      "replace": "follows = e.Value > 0",
+      "why": "A lock below the amount, once noted, can be named by a claim intent, and the claim shows the secret for a part payment."
+    },
+    {
+      "id": "swap-record-takes-public-bytes-on-a-claim",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "k.raw != (e.Raw != \"\")",
+      "replace": "(k.raw && e.Raw == \"\")",
+      "why": "A claim's bytes hold the secret. In the readable field they are open to anyone who reads the file before a chain shows them."
+    },
+    {
+      "id": "swap-record-takes-an-entry-for-the-wrong-lock",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "\"own\": e.Lock == mine,",
+      "replace": "\"own\": e.Lock == mine || e.Lock == LockI+LockR-mine,",
+      "why": "A party funds and refunds its own lock. A funding recorded for the other party's lock is a record no machine wrote."
+    },
+    {
+      "id": "swap-record-takes-a-funding-after-a-withdrawal",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows = !fundIntent && !withdrawn && !closed && (r.Role == Initiator || len(seen) > 0)",
+      "replace": "follows = !fundIntent && !closed && (withdrawn || r.Role == Initiator || len(seen) > 0)",
+      "why": "A withdrawn swap told the other party nothing will be locked. A funding after it locks a coin for terms that were given up."
+    },
+    {
+      "id": "swap-record-lets-a-responder-fund-before-it-saw-lock-i",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows = !fundIntent && !withdrawn && !closed && (r.Role == Initiator || len(seen) > 0)",
+      "replace": "follows = !fundIntent && !withdrawn && !closed",
+      "why": "A responder that funds before the initiator's lock is on its node's chain has locked a coin against nothing."
+    },
+    {
+      "id": "swap-record-put-takes-a-changed-entry",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordOnlyGrows",
+      "find": "len(r.Entries) < len(old.Entries) || !slices.Equal(r.Entries[:len(old.Entries)], old.Entries) {",
+      "replace": "len(r.Entries) < len(old.Entries) {",
+      "why": "An entry changed in place can turn a funding's outpoint into another, and the next restart sends or refunds the wrong output."
+    },
+    {
+      "id": "swap-record-put-takes-changed-claim-bytes",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordOnlyGrows",
+      "find": "\t\tif r.Claims[id] != raw {",
+      "replace": "\t\tif r.Claims[id] == \"\" && raw != \"\" {",
+      "why": "The recorded bytes of a claim are what a restart sends once the secret is public. Other bytes under the same identifier are another transaction."
+    },
+    {
+      "id": "swap-record-prints-its-fields",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordPrintsNoSecret",
+      "find": "func (r Record) Format(f fmt.State, _ rune) {",
+      "replace": "func (r Record) format(f fmt.State, _ rune) {",
+      "why": "Without the method every verb prints the secret and the key as numbers, into whatever log a caller writes a record to."
+    },
+    {
+      "id": "swap-record-marshals-its-secret",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordPrintsNoSecret",
+      "find": "\tSecret *[32]byte `json:\"-\"`",
+      "replace": "\tSecret *[32]byte",
+      "why": "A logger that writes JSON marshals a record. The secret then stands in the log as an array of numbers."
+    },
+    {
+      "id": "swap-store-seal-binds-the-parameters-alone",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestAChangedRecordIsRefused",
+      "find": "\tf.Sealed = nil\n\treturn json.Marshal(f)",
+      "replace": "\treturn json.Marshal(f.KDF)",
+      "why": "With the readable part unbound, terms of a lower amount or a record without its claim intent open under the old seal."
+    },
+    {
+      "id": "swap-store-reads-a-record-under-another-name",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestARecordUnderAnotherNameIsRefused",
+      "find": "\tif r.ID != id {",
+      "replace": "\tif r.ID == (ID{}) {",
+      "why": "A file under another swap's name hands that swap's caller a record it did not ask for, with its secret and its key."
+    },
+    {
+      "id": "swap-store-reads-bytes-after-the-record",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestAChangedRecordIsRefused",
+      "find": "if _, err := dec.Token(); err != io.EOF {",
+      "replace": "if _, err := dec.Token(); err != io.EOF && err != nil {",
+      "why": "A file with a second record after the first is two readings of one file for two programs."
+    },
+    {
+      "id": "swap-store-put-takes-a-copy-the-disk-has-passed",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestTwoWritersOfOneRecord",
+      "find": "\tif len(old.Entries) != r.read {",
+      "replace": "\tif len(old.Entries) > len(r.Entries) {",
+      "why": "Two programs that each add a fund intent to the same copy both go on to fund, and one secret opens both outputs."
+    },
+    {
+      "id": "swap-store-writes-a-sealed-value-in-a-readable-field",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "strings.Contains(text, h) })",
+      "replace": "strings.HasPrefix(text, h) })",
+      "why": "A claim recorded as a raise puts the secret in the readable part of the file before any chain shows it."
+    },
+    {
+      "id": "swap-store-reads-a-file-open-to-others",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestModes",
+      "find": "\tif err != nil || !info.Mode().IsRegular() || openToOthers(info) || info.Size() > maxRecordBytes {",
+      "replace": "\tif err != nil || !info.Mode().IsRegular() || info.Size() > maxRecordBytes {",
+      "why": "A record another user can write is one they can replace with an older copy; one they can read gives them the sealed part to guess at."
+    },
+    {
+      "id": "swap-store-opens-a-directory-open-to-others",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestModes",
+      "find": "\tif err != nil || openToOthers(info) {",
+      "replace": "\tif err != nil || !info.IsDir() {",
+      "why": "In a directory another user can write, any record can be deleted or put back as it was a day ago."
+    },
+    {
+      "id": "swap-store-runs-parameters-above-the-ceiling",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestKDFRange",
+      "find": "k.Memory <= 1<<20 && ",
+      "replace": "",
+      "why": "A file that asks Argon2id for 64 GiB ends the process that holds every open swap."
+    },
+    {
+      "id": "swap-store-runs-parameters-below-the-floor",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestKDFRange",
+      "find": "k.Memory >= 64<<10 && ",
+      "replace": "",
+      "why": "A record sealed with a few kilobytes of memory opens without a word while its passphrase is cheap to guess."
+    },
+    {
+      "id": "swap-store-create-takes-a-hash-it-holds",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestCreateRefusesAHashHeldAndAnOpenOffer",
+      "find": "\t\tif old.Terms.Hash == r.Terms.Hash || (",
+      "replace": "\t\tif (",
+      "why": "A hash seen before has a secret an earlier swap made public, so whoever funds against it loses the coin to anyone."
+    },
+    {
+      "id": "swap-store-create-takes-an-offer-with-an-open-swap",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestCreateRefusesAHashHeldAndAnOpenOffer",
+      "find": "old.OfferID == r.OfferID && !old.Closed()",
+      "replace": "old.OfferID == r.OfferID && old.Closed()",
+      "why": "Two open swaps of one offer are two locks of the maker's coin for an offer it posted once."
+    },
+    {
+      "id": "swap-store-refuses-a-record-for-the-other-partys-bytes",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "; e.Kind != EntryLockSeen {",
+      "replace": "; true {",
+      "why": "The other party writes its own funding. With the secret in those bytes a record could not be written again, and the party could not record its claim or raise it."
+    },
+    {
+      "id": "swap-store-searches-a-responders-record-for-the-secret",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "\tif r.Role == Initiator {\n\t\thidden = append(hidden, sec.Secret)",
+      "replace": "\tif r.Role != \"\" {\n\t\thidden = append(hidden, sec.Secret)",
+      "why": "The initiator chooses the secret and can choose it from bytes the responder signs. A responder refused for them never records its claim and loses its coin."
+    },
+    {
+      "id": "swap-store-reads-what-is-no-regular-file",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestANamedPipeIsNotRead",
+      "find": "!info.Mode().IsRegular() || openToOthers(info)",
+      "replace": "openToOthers(info)",
+      "why": "A named pipe under a record's name holds the store's lock until someone writes to it, and every swap of the store stops with it."
+    },
+    {
+      "id": "swap-store-writes-a-file-it-cannot-read-back",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestARecordTooLongIsNotWritten",
+      "find": "if err == nil && len(data) > maxRecordBytes {",
+      "replace": "if err == nil && len(data) > maxRecordBytes*2 {",
+      "why": "A file over the limit of a read replaces a record that could be read, and the swap can no longer be driven."
+    },
+    {
+      "id": "swap-store-keeps-a-salt-for-each-run",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestASecondRunAndAnotherPassphrase",
+      "find": "\ts.salt = f.Salt\n",
+      "replace": "",
+      "why": "A salt for each run is a key for each run, and a store of many runs stretches the passphrase once for each while it holds the lock."
+    },
+    {
+      "id": "swap-record-takes-a-second-intent-to-fund",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows = !fundIntent && !withdrawn && !closed && (",
+      "replace": "follows = !withdrawn && !closed && (",
+      "why": "A second intent lets a machine build a second funding, and the coin is locked twice for one swap."
+    },
+    {
+      "id": "swap-record-takes-a-second-funding",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows, funded = fundIntent && !funded && !closed, true",
+      "replace": "follows, funded = fundIntent && !closed, true",
+      "why": "Two fundings of one script are two outputs one secret opens, and the party gets one coin for them."
+    },
+    {
+      "id": "swap-record-notes-a-lock-in-no-block",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "&& e.Height > 0 && isHex(e.Block, 32)",
+      "replace": "&& e.Height > 0",
+      "why": "A lock noted with no block cannot be held against a reorganisation, and a funding or a claim rests on it."
+    },
+    {
+      "id": "swap-record-notes-a-lock-at-no-height",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "&& e.Height > 0 && isHex(e.Block, 32)",
+      "replace": "&& isHex(e.Block, 32)",
+      "why": "A lock with no height has no depth, and a funding or a claim rests on an output that may not be in a block."
+    },
+    {
+      "id": "swap-record-lets-a-responder-claim-before-the-secret-is-seen",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "(r.Role == Initiator || secretSeen) && seen[at]",
+      "replace": "seen[at]",
+      "why": "A responder's secret comes from a spend on a chain. An intent before that spend is a record of a claim with no source for its secret."
+    },
+    {
+      "id": "swap-record-a-later-entry-opens-a-closed-swap",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestCreateRefusesAHashHeldAndAnOpenOffer",
+      "find": "return slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Kind == EntryClosed })",
+      "replace": "return len(r.Entries) > 0 && r.Entries[len(r.Entries)-1].Kind == EntryClosed",
+      "why": "An entry after the close would open the swap again while its offer is taken by another: two open swaps of one offer."
+    },
+    {
+      "id": "swap-record-takes-an-intent-to-fund-after-the-close",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "&& !withdrawn && !closed && (",
+      "replace": "&& !withdrawn && (",
+      "why": "A closed swap's offer can be taken again. A funding begun after the close is a second lock of the coin for an offer posted once."
+    },
+    {
+      "id": "swap-record-takes-a-funding-after-the-close",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "fundIntent && !funded && !closed, true",
+      "replace": "fundIntent && !funded, true",
+      "why": "An intent from before the close would let the funding be recorded and sent after the offer went to another swap."
+    },
+    {
+      "id": "swap-record-takes-a-tip-out-of-range",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": " || (r.TipI.Height|r.TipR.Height)>>32 != 0",
+      "replace": "",
+      "why": "A tip below zero or of 2^32 is one the pair's checks refuse, and a record's tips cannot be changed once written."
+    },
+    {
+      "id": "swap-store-leaves-the-tips-and-the-offer-unsearched",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "[]string{f.Swap.OfferID, r.TipI.Hash, r.TipR.Hash}",
+      "replace": "[]string{}",
+      "why": "A key written where a hash belongs would lie in the readable part of the file."
+    },
+    {
+      "id": "swap-store-leaves-an-entrys-identifier-and-block-unsearched",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "open = append(open, e.TxID, e.Block)",
+      "replace": "open = append(open, \"\", \"\")",
+      "why": "A key written as an identifier or a block's hash would lie in the readable part of the file."
     }
   ]
 }
