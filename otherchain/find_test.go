@@ -33,6 +33,9 @@ type fakeChain struct {
 	gone map[string]bool
 	// unspent answers gettxout by whether the mempool is counted.
 	unspent map[bool]bool
+	// best answers getbestblockhash; empty is the tip the node reports in
+	// getblockchaininfo.
+	best string
 }
 
 // newChain returns a synchronised regtest node of the fixture's chain whose
@@ -108,6 +111,12 @@ func newChain(t *testing.T, f fixture, blocks map[int64][]map[string]interface{}
 			}
 		}
 		return nil, errors.New("No such mempool or blockchain transaction")
+	}
+	c.answers["getbestblockhash"] = func([]interface{}) (interface{}, error) {
+		if c.best != "" {
+			return c.best, nil
+		}
+		return regtestAt(f, tip).best, nil
 	}
 	c.answers["getrawmempool"] = func([]interface{}) (interface{}, error) {
 		ids := []interface{}{}

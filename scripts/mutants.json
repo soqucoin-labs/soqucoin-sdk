@@ -6280,7 +6280,7 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRaiseRefusalsSendNothing",
-      "find": "!strings.EqualFold(spends[0].TxID, l.OutPoint.TxID) ||",
+      "find": "!strings.EqualFold(spends[0].TxID, at.TxID) ||",
       "replace": "false ||",
       "why": "An answer for another output says nothing about whether a claim of this one waits."
     },
@@ -6289,8 +6289,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRaiseRefusalsSendNothing",
-      "find": "*spends[0].Vout != l.OutPoint.Index",
-      "replace": "*spends[0].Vout == l.OutPoint.Index+1",
+      "find": "*spends[0].Vout != at.Index",
+      "replace": "*spends[0].Vout == at.Index+1",
       "why": "An answer for another output says nothing about whether a claim of this one waits."
     },
     {
@@ -7516,6 +7516,15 @@
       "find": "\t\treturn nodeTip{height: info.Blocks, hash: info.BestBlockHash}, fmt.Errorf(\"%w (blocks %d, headers %d)\", ErrNodeSyncing, info.Blocks, info.Headers)",
       "replace": "\t\treturn nodeTip{}, fmt.Errorf(\"%w (blocks %d, headers %d)\", ErrNodeSyncing, info.Blocks, info.Headers)",
       "why": "A spend reader reads the blocks a node that is behind does hold, since a secret is taken by its hash. With no tip it would read none, and a secret in those blocks would wait for the node to catch up."
+    },
+    {
+      "id": "otherchain-find-spend-answers-gone-after-the-tip-changed",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\tif best != tip.hash {",
+      "replace": "\tif best == \"\" {",
+      "why": "The output is asked for before the blocks are read. A block that arrived in between may hold the spend, and an answer of gone with no spend would send the caller to look for a lock that is where it was."
     }
   ]
 }

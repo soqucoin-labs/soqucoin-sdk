@@ -125,7 +125,10 @@ func spendOf(t *printed, l Lock) (spends bool, secret [32]byte, err error) {
 // ErrTipMoved): the chain that takes that block's place may hold a claim.
 //
 // An output that is not unspent and that no block of the range spends gives
-// ErrSpent: it was spent below fromHeight, or no block holds it. On a node
+// ErrSpent: it was spent below fromHeight, or no block holds it. The output
+// was asked for before the blocks were read, so that answer is given only
+// while the node's tip is the one the read began at; a block that arrived
+// since may hold the spend, and the answer is then ErrTipMoved. On a node
 // that is not synchronised ErrNodeSyncing takes the place of ErrNoSpend and
 // ErrSpent. A node of another chain or network than p is refused before the
 // output is asked for (ErrWrongChain).
@@ -167,6 +170,13 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 		return spend, fmt.Errorf("%w: %s in block %d", shows, spend.TxID, spend.Height)
 	case out != nil:
 		return Spent{}, fmt.Errorf("%w: %s:%d, in its blocks", ErrNoSpend, l.OutPoint.TxID, l.OutPoint.Index)
+	}
+	var best string
+	if err := call(ctx, n, &best, "getbestblockhash"); err != nil {
+		return Spent{}, err
+	}
+	if best != tip.hash {
+		return Spent{}, fmt.Errorf("%w: %s, then %s", ErrTipMoved, tip.hash, best)
 	}
 	return Spent{}, fmt.Errorf("%w: %s:%d, and no block from height %d to %d spends it", ErrSpent, l.OutPoint.TxID, l.OutPoint.Index, max(fromHeight, 1), tip.height)
 }

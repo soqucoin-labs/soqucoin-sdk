@@ -150,6 +150,13 @@ func TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone(t *testing.T) {
 	if _, err := find(c); !errors.Is(err, ErrNodeSyncing) || errors.Is(err, ErrNoSpend) {
 		t.Errorf("unspent on a node that is behind: got %v, want ErrNodeSyncing", err)
 	}
+	// A tip that changed since the output was asked for: a block that
+	// arrived may hold the spend, so "gone, and no spend" is not answered.
+	c = chain(nil)
+	c.best = "hash-of-a-new-tip"
+	if _, err := find(c); !errors.Is(err, ErrTipMoved) || errors.Is(err, ErrSpent) {
+		t.Errorf("no spend in the range, and the tip changed: got %v, want ErrTipMoved", err)
+	}
 	// A chain that moved under a read that found nothing.
 	c = chain(nil)
 	c.prev = map[int64]string{7: "hash-of-another-6"}
