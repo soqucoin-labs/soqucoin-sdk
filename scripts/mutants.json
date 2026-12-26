@@ -7999,8 +7999,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
-      "find": "} else if intent.TxID != at.TxID || intent.Index != at.Index {",
-      "replace": "} else if false {",
+      "find": "intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index) {",
+      "replace": "intent != nil && false {",
       "why": "A swap claims one output: a second claim under one secret takes what the responder may take back."
     },
     {
@@ -8323,7 +8323,7 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestTwoOutputsOfLockIAreBothTakenBack",
-      "find": "for ; err == nil && len(own) > 1 && !unspentI && sI.Secret == nil && m.I.deep(tipI, sI.Height); own = own[1:] {",
+      "find": "for ; err == nil && len(own) > 1 && !unspentI && (sI.Secret == nil || closed != nil) && m.I.deep(tipI, sI.Height); own = own[1:] {",
       "replace": "for ; false; own = own[1:] {",
       "why": "With two outputs of lock I the swap closed once the first was back, and the second, which can be the party's own funding, was left on the chain."
     },
@@ -8407,6 +8407,15 @@
       "find": "tipI, err := m.I.Tip(ctx, r.Terms.Initiator.Side)",
       "replace": "tipI, err := m.I.Tip(ctx, r.Terms.Responder.Side)",
       "why": "A pass reads chain I for the side the terms name, so a leg of another chain or network refuses before anything is read from it."
+    },
+    {
+      "id": "swap-machine-a-second-output-of-lock-i-left-after-a-completed-swap",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheSecondOutputOfLockIIsTakenBackAfterACompletedSwap",
+      "find": "(sI.Secret == nil || closed != nil)",
+      "replace": "sI.Secret == nil",
+      "why": "After a completed swap the responder claims one of two outputs of lock I. The pass stayed on that output, and the other, which can be the party's own second funding, was never taken back."
     }
   ]
 }

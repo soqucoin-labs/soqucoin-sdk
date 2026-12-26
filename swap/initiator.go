@@ -171,11 +171,12 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	if len(own) == 0 || funded == nil {
 		return m.fund(ctx, r, ci, funded, len(own) > 0, tipI, at)
 	}
-	// Two outputs of lock I open with one secret: none is shown, and each is
-	// taken back in turn, the next once a refund took the one before at its depth.
+	// Two outputs of lock I open with one secret: none is shown, and each is taken
+	// back in turn, the next once a refund (after a completed swap, any spend)
+	// took the one before at its depth.
 	attention, floor := len(own) > 1, int64(0)
 	sI, unspentI, err := m.I.spend(ctx, ci, own[0])
-	for ; err == nil && len(own) > 1 && !unspentI && sI.Secret == nil && m.I.deep(tipI, sI.Height); own = own[1:] {
+	for ; err == nil && len(own) > 1 && !unspentI && (sI.Secret == nil || closed != nil) && m.I.deep(tipI, sI.Height); own = own[1:] {
 		floor = sI.Height
 		sI, unspentI, err = m.I.spend(ctx, ci, own[1])
 	}
@@ -206,6 +207,9 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 
 	// Lock R: the one output the record noted, else the first the chain holds.
 	cr, noted := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}, r.last(LockR, EntryLockSeen)
+	if intent := r.last(LockR, EntryClaimIntent); intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index) {
+		return "", fmt.Errorf("%w %s: the intent names another output of lock R than the one noted last", ErrRecord, r.ID)
+	}
 	tipR, errR := m.R.Tip(ctx, r.Terms.Responder.Side)
 	var lockR *Found
 	if noted != nil {
@@ -353,12 +357,10 @@ func (m *InitiatorMachine) claim(ctx context.Context, r *Record, c Contract, at 
 			return err
 		}
 	}
-	if intent := r.last(LockR, EntryClaimIntent); intent == nil {
+	if r.last(LockR, EntryClaimIntent) == nil { // one that exists names at: Step holds it
 		if err := m.add(r, "", Entry{Kind: EntryClaimIntent, Lock: LockR, TxID: at.TxID, Index: at.Index}); err != nil {
 			return err
 		}
-	} else if intent.TxID != at.TxID || intent.Index != at.Index {
-		return fmt.Errorf("%w %s: the intent names another output of lock R", ErrRecord, r.ID)
 	}
 	note := func(txid string, _ uint32, raw string) error {
 		return m.add(r, raw, Entry{Kind: EntryClaim, Lock: LockR, TxID: txid, Height: tipR.Height})

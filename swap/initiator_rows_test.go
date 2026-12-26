@@ -919,6 +919,15 @@ func TestAnIntentForAnotherOutputClaimsNothing(t *testing.T) {
 	if err := b.stepErr(); !errors.Is(err, ErrRecord) || b.secrets() != 0 || len(b.r.events) != 0 {
 		t.Fatalf("Step: %v; the secret was handed to %d calls", err, b.secrets())
 	}
+	// A refund of the noted output says nothing of the output the intent
+	// names: lock I is not taken back on the strength of it.
+	b.r.tip = b.terms.Responder.LockHeight + 1
+	b.r.spends[outpoint(second)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
+	b.r.mine(b.r.depth)
+	b.i.tip = b.terms.Initiator.LockHeight
+	if err := b.stepErr(); !errors.Is(err, ErrRecord) || len(b.i.events) != 1 {
+		t.Fatalf("Step: %v; chain I was sent %v", err, b.i.events)
+	}
 }
 
 // Take gives no terms when a node or the store's reads give no answer, and

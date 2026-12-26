@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
 	"github.com/soqucoin-labs/soqucoin-sdk/types"
@@ -146,6 +147,30 @@ func TestTwoOutputsOfLockIAreBothTakenBack(t *testing.T) {
 	b.want(ClosedRefunded)
 	if b.secrets() != 0 || len(b.r.events) != 0 {
 		t.Fatalf("the secret was handed to %d calls; chain R was sent %v", b.secrets(), b.r.events)
+	}
+}
+
+// After a completed swap the responder claims one of two outputs of lock I.
+// The other is taken back once the period has passed.
+func TestTheSecondOutputOfLockIIsTakenBackAfterACompletedSwap(t *testing.T) {
+	b, _ := atClaim(t, soqForLitecoin)
+	b.r.mine(b.r.depth)
+	b.want(ClosedComplete)
+	own := b.i.outs[LockI][0]
+	second := own
+	second.TxID = txFunding
+	b.i.outs[LockI] = append(b.i.outs[LockI], second)
+	b.i.tip = b.terms.Initiator.LockHeight + 50
+	b.i.spends[outpoint(own)] = Spent{TxID: txClaim, Secret: b.rec().Secret, Height: b.i.tip - 40, Block: blockHash(b.i.tip - 40)}
+	b.clock = b.clock.Add(DefaultPeriod - time.Second)
+	b.want(ClosedComplete)
+	if len(b.i.events) != 1 {
+		t.Fatalf("a refund went before the period ended: %v", b.i.events)
+	}
+	b.clock = b.clock.Add(time.Second)
+	b.want(ClosedComplete)
+	if !slices.Equal(b.i.events, []string{"fund", "refund"}) || b.i.spends[outpoint(second)].TxID == "" {
+		t.Fatalf("chain I was sent %v, want a refund of the output the responder left", b.i.events)
 	}
 }
 
