@@ -110,7 +110,21 @@ func openToOthers(info fs.FileInfo) bool {
 	return runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0
 }
 
-// OpenStore opens the store in dir, which it creates with mode 0700. It refuses
+// syncDir forces a directory's entries to disk. A test replaces it.
+var syncDir = func(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // a directory handle is not synced there
+	}
+	d, err := os.Open(dir) //nolint:gosec // the operator's own path
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+// OpenStore opens the store in dir. A dir that does not exist is made with mode
+// 0700, one level, and its parent synced: a new directory a power loss takes
+// away takes its records with it. It refuses
 // an empty passphrase and a directory other users can read or write (ErrStore).
 // It reads no owner and, on Windows, no mode: who may open the directory is the
 // operator's to set. Another passphrase shows at the first Get or Create.
@@ -118,12 +132,16 @@ func OpenStore(dir, passphrase string) (*Store, error) {
 	if passphrase == "" {
 		return nil, fmt.Errorf("%w: the passphrase is empty", ErrStore)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrStore, err)
+	err := os.Mkdir(dir, 0o700)
+	if err == nil {
+		err = syncDir(filepath.Dir(dir))
+	}
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("%w: the directory is not made, or is not known to be on disk: %v", ErrStore, err)
 	}
 	info, err := os.Stat(dir)
-	if err != nil || openToOthers(info) {
-		return nil, fmt.Errorf("%w: the directory is open to other users, or is not read: want mode 0700", ErrStore)
+	if err != nil || !info.IsDir() || openToOthers(info) {
+		return nil, fmt.Errorf("%w: the directory is open to other users, or is not read: want a directory of mode 0700", ErrStore)
 	}
 	s := &Store{dir: dir, pass: []byte(passphrase), salt: make([]byte, 32), keys: map[string]cipher.AEAD{}}
 	if _, err := rand.Read(s.salt); err != nil {
