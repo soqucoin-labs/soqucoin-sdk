@@ -863,7 +863,12 @@ func TestANewDirectoryIsSynced(t *testing.T) {
 	}
 	t.Cleanup(func() { syncDir = real })
 
-	parent := t.TempDir()
+	// The parent is the one of the directory itself: a temporary directory can
+	// lie behind a link, as on macOS.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(parent, "swaps")
 	if _, err := OpenStore(dir, testPassphrase); err != nil || !slices.Equal(synced, []string{parent}) {
 		t.Fatalf("OpenStore of a new directory: %v, synced %v, want its parent", err, synced)
@@ -891,6 +896,21 @@ func TestANewDirectoryIsSynced(t *testing.T) {
 	}
 	if _, err := OpenStore(file, testPassphrase); !errors.Is(err, ErrStore) {
 		t.Fatalf("OpenStore of a file: %v, want ErrStore", err)
+	}
+	// A link to the directory, and a relative name of it, sync the parent of
+	// the directory itself.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err == nil {
+		if _, err := OpenStore(link, testPassphrase); err != nil || synced[len(synced)-1] != parent {
+			t.Fatalf("OpenStore through a link: %v, synced %v last, want %v", err, synced[len(synced)-1], parent)
+		}
+	}
+	t.Chdir(dir)
+	for _, name := range []string{".", filepath.Join("..", "swaps")} {
+		synced = nil
+		if _, err := OpenStore(name, testPassphrase); err != nil || !slices.Equal(synced, []string{parent}) {
+			t.Fatalf("OpenStore of %q from inside the directory: %v, synced %v, want %v", name, err, synced, parent)
+		}
 	}
 	// On Windows a directory handle is not synced, and syncDir asks nothing.
 	if err := real(filepath.Join(parent, "none")); err == nil && runtime.GOOS != "windows" {

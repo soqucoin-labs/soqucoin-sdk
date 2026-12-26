@@ -7954,7 +7954,7 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestANewDirectoryIsSynced",
-      "find": "err = syncDir(filepath.Dir(filepath.Clean(dir)))",
+      "find": "err = syncDir(filepath.Dir(dir))",
       "replace": "err = error(nil)",
       "why": "A new directory that a power loss takes away takes the records written into it."
     },
@@ -7972,18 +7972,9 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestANewDirectoryIsSynced",
-      "find": "if err == nil || errors.Is(err, fs.ErrExist) {\n\t\terr = syncDir(filepath.Dir(filepath.Clean(dir)))\n\t}",
-      "replace": "if err == nil {\n\t\terr = syncDir(filepath.Dir(filepath.Clean(dir)))\n\t} else if errors.Is(err, fs.ErrExist) {\n\t\terr = nil\n\t}",
+      "find": "if err == nil {\n\t\terr = syncDir(filepath.Dir(dir))",
+      "replace": "if err == nil && made == nil {\n\t\terr = syncDir(filepath.Dir(dir))",
       "why": "An open that made the directory and failed at the sync leaves it behind. Taken on the next open with no sync, it holds records a power loss removes with it."
-    },
-    {
-      "id": "swap-store-the-parent-of-a-path-that-ends-in-a-separator",
-      "file": "swap/store.go",
-      "package": "./swap",
-      "test": "TestANewDirectoryIsSynced",
-      "find": "err = syncDir(filepath.Dir(filepath.Clean(dir)))",
-      "replace": "err = syncDir(filepath.Dir(dir))",
-      "why": "The directory above a path that ends in a separator is the path itself, so the new directory's own entry in its parent is never forced out."
     },
     {
       "id": "swap-store-a-read-without-the-directory-sync",
@@ -7993,6 +7984,24 @@
       "find": "if err := syncDir(s.dir); err != nil {",
       "replace": "if err := error(nil); err != nil {",
       "why": "A write that failed after its rename left a file the next read finds. A party that acts on it sends a transaction whose record a power loss can still take away."
+    },
+    {
+      "id": "swap-store-the-parent-of-a-link-to-the-directory",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestANewDirectoryIsSynced",
+      "find": "dir, err := filepath.EvalSymlinks(dir)",
+      "replace": "dir, err := filepath.Clean(dir), error(nil)",
+      "why": "The directory above a link is not the one that holds the store's own entry, so that entry is never forced out."
+    },
+    {
+      "id": "swap-store-the-parent-of-a-relative-name",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestANewDirectoryIsSynced",
+      "find": "dir, err = filepath.Abs(dir)",
+      "replace": "err = nil",
+      "why": "The directory above a relative name such as a single dot is that name again, so the store's own entry in its parent is never forced out."
     }
   ]
 }

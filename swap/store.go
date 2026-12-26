@@ -126,7 +126,8 @@ var syncDir = func(dir string) error {
 // OpenStore opens the store in dir. A dir that does not exist is made with mode
 // 0700, one level. Its parent is synced on every open: a directory a power loss
 // takes away takes its records with it, and an open that failed at the sync
-// leaves the directory behind. It refuses
+// leaves the directory behind. The parent is that of the directory itself, by
+// its absolute path with every link followed, which the store then uses. It refuses
 // an empty passphrase and a directory other users can read or write (ErrStore).
 // It reads no owner and, on Windows, no mode: who may open the directory is the
 // operator's to set. Another passphrase shows at the first Get or Create.
@@ -134,9 +135,16 @@ func OpenStore(dir, passphrase string) (*Store, error) {
 	if passphrase == "" {
 		return nil, fmt.Errorf("%w: the passphrase is empty", ErrStore)
 	}
-	err := os.Mkdir(dir, 0o700)
-	if err == nil || errors.Is(err, fs.ErrExist) {
-		err = syncDir(filepath.Dir(filepath.Clean(dir)))
+	made := os.Mkdir(dir, 0o700)
+	if made != nil && !errors.Is(made, fs.ErrExist) {
+		return nil, fmt.Errorf("%w: the directory is not made: %v", ErrStore, made)
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		dir, err = filepath.Abs(dir)
+	}
+	if err == nil {
+		err = syncDir(filepath.Dir(dir))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: the directory is not made, or is not known to be on disk: %v", ErrStore, err)
