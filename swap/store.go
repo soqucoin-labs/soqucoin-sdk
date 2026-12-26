@@ -191,7 +191,7 @@ func (s *Store) seal(r *Record) ([]byte, error) {
 			open = append(open, e.Raw)
 		}
 	}
-	if text := strings.Join(open, " "); slices.ContainsFunc(hidden, func(h string) bool { return strings.Contains(text, h) }) {
+	if text := strings.Join(open, " "); slices.ContainsFunc(hidden, func(h string) bool { return h != "" && strings.Contains(text, h) }) {
 		return nil, fmt.Errorf("%w %s: a readable field holds a sealed value", ErrRecord, r.ID)
 	}
 	f.Sealed = a.Seal(nil, f.Nonce, plain, aad)
