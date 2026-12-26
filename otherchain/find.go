@@ -67,12 +67,14 @@ func transaction(ctx context.Context, n Node, id string) (*printed, error) {
 // their identifiers, so there each transaction is one more call
 // (transaction), which needs -txindex.
 //
-// Each block must name the block read before it, which is compared once the
-// block's transactions were visited, and after a read to the end the last
-// block must still be at its height; otherwise the chain was reorganised
-// under the read (ErrTipMoved). A tip that fell below a height of the read
-// is answered the same (hashAt).
-func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTip, visit func(height int64, hash string, place int, t *printed) (stop bool, err error)) error {
+// Each block must name the block read before it, and after a read to the end
+// the last block must still be at its height; otherwise the chain was
+// reorganised under the read (ErrTipMoved). A block that does not name the
+// one before it is not visited, unless moved is true: its transactions are
+// then visited before the refusal, for a visitor that takes from them what
+// is true on any chain. A tip that fell below a height of the read is
+// answered the same (hashAt).
+func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTip, moved bool, visit func(height int64, hash string, place int, t *printed) (stop bool, err error)) error {
 	var below string // the hash of the block read before this one
 	for height := max(from, 1); height <= tip.height; height++ {
 		hash, err := hashAt(ctx, n, height)
@@ -90,7 +92,10 @@ func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTi
 		if err := call(ctx, n, &block, "getblock", hash, verbosity); err != nil {
 			return err
 		}
-		moved := below != "" && block.Previous != below
+		unlinked := below != "" && block.Previous != below
+		if unlinked && !moved {
+			return fmt.Errorf("%w: block %d does not name the block read at %d", ErrTipMoved, height, height-1)
+		}
 		below = hash
 		for place, raw := range block.Tx {
 			t := new(printed)
@@ -110,7 +115,7 @@ func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTi
 				return err
 			}
 		}
-		if moved {
+		if unlinked {
 			return fmt.Errorf("%w: block %d does not name the block read at %d", ErrTipMoved, height, height-1)
 		}
 	}
@@ -196,7 +201,7 @@ func FindLock(ctx context.Context, n Node, p Params, want Contract, amount, from
 	}
 	pays := hex.EncodeToString(script)
 	found := false
-	err = readBlocks(ctx, n, p.chain, fromHeight, tip, func(height int64, hash string, place int, t *printed) (bool, error) {
+	err = readBlocks(ctx, n, p.chain, fromHeight, tip, false, func(height int64, hash string, place int, t *printed) (bool, error) {
 		for i, out := range t.Vout {
 			if out.ScriptPubKey.Hex != pays {
 				continue

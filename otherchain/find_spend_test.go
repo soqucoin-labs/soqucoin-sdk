@@ -132,6 +132,23 @@ func TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone(t *testing.T) {
 	if got, err := find(c); !errors.Is(err, ErrNodeSyncing) || errors.Is(err, ErrNoSecret) || got != (Spent{}) {
 		t.Errorf("a refund on a node that is behind: got %+v and %v, want ErrNodeSyncing", got, err)
 	}
+	// A node that fell behind while the blocks were read: a refund and
+	// "gone, and no spend" are not answered, and a claim is.
+	c = chain(spendWith(id(0x64), f.lock.OutPoint, refund))
+	fallsBehind(c, f, 7)
+	if got, err := find(c); !errors.Is(err, ErrNodeSyncing) || errors.Is(err, ErrNoSecret) || got != (Spent{}) {
+		t.Errorf("a refund, and the node fell behind during the read: got %+v and %v, want ErrNodeSyncing", got, err)
+	}
+	c = chain(nil)
+	fallsBehind(c, f, 7)
+	if _, err := find(c); !errors.Is(err, ErrNodeSyncing) || errors.Is(err, ErrSpent) {
+		t.Errorf("no spend, and the node fell behind during the read: got %v, want ErrNodeSyncing", err)
+	}
+	c = chain(spendWith(id(0x63), f.lock.OutPoint, claim))
+	fallsBehind(c, f, 7)
+	if got, err := find(c); err != nil || got.Secret != f.secret || c.asks("getblockchaininfo") != 1 {
+		t.Errorf("a claim, and the node fell behind during the read: got %+v and %v, want the secret", got, err)
+	}
 	// The secret is taken by its hash, so a claim is returned from a block
 	// that moved and from a node that is behind.
 	c = chain(spendWith(id(0x63), f.lock.OutPoint, claim))
@@ -192,6 +209,22 @@ func onChainKeepingBlocks(c *fakeChain, s nodeState) {
 	}
 }
 
+// fallsBehind makes c answer its first getblockchaininfo as it does and
+// every later one as a node behind its headers.
+func fallsBehind(c *fakeChain, f fixture, tip int64) {
+	first := c.answers["getblockchaininfo"]
+	late := regtestAt(f, tip)
+	late.headers = tip + 1
+	then := onChain(&fakeNode{}, late).answers["getblockchaininfo"]
+	asked := 0
+	c.answers["getblockchaininfo"] = func(p []interface{}) (interface{}, error) {
+		if asked++; asked == 1 {
+			return first(p)
+		}
+		return then(p)
+	}
+}
+
 func TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	claim, refund := spendSigs(t, f)
@@ -230,6 +263,14 @@ func TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend(t *testing.T) {
 	if got, err := wait(); err == nil || got != (Spent{}) {
 		t.Errorf("the node answers about another output: got %+v and %v, want an error", got, err)
 	}
+	// A spend that waited left the mempool between the two calls, and the
+	// output is unspent again: that is not "gone".
+	c.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{{"txid": f.lock.OutPoint.TxID, "vout": f.lock.OutPoint.Index}})
+	c.backAt = c.asks("gettxout") + 2
+	if _, err := wait(); !errors.Is(err, ErrNoSpend) || errors.Is(err, ErrSpent) {
+		t.Errorf("the spend left the mempool between the calls: got %v, want ErrNoSpend", err)
+	}
+	c.backAt = 0
 	// A node that is behind: a claim is returned, a refund is not.
 	behind := regtestAt(f, 1)
 	behind.headers = 2
@@ -311,6 +352,27 @@ func TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall(t *testing
 		if got, err = WaitingSpend(ctx, c, f.p, f.lock, seen); err != nil || got.Secret != f.secret {
 			t.Errorf("%s: asked again: got %+v and %v, want the claim", chain, got, err)
 		}
+		// Any other error of the node ends the read at the first entry.
+		down := c.answers["getrawtransaction"]
+		c.answers["getrawtransaction"] = func([]interface{}) (interface{}, error) { return nil, errors.New("connection refused") }
+		before = c.asks("getrawtransaction")
+		if _, err = WaitingSpend(ctx, c, f.p, f.lock, nil); err == nil || !strings.Contains(err.Error(), "connection refused") || c.asks("getrawtransaction")-before != 1 {
+			t.Errorf("%s: a node that fails: got %v after %d reads, want its error after 1", chain, err, c.asks("getrawtransaction")-before)
+		}
+		c.answers["getrawtransaction"] = down
+		// A node that fell behind while the entries were read: "gone, and
+		// no entry spends it" is not answered, nor is a refund.
+		whole := c.pool
+		for _, pool := range [][]map[string]interface{}{whole[:1], {whole[0], spendWith(id(0x23), f.lock.OutPoint, refund)}} {
+			c.pool = pool
+			synced := c.answers["getblockchaininfo"]
+			fallsBehind(c, f, 1)
+			if got, err := WaitingSpend(ctx, c, f.p, f.lock, nil); !errors.Is(err, ErrNodeSyncing) || got != (Spent{}) {
+				t.Errorf("%s: the node fell behind during the read of %d entries: got %+v and %v, want ErrNodeSyncing", chain, len(pool), got, err)
+			}
+			c.answers["getblockchaininfo"] = synced
+		}
+		c.pool = whole
 		// A node that is behind: a claim is returned, and nothing found is
 		// no answer.
 		behind := regtestAt(f, 1)

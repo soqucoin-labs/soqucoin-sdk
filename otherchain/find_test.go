@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 )
 
 // fakeChain is a fakeNode that answers a chain of blocks and a mempool in
@@ -31,8 +33,10 @@ type fakeChain struct {
 	// finds.
 	pool []map[string]interface{}
 	gone map[string]bool
-	// unspent answers gettxout by whether the mempool is counted.
+	// unspent answers gettxout by whether the mempool is counted. From its
+	// ask number backAt on, when that is set, the output is unspent.
 	unspent map[bool]bool
+	backAt  int
 	// best answers getbestblockhash; empty is the tip the node reports in
 	// getblockchaininfo.
 	best string
@@ -96,7 +100,7 @@ func newChain(t *testing.T, f fixture, blocks map[int64][]map[string]interface{}
 			return nil, fmt.Errorf("fake node: getrawtransaction %v is not verbose", p)
 		}
 		if c.gone[p[0].(string)] {
-			return nil, errors.New("No such mempool or blockchain transaction")
+			return nil, &rpc.Error{Code: rpc.CodeInvalidAddressOrKey, Message: "No such mempool or blockchain transaction"}
 		}
 		for _, txs := range c.blocks {
 			for _, tx := range txs {
@@ -126,7 +130,7 @@ func newChain(t *testing.T, f fixture, blocks map[int64][]map[string]interface{}
 		return ids, nil
 	}
 	c.answers["gettxout"] = func(p []interface{}) (interface{}, error) {
-		if !c.unspent[p[2].(bool)] {
+		if !c.unspent[p[2].(bool)] && (c.backAt == 0 || c.asks("gettxout") < c.backAt) {
 			return nil, nil
 		}
 		return txout(t, f, 1, "1.00000000", nil)(p)
@@ -268,6 +272,17 @@ func TestFindLockAnswersForOneChainAtOneTip(t *testing.T) {
 	c.prev = map[int64]string{2: "hash-of-another-1"}
 	if lock, others, err := find(c, 1); !errors.Is(err, ErrTipMoved) || lock != (Found{}) || others != nil {
 		t.Errorf("block 2 does not name the block read at 1: got %+v, %+v and %v; want ErrTipMoved", lock, others, err)
+	}
+	// No transaction of a block that does not link is asked for: on
+	// Dogecoin each is one call, and block 1 holds two.
+	fd := newFixture(t, Dogecoin)
+	d := newChain(t, fd, map[int64][]map[string]interface{}{
+		1: {coinbase(id(0x10), nil, 50), pay(id(0x11), nil, 1)},
+		2: {coinbase(id(0x20), nil, 50), pay(id(0x21), nil, 1)},
+	})
+	d.prev = map[int64]string{2: "hash-of-another-1"}
+	if _, _, err := FindLock(context.Background(), d, fd.p, fd.lock.Contract, fd.lock.Value, 1); !errors.Is(err, ErrTipMoved) || d.asks("getrawtransaction") != 2 {
+		t.Errorf("a block that does not link, on Dogecoin: got %v after %d transactions, want ErrTipMoved after 2", err, d.asks("getrawtransaction"))
 	}
 	c = chain()
 	c.moved = map[int64]string{3: "hash-of-another-3"}

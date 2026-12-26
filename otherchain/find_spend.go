@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 )
 
 var (
@@ -123,6 +125,8 @@ func spendOf(t *printed, l Lock) (spends bool, secret [32]byte, err error) {
 // refund does not, is returned with ErrNoSecret, and only from a
 // synchronised node whose block is still at its height (ErrNodeSyncing,
 // ErrTipMoved): the chain that takes that block's place may hold a claim.
+// A read of blocks can take long, so before an answer that is no secret the
+// node is asked once more whether it is synchronised.
 //
 // An output that is not unspent and that no block of the range spends gives
 // ErrSpent: it was spent below fromHeight, or no block holds it. The output
@@ -147,7 +151,7 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 	var spend Spent
 	var shows error
 	if out == nil {
-		err := readBlocks(ctx, n, p.chain, fromHeight, tip, func(height int64, hash string, _ int, t *printed) (bool, error) {
+		err = readBlocks(ctx, n, p.chain, fromHeight, tip, true, func(height int64, hash string, _ int, t *printed) (bool, error) {
 			spends, secret, err := spendOf(t, l)
 			if spends {
 				spend, shows = Spent{TxID: t.TxID, Height: height, Block: hash, Secret: secret}, err
@@ -156,6 +160,11 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 		})
 		if err != nil {
 			return Spent{}, err
+		}
+		if behind == nil && (spend.TxID == "" || shows != nil) {
+			if _, behind, err = reading(ctx, n, p); err != nil {
+				return Spent{}, err
+			}
 		}
 	}
 	switch {
@@ -199,12 +208,17 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 // the secret is returned from a node that is not synchronised. A waiting
 // spend that shows no secret is returned with ErrNoSecret. An output the
 // node does not hold unspent and that no entry spends gives ErrSpent: a
-// block spends it, which FindSpend reads, or no block holds it. An entry
-// that could not be read, as one that left the mempool between the two
-// calls, gives the node's error when no entry read spends the output; ask
-// again. On a node that is not synchronised ErrNodeSyncing takes the place
-// of ErrNoSpend, ErrSpent and a spend with no secret, and a node of another
-// chain or network than p is refused first (ErrWrongChain).
+// block spends it, which FindSpend reads, or no block holds it. The output
+// is asked for once more before that answer: a spend that waited may have
+// left the mempool, and the output is then unspent again (ErrNoSpend). An
+// entry the node no longer finds, as one that left the mempool between the
+// two calls, gives the node's error when no entry read spends the output;
+// ask again. Every other error of the node ends the read at once. On a node
+// that is not synchronised ErrNodeSyncing takes the place of ErrNoSpend,
+// ErrSpent and a spend with no secret, and the node is asked once more
+// whether it is synchronised before an answer that follows a read of the
+// mempool. A node of another chain or network than p is refused first
+// (ErrWrongChain).
 func WaitingSpend(ctx context.Context, n Node, p Params, l Lock, seen *Seen) (Spent, error) {
 	if _, err := txidBytes(l.OutPoint.TxID); err != nil {
 		return Spent{}, err
@@ -235,8 +249,10 @@ func WaitingSpend(ctx context.Context, n Node, p Params, l Lock, seen *Seen) (Sp
 		}
 		seen.start(l.OutPoint, ids)
 	}
-	var unread error
+	var refund Spent
+	var shows, unread error
 	reads, left := 0, 0
+entries:
 	for _, id := range ids {
 		if seen.has(id) {
 			continue
@@ -247,27 +263,36 @@ func WaitingSpend(ctx context.Context, n Node, p Params, l Lock, seen *Seen) (Sp
 		}
 		reads++
 		t, err := transaction(ctx, n, id)
-		if err != nil {
-			if ctx.Err() != nil {
-				return Spent{}, err
-			}
+		var gone *rpc.Error
+		if errors.As(err, &gone) && gone.Code == rpc.CodeInvalidAddressOrKey {
 			unread = err
 			continue
+		}
+		if err != nil {
+			return Spent{}, err
 		}
 		spends, secret, err := spendOf(t, l)
 		switch {
 		case spends && err == nil:
 			return Spent{TxID: t.TxID, Secret: secret}, nil
-		case spends && behind != nil:
-			return Spent{}, behind
 		case spends:
-			return Spent{TxID: t.TxID}, fmt.Errorf("%w: %s waits in the mempool", err, t.TxID)
+			refund, shows = Spent{TxID: t.TxID}, err
+			break entries
 		case p.chain == Bitcoin:
 			return Spent{}, fmt.Errorf("otherchain: the node named %s as the spend of %s:%d, which does not spend it", id, l.OutPoint.TxID, l.OutPoint.Index)
 		}
 		seen.add(id)
 	}
+	if out == nil && behind == nil {
+		if _, behind, err = reading(ctx, n, p); err != nil {
+			return Spent{}, err
+		}
+	}
 	switch {
+	case refund.TxID != "" && behind != nil:
+		return Spent{}, behind
+	case refund.TxID != "":
+		return refund, fmt.Errorf("%w: %s waits in the mempool", shows, refund.TxID)
 	case left > 0:
 		return Spent{}, fmt.Errorf("%w: %d of %d after %d were read", ErrMempoolUnread, left, len(ids), reads)
 	case unread != nil:
@@ -276,6 +301,13 @@ func WaitingSpend(ctx context.Context, n Node, p Params, l Lock, seen *Seen) (Sp
 		return Spent{}, behind
 	case out != nil:
 		return Spent{}, fmt.Errorf("%w: %s:%d, with its mempool counted", ErrNoSpend, l.OutPoint.TxID, l.OutPoint.Index)
+	}
+	var again *txOut
+	if err := call(ctx, n, &again, "gettxout", l.OutPoint.TxID, l.OutPoint.Index, true); err != nil {
+		return Spent{}, err
+	}
+	if again != nil {
+		return Spent{}, fmt.Errorf("%w: %s:%d, with its mempool counted, once a spend that waited had left", ErrNoSpend, l.OutPoint.TxID, l.OutPoint.Index)
 	}
 	return Spent{}, fmt.Errorf("%w: %s:%d, and no entry of the mempool spends it", ErrSpent, l.OutPoint.TxID, l.OutPoint.Index)
 }
