@@ -6280,7 +6280,7 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRaiseRefusalsSendNothing",
-      "find": "!strings.EqualFold(spends[0].TxID, l.OutPoint.TxID) ||",
+      "find": "!strings.EqualFold(spends[0].TxID, at.TxID) ||",
       "replace": "false ||",
       "why": "An answer for another output says nothing about whether a claim of this one waits."
     },
@@ -6289,8 +6289,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestRaiseRefusalsSendNothing",
-      "find": "*spends[0].Vout != l.OutPoint.Index",
-      "replace": "*spends[0].Vout == l.OutPoint.Index+1",
+      "find": "*spends[0].Vout != at.Index",
+      "replace": "*spends[0].Vout == at.Index+1",
       "why": "An answer for another output says nothing about whether a claim of this one waits."
     },
     {
@@ -7306,8 +7306,8 @@
       "file": "otherchain/find.go",
       "package": "./otherchain",
       "test": "TestFindLockAnswersForOneChainAtOneTip",
-      "find": "\t\tif below != \"\" && block.Previous != below {",
-      "replace": "\t\tif below != \"\" && block.Previous == \"\" {",
+      "find": "\t\tunlinked := below != \"\" && block.Previous != below",
+      "replace": "\t\tunlinked := below != \"\" && block.Previous == \"\"",
       "why": "Blocks read from two branches are no chain. An answer of no lock, or an order of outputs, taken from them is an answer about nothing."
     },
     {
@@ -7315,7 +7315,7 @@
       "file": "otherchain/find.go",
       "package": "./otherchain",
       "test": "TestFindLockAnswersForOneChainAtOneTip",
-      "find": "\tif still != below {",
+      "find": "\tif still != hash {",
       "replace": "\tif still == \"\" {",
       "why": "The last block read links to nothing above it, so only asking for its height again shows that the chain read is still the node's."
     },
@@ -7363,6 +7363,213 @@
       "find": "count < height {",
       "replace": "count < 0 {",
       "why": "While a node reorganises its tip is below the blocks it had. The node's refusal of the height is then a chain that moved, which a caller asks again, and no permanent error."
+    },
+    {
+      "id": "otherchain-spend-readers-read-another-output-of-the-transaction",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersTakeTheSecretByItsHashFromTheLocksInputAlone",
+      "find": "\t\tif in.Vout != l.OutPoint.Index || !strings.EqualFold(in.TxID, l.OutPoint.TxID) {",
+      "replace": "\t\tif !strings.EqualFold(in.TxID, l.OutPoint.TxID) {",
+      "why": "The secret of a spend is in the input that spends the lock. An input that spends another output of the funding transaction is anyone's to write, and its pushes are not a claim of the lock."
+    },
+    {
+      "id": "otherchain-spend-readers-read-the-index-in-another-transaction",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersTakeTheSecretByItsHashFromTheLocksInputAlone",
+      "find": "\t\tif in.Vout != l.OutPoint.Index || !strings.EqualFold(in.TxID, l.OutPoint.TxID) {",
+      "replace": "\t\tif in.Vout != l.OutPoint.Index {",
+      "why": "An input that spends the same index of another transaction does not spend the lock. Its pushes read as the lock's spend would give a secret no spend of the lock has shown the chain."
+    },
+    {
+      "id": "otherchain-find-spend-reads-blocks-while-the-output-is-unspent",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\tif out == nil {\n\t\terr = readBlocks(",
+      "replace": "\tif out == nil || tip.height > 0 {\n\t\terr = readBlocks(",
+      "why": "On Dogecoin a block is one call a transaction. A pass that read the range for every open swap while its lock is unspent would be thousands of calls with nothing to find."
+    },
+    {
+      "id": "otherchain-find-spend-returns-a-refund-from-a-block-that-left-the-chain",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\t\tif err := atHeight(ctx, n, spend.Height, spend.Block); err != nil {\n\t\t\treturn Spent{}, err\n\t\t}\n",
+      "replace": "",
+      "why": "A refund in a block that is no longer the node's says nothing: the chain that replaced the block may hold the claim, and a party that stopped looking would not read the secret."
+    },
+    {
+      "id": "otherchain-find-spend-returns-a-refund-from-a-node-that-is-behind",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\tcase behind != nil:\n\t\treturn Spent{}, behind\n\tcase spend.TxID != \"\":",
+      "replace": "\tcase behind != nil && spend.TxID == \"\":\n\t\treturn Spent{}, behind\n\tcase spend.TxID != \"\":",
+      "why": "A node behind its headers knows of a chain it has not read. A refund on the blocks it holds may not be on that chain, which may hold the claim in its place."
+    },
+    {
+      "id": "otherchain-spend-readers-answer-from-a-node-that-is-behind",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\t\treturn tip, err, nil",
+      "replace": "\t\treturn tip, nil, nil",
+      "why": "Unspent, or no spend found, on half a chain is no answer about the chain. A party that read it as one would wait for a secret that is already public."
+    },
+    {
+      "id": "otherchain-find-spend-reads-a-gone-output-as-unspent",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "and no block from height %d to %d spends it\", ErrSpent,",
+      "replace": "and no block from height %d to %d spends it\", ErrNoSpend,",
+      "why": "An output that is gone with no spend in the range is a lock spent below the start or a funding no block holds. Answered as unspent, a caller would wait on a lock that is not there."
+    },
+    {
+      "id": "otherchain-waiting-spend-reads-the-mempool-while-the-output-is-unspent",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall",
+      "find": "\tcase out != nil:\n\tcase p.chain == Bitcoin:",
+      "replace": "\tcase out != nil && p.chain == Bitcoin:\n\tcase p.chain == Bitcoin:",
+      "why": "On Litecoin and Dogecoin a mempool entry is one call. Reading every entry while the output is unspent makes each pass as long as the mempool is large, for anyone who fills it."
+    },
+    {
+      "id": "otherchain-waiting-spend-asks-bitcoin-for-a-spend-of-an-unspent-output",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend",
+      "find": "\tcase out != nil:\n\tcase p.chain == Bitcoin:",
+      "replace": "\tcase out != nil && p.chain != Bitcoin:\n\tcase p.chain == Bitcoin:",
+      "why": "An unspent output has no spend, and the answer is given on the one call that says so, the same on the three chains."
+    },
+    {
+      "id": "otherchain-waiting-spend-reads-without-a-bound",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall",
+      "find": "\t\tif reads == maxMempoolReads {",
+      "replace": "\t\tif reads == maxMempoolReads+1 {",
+      "why": "One call reads at most 5,000 entries. Without the bound a pass takes as long as the mempool is large, and the other swaps of the pass wait behind it."
+    },
+    {
+      "id": "otherchain-waiting-spend-reads-seen-entries-again",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall",
+      "find": "\t\tif seen.has(id) {",
+      "replace": "\t\tif seen.has(id) && reads < 0 {",
+      "why": "Entries read once are not read again, so passes over a mempool above the bound add up. Read again each time, the entries past the bound would never be reached."
+    },
+    {
+      "id": "otherchain-waiting-spend-passes-over-an-entry-it-could-not-read",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall",
+      "find": "\t\t\tunread = err\n",
+      "replace": "",
+      "why": "An entry that could not be read may be the spend. Passed over, the answer would be that no entry spends the output, with the secret in the one not read."
+    },
+    {
+      "id": "otherchain-waiting-spend-reads-a-gone-output-as-unspent",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend",
+      "find": "and no entry of the mempool spends it\", ErrSpent,",
+      "replace": "and no entry of the mempool spends it\", ErrNoSpend,",
+      "why": "An output that is gone and that no entry spends was spent in a block, or no block holds it. Answered as unspent, a caller would not read the blocks for the secret."
+    },
+    {
+      "id": "otherchain-waiting-spend-returns-a-refund-from-a-node-that-is-behind",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend",
+      "find": "\tcase refund.TxID != \"\" && behind != nil:\n\t\treturn Spent{}, behind\n",
+      "replace": "",
+      "why": "A node that is behind holds a mempool for a chain it has not read to its end. A refund waiting there says nothing about what the chain holds."
+    },
+    {
+      "id": "otherchain-waiting-spend-takes-a-named-transaction-that-does-not-spend",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend",
+      "find": "\t\tcase p.chain == Bitcoin:\n\t\t\treturn Spent{}, fmt.Errorf(\"otherchain: the node named %s as the spend of %s:%d, which does not spend it\", id, l.OutPoint.TxID, l.OutPoint.Index)\n",
+      "replace": "",
+      "why": "A node that names a transaction which does not spend the output has answered falsely. Read as no spend, the false answer would stand as a statement about the mempool."
+    },
+    {
+      "id": "otherchain-read-blocks-reads-on-after-the-spend",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\t\t\tif stop, err := visit(height, hash, place, t); err != nil || stop {",
+      "replace": "\t\t\tif _, err := visit(height, hash, place, t); err != nil {",
+      "why": "The read ends at the spend. Read on, a block that moved at the spend would turn a secret already read into ErrTipMoved, and on Dogecoin every later transaction is one more call."
+    },
+    {
+      "id": "otherchain-check-node-gives-no-tip-with-a-node-that-is-behind",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\t\treturn nodeTip{height: info.Blocks, hash: info.BestBlockHash}, fmt.Errorf(\"%w (blocks %d, headers %d)\", ErrNodeSyncing, info.Blocks, info.Headers)",
+      "replace": "\t\treturn nodeTip{}, fmt.Errorf(\"%w (blocks %d, headers %d)\", ErrNodeSyncing, info.Blocks, info.Headers)",
+      "why": "A spend reader reads the blocks a node that is behind does hold, since a secret is taken by its hash. With no tip it would read none, and a secret in those blocks would wait for the node to catch up."
+    },
+    {
+      "id": "otherchain-find-spend-answers-gone-after-the-tip-changed",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\tif best != tip.hash {",
+      "replace": "\tif best == \"\" {",
+      "why": "The output is asked for before the blocks are read. A block that arrived in between may hold the spend, and an answer of gone with no spend would send the caller to look for a lock that is where it was."
+    },
+    {
+      "id": "otherchain-find-lock-visits-a-block-that-does-not-link",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockAnswersForOneChainAtOneTip",
+      "find": "\t\tif unlinked && !moved {",
+      "replace": "\t\tif unlinked && moved {",
+      "why": "FindLock takes nothing from a block that does not link. Visited first, such a block costs one call a transaction on Dogecoin before the refusal that was already known."
+    },
+    {
+      "id": "otherchain-find-spend-answers-after-the-node-fell-behind",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
+      "find": "\t\tif behind == nil && (spend.TxID == \"\" || shows != nil) {",
+      "replace": "\t\tif behind != nil && (spend.TxID == \"\" || shows != nil) {",
+      "why": "A read of blocks can take minutes. A node that learned of a longer chain meanwhile would answer a refund, or an output gone with no spend, from the chain it is about to leave."
+    },
+    {
+      "id": "otherchain-waiting-spend-answers-after-the-node-fell-behind",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall",
+      "find": "\tif out == nil && behind == nil {",
+      "replace": "\tif out == nil && behind != nil {",
+      "why": "A read of 5,000 entries can take minutes. A node that fell behind meanwhile would answer a refund, or an output gone with no entry spending it, for a chain it has not read to its end."
+    },
+    {
+      "id": "otherchain-waiting-spend-reads-on-after-a-node-error",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall",
+      "find": "\t\tif err != nil {\n\t\t\treturn Spent{}, err\n\t\t}\n\t\tspends, secret, err := spendOf(t, l)",
+      "replace": "\t\tif err != nil {\n\t\t\tunread = err\n\t\t\tcontinue\n\t\t}\n\t\tspends, secret, err := spendOf(t, l)",
+      "why": "A node that is down fails every entry. Read on, one call is 5,000 failed requests, each as long as its timeout, and the failure is answered as entries left unread."
+    },
+    {
+      "id": "otherchain-waiting-spend-answers-gone-for-an-output-that-is-back",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend",
+      "find": "\tif again != nil {",
+      "replace": "\tif again != nil && out != nil {",
+      "why": "A spend that waited can leave the mempool between the two calls. The output is then unspent again, and an answer of gone would send the caller to look for a spend no block holds."
     }
   ]
 }

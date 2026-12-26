@@ -27,9 +27,16 @@ type Found struct {
 
 // printed is a transaction as a node prints it, in getblock at verbosity 2
 // and in the verbose getrawtransaction. The node's own decoding is read, so
-// a form of transaction ParseTx does not read is no way past the read.
+// a form of transaction ParseTx does not read is no way past the readers.
 type printed struct {
 	TxID string `json:"txid"`
+	Vin  []struct {
+		TxID      string `json:"txid"`
+		Vout      uint32 `json:"vout"`
+		ScriptSig struct {
+			Hex string `json:"hex"`
+		} `json:"scriptSig"`
+	} `json:"vin"`
 	Vout []struct {
 		Value        json.Number `json:"value"`
 		ScriptPubKey struct {
@@ -53,16 +60,21 @@ func transaction(ctx context.Context, n Node, id string) (*printed, error) {
 
 // readBlocks reads the node's blocks from height from to tip in order and
 // passes each transaction to visit with its block's height and hash and its
-// place in the block. A from below 1 reads from block 1. Bitcoin Core and
-// Litecoin Core print a block's transactions (getblock, verbosity 2).
-// Dogecoin Core 1.14.9 prints their identifiers, so there each transaction is
-// one more call (transaction), which needs -txindex.
+// place in the block. A from below 1 reads from block 1. visit stops the read
+// by returning true; readBlocks then returns nil and has not compared that
+// block with the chain (atHeight does). Bitcoin Core and Litecoin Core print
+// a block's transactions (getblock, verbosity 2). Dogecoin Core 1.14.9 prints
+// their identifiers, so there each transaction is one more call
+// (transaction), which needs -txindex.
 //
-// Each block must name the block read before it, and the last block read
-// must still be at its height once all are read; otherwise the chain was
-// reorganised under the read (ErrTipMoved). A tip that fell below a height
-// of the read is answered the same (hashAt).
-func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTip, visit func(height int64, hash string, place int, t *printed) error) error {
+// Each block must name the block read before it, and after a read to the end
+// the last block must still be at its height; otherwise the chain was
+// reorganised under the read (ErrTipMoved). A block that does not name the
+// one before it is not visited, unless moved is true: its transactions are
+// then visited before the refusal, for a visitor that takes from them what
+// is true on any chain. A tip that fell below a height of the read is
+// answered the same (hashAt).
+func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTip, moved bool, visit func(height int64, hash string, place int, t *printed) (stop bool, err error)) error {
 	var below string // the hash of the block read before this one
 	for height := max(from, 1); height <= tip.height; height++ {
 		hash, err := hashAt(ctx, n, height)
@@ -80,7 +92,8 @@ func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTi
 		if err := call(ctx, n, &block, "getblock", hash, verbosity); err != nil {
 			return err
 		}
-		if below != "" && block.Previous != below {
+		unlinked := below != "" && block.Previous != below
+		if unlinked && !moved {
 			return fmt.Errorf("%w: block %d does not name the block read at %d", ErrTipMoved, height, height-1)
 		}
 		below = hash
@@ -98,20 +111,29 @@ func readBlocks(ctx context.Context, n Node, chain Chain, from int64, tip nodeTi
 			} else if err := json.Unmarshal(raw, t); err != nil {
 				return fmt.Errorf("otherchain: transaction %d of block %d: %w", place, height, err)
 			}
-			if err := visit(height, hash, place, t); err != nil {
+			if stop, err := visit(height, hash, place, t); err != nil || stop {
 				return err
 			}
+		}
+		if unlinked {
+			return fmt.Errorf("%w: block %d does not name the block read at %d", ErrTipMoved, height, height-1)
 		}
 	}
 	if below == "" {
 		return nil
 	}
-	still, err := hashAt(ctx, n, tip.height)
+	return atHeight(ctx, n, tip.height, below)
+}
+
+// atHeight refuses with ErrTipMoved when the node's block at height is no
+// longer hash, or its tip is now below height (hashAt).
+func atHeight(ctx context.Context, n Node, height int64, hash string) error {
+	still, err := hashAt(ctx, n, height)
 	if err != nil {
 		return err
 	}
-	if still != below {
-		return fmt.Errorf("%w: block %d was replaced while the blocks were read", ErrTipMoved, tip.height)
+	if still != hash {
+		return fmt.Errorf("%w: block %d was replaced while the blocks were read", ErrTipMoved, height)
 	}
 	return nil
 }
@@ -179,17 +201,17 @@ func FindLock(ctx context.Context, n Node, p Params, want Contract, amount, from
 	}
 	pays := hex.EncodeToString(script)
 	found := false
-	err = readBlocks(ctx, n, p.chain, fromHeight, tip, func(height int64, hash string, place int, t *printed) error {
+	err = readBlocks(ctx, n, p.chain, fromHeight, tip, false, func(height int64, hash string, place int, t *printed) (bool, error) {
 		for i, out := range t.Vout {
 			if out.ScriptPubKey.Hex != pays {
 				continue
 			}
 			value, err := baseUnits(out.Value)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if _, err := txidBytes(t.TxID); err != nil {
-				return fmt.Errorf("otherchain: a transaction of block %d: %w", height, err)
+				return false, fmt.Errorf("otherchain: a transaction of block %d: %w", height, err)
 			}
 			f := Found{OutPoint: OutPoint{TxID: t.TxID, Index: uint32(i)}, Value: value, Height: height, Block: hash}
 			if !found && place > 0 && value >= amount {
@@ -198,7 +220,7 @@ func FindLock(ctx context.Context, n Node, p Params, want Contract, amount, from
 				others = append(others, f)
 			}
 		}
-		return nil
+		return false, nil
 	})
 	if err != nil {
 		return Found{}, nil, err
