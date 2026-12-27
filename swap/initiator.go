@@ -325,10 +325,10 @@ func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, 
 	}
 	cr := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
 	lockR := Found{TxID: noted.TxID, Index: noted.Index, Value: noted.Value, Height: noted.Height, Block: noted.Block, Raw: noted.Raw}
-	state, tipR, err := StateClaiming, Tip{}, error(nil)
+	state, unspentR := StateClaiming, false
 	var sR Spent
-	unspentR := false
-	if tipR, err = m.R.Tip(ctx, r.Terms.Responder.Side); err == nil {
+	tipR, err := m.R.Tip(ctx, r.Terms.Responder.Side)
+	if err == nil {
 		sR, unspentR, err = m.R.spend(ctx, cr, lockR)
 	}
 	switch {

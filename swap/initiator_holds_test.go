@@ -470,7 +470,7 @@ func TestAContractPrintsNoKey(t *testing.T) {
 	b.take()
 	r := b.rec()
 	c := Contract{Terms: r.Terms, Lock: LockI, Key: r.Key}
-	decimal := strings.Trim(fmt.Sprint(r.Key), "[]")
+	decimal := strings.Trim(fmt.Sprintf("%d", r.Key), "[]")
 	for _, text := range []string{fmt.Sprintf("%v", c), fmt.Sprintf("%+v", &c), fmt.Sprintf("%x", c), fmt.Sprintf("%#v", c), fmt.Errorf("audit of %s", c).Error()} {
 		if strings.Contains(text, decimal) || strings.Contains(text, hex.EncodeToString(r.Key)) || !strings.Contains(text, "lock 1") {
 			t.Fatalf("the text of a contract: %q", text)
