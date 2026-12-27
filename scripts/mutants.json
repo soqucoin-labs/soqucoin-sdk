@@ -8080,8 +8080,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestRow08TheResponderIsAwayPastTheLockHeight",
-      "find": "return m.now().Unix() >= closed.Time+int64(period/time.Second)",
-      "replace": "return period > 0",
+      "find": "m.now().Unix() >= closed.Time+int64(period/time.Second)",
+      "replace": "period > 0",
       "why": "An initiator that has the responder's coin would take its own lock back from a responder that was away an hour."
     },
     {
@@ -8260,9 +8260,9 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestRow01NothingFunded",
-      "find": "if closed != nil && closed.Outcome != OutcomeComplete {",
+      "find": "if closed != nil && closed.Outcome != OutcomeComplete && !lost {",
       "replace": "if false {",
-      "why": "A swap closed clean, refunded or lost takes no further step."
+      "why": "A swap closed clean or refunded takes no further step."
     },
     {
       "id": "swap-machine-terms-returned-without-the-record",
@@ -8530,8 +8530,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
-      "find": "if closed != nil || intent == nil",
-      "replace": "if intent == nil",
+      "find": "if closed != nil || noted == nil",
+      "replace": "if noted == nil",
       "why": "A swap closed complete holds its closing entry once: the period of the party's own lock runs from that entry's time, and a second entry would start it again."
     },
     {
@@ -8665,9 +8665,63 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
-      "find": "intent == nil || intent.TxID != noted.TxID || intent.Index != noted.Index ||",
-      "replace": "intent == nil ||",
+      "find": "(intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index)) ||",
+      "replace": "(intent != nil && false) ||",
       "why": "A record whose intent names another output than the one noted last is refused by a full pass. Claimed on a pass that cannot read chain I, the noted output is taken with a secret whose claim was decided on the other."
+    },
+    {
+      "id": "swap-machine-a-public-secret-with-no-intent-waits-on-chain-i",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretWithNoIntentClaimsTheNotedLockRWithoutChainI",
+      "find": "if closed != nil || noted == nil || (intent != nil && (",
+      "replace": "if closed != nil || intent == nil || (intent != nil && (",
+      "why": "A stop between the note of lock R and the intent leaves a public secret with no intent. Held to the intent, a pass that cannot read chain I leaves lock R unclaimed while the responder holds the secret."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-reads-a-note-the-record-lacks",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretWithNoIntentClaimsTheNotedLockRWithoutChainI",
+      "find": "if closed != nil || noted == nil || (intent",
+      "replace": "if closed != nil || (intent",
+      "why": "A public secret with no lock R noted names no output to claim: the pass reads a note that is not there."
+    },
+    {
+      "id": "swap-machine-a-lost-swap-leaves-a-second-output-of-lock-i",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheSecondOutputOfLockIIsTakenBackAfterALostSwap",
+      "find": "lost := closed != nil && closed.Outcome == OutcomeLost",
+      "replace": "lost := false",
+      "why": "A swap closed lost on the first of two outputs of lock I took no further step, and the second, which the party's key takes back, stayed on the chain."
+    },
+    {
+      "id": "swap-machine-a-lost-swap-waits-the-period",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheSecondOutputOfLockIIsTakenBackAfterALostSwap",
+      "find": "return closed.Outcome == OutcomeLost || m.now()",
+      "replace": "return m.now()",
+      "why": "The period leaves lock I to a responder the party took coin from. After a lost swap the party took none, and its second output waited thirty days for nothing."
+    },
+    {
+      "id": "swap-machine-a-lost-swap-reported-complete",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheSecondOutputOfLockIIsTakenBackAfterALostSwap",
+      "find": "state := State(\"closed-\" + closed.Outcome)",
+      "replace": "state := ClosedComplete",
+      "why": "A swap closed lost answers as lost on the passes that take its second output back."
+    },
+    {
+      "id": "swap-machine-a-lost-swap-funds-again",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestALostSwapWithNoSecondOutputTakesNoStep",
+      "find": "if lost && len(own) < 2 {",
+      "replace": "if false {",
+      "why": "A lost swap whose node holds no output of lock I reaches the funding, and a funding sent again pays the responder a second time. With one output its pass ends before any reading of it."
     },
     {
       "id": "swap-machine-a-pass-without-chain-i-notes-a-spend-that-shows-no-secret",

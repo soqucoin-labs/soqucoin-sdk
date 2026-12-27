@@ -541,3 +541,97 @@ func TestAPassWithoutChainINotesOnlyTheSwapsSecret(t *testing.T) {
 		}
 	})
 }
+
+// A swap closed lost with a second output of lock I on the chain: the
+// responder claimed one and took lock R back. The other is the party's from
+// the lock height on, with no period to wait, and the swap stays closed lost.
+func TestTheSecondOutputOfLockIIsTakenBackAfterALostSwap(t *testing.T) {
+	b, lock := atClaim(t, soqForLitecoin)
+	own := b.i.outs[LockI][0]
+	second := own
+	second.TxID = txFunding
+	b.i.outs[LockI] = append(b.i.outs[LockI], second)
+	b.r.tip = b.terms.Responder.LockHeight + 1
+	b.r.spends[outpoint(lock)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
+	b.r.mine(b.r.depth)
+	b.i.spends[outpoint(own)] = Spent{TxID: txClaim, Secret: b.rec().Secret}
+	b.i.mine(b.i.depth)
+	b.want(ClosedLost)
+	b.i.tip = b.terms.Initiator.LockHeight - 1
+	b.want(ClosedLost)
+	if len(b.i.events) != 1 {
+		t.Fatalf("a refund went before the lock height: %v", b.i.events)
+	}
+	b.i.tip++
+	for range 2 { // once a block
+		b.want(ClosedLost)
+	}
+	if !slices.Equal(b.i.events, []string{"fund", "refund"}) || b.i.spends[outpoint(second)].TxID == "" {
+		t.Fatalf("chain I was sent %v, want one refund of the output the responder left", b.i.events)
+	}
+	b.i.mine(b.i.depth)
+	b.want(ClosedLost)
+	if k := b.kinds(); k[len(k)-1] != EntryRefund || len(b.i.events) != 2 || len(b.r.events) != 1 {
+		t.Fatalf("the record holds %v; chain I was sent %v, chain R %v", k, b.i.events, b.r.events)
+	}
+}
+
+// A swap closed lost whose node holds one output of lock I, or none, takes no
+// step: a funding sent again would pay the responder a second time.
+func TestALostSwapWithNoSecondOutputTakesNoStep(t *testing.T) {
+	for _, none := range []bool{false, true} {
+		b, lock := atClaim(t, soqForLitecoin)
+		own := b.i.outs[LockI][0]
+		b.r.tip = b.terms.Responder.LockHeight + 1
+		b.r.spends[outpoint(lock)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
+		b.r.mine(b.r.depth)
+		b.i.spends[outpoint(own)] = Spent{TxID: txClaim, Secret: b.rec().Secret}
+		b.i.mine(b.i.depth)
+		b.want(ClosedLost)
+		if before := len(b.kinds()); none {
+			b.i.outs[LockI] = nil
+			b.i.tip = b.terms.Initiator.LockHeight + 1
+			b.want(ClosedLost)
+			if len(b.i.events) != 1 || len(b.kinds()) != before {
+				t.Fatalf("chain I was sent %v; the record holds %v", b.i.events, b.kinds())
+			}
+		}
+		b.i.fail["spend"] = errScripted // one output: the pass ends before it is read
+		b.want(ClosedLost)
+	}
+}
+
+// The record holds the secret as public and the note of lock R, and no intent
+// to claim: the process stopped between the two writes. A pass that cannot
+// read chain I writes the intent and claims. The attack it stands for: the
+// responder claimed lock I with the secret, the node of chain I is down, and
+// lock R's height passes with lock R unclaimed.
+func TestAPublicSecretWithNoIntentClaimsTheNotedLockRWithoutChainI(t *testing.T) {
+	for _, note := range []bool{true, false} {
+		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+		b.locked()
+		lock := b.lockR(b.offer.Wants.Amount, b.r.depth)
+		add := []Entry{{Kind: EntrySecretSeen, Lock: LockI, TxID: txClaim}}
+		if note {
+			add = append(add, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: lock.TxID, Index: lock.Index, Value: lock.Value, Height: lock.Height, Block: lock.Block, Raw: lock.Raw})
+		}
+		if err := b.m.add(b.rec(), "", add...); err != nil {
+			t.Fatal(err)
+		}
+		b.restart()
+		b.i.fail["tip"] = errScripted
+		state, err := b.m.Step(context.Background(), b.id)
+		if !errors.Is(err, errScripted) {
+			t.Fatalf("Step: %v", err)
+		}
+		r := b.rec()
+		if intent := r.last(LockR, EntryClaimIntent); !note {
+			// press claims the output the record noted and looks for no other.
+			if state != "" || intent != nil || len(b.r.events) != 0 {
+				t.Fatalf("with no lock R noted: state %q, the record holds %v, chain R was sent %v", state, b.kinds(), b.r.events)
+			}
+		} else if state != StateClaiming || intent == nil || intent.TxID != lock.TxID || r.last(LockR, EntryClaim) == nil || !slices.Equal(b.r.events, []string{"claim-public"}) {
+			t.Fatalf("state %q; the record holds %v; chain R was sent %v", state, b.kinds(), b.r.events)
+		}
+	}
+}
