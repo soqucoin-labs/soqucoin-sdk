@@ -28,9 +28,9 @@ import (
 // The walk of the initiator's machine. It builds every shape of record the
 // machine writes, the shapes only a stop or a lost entry leaves, and some that
 // no pass writes (a later note of another output of lock R, an entry with no
-// funding before it), and steps each under every reading of the two nodes.
-// After every pass it holds the machine to its rules, which it works out from
-// the scripted chains alone:
+// funding before it), and steps each under every reading of the two nodes,
+// for each pair of walkPairs. After every pass it holds the machine to its
+// rules, which it works out from the scripted chains alone:
 //
 //	1. the secret reaches a leg for the first time only on a pass that made
 //	   every check of the first show;
@@ -44,15 +44,17 @@ import (
 //	   output they spend;
 //	5. with the secret public, lock R is claimed on every pass where node R
 //	   answers, whatever chain I answers;
-//	6. one step a pass, in the record before it is taken, and no panic;
+//	6. one step a pass, in the record before it is taken, an error from a pass
+//	   whose write the store did not take, and no panic;
 //	7. the funding goes, the first time or again, only on a pass where node R
 //	   answered every call the pass made of it.
 //
-// A cell runs its reading for four passes. Then what was read leaves: the
-// order of the outputs turns, the spends go, both nodes fall silent for a
-// pass, the outputs go. Then the nodes answer again, another's spend of lock R
-// is back, both chains grow and the period passes, and no output of lock I may
-// be left.
+// A cell runs its reading for a pass the store takes no write on, then for
+// four passes. Then what was read leaves: the order of the outputs turns, the
+// spends go, both nodes fall silent for a pass, the outputs go. Then the nodes
+// answer again, another's spend of lock R is back, the store takes no write
+// for one more pass, both chains grow and the period passes, and no output of
+// lock I may be left.
 
 // spent is the state of one output of a lock.
 type spent int
@@ -133,14 +135,15 @@ func readingsR() []readR {
 }
 
 // shapes are the records, each a list of entries: fi the intent to fund, fu
-// the funding, ls lock R noted, ci the intent to claim, cl a signed claim, sR
+// the funding, ls lock R noted, ci the intent to claim, cl a signed claim, c2
+// a claim signed again (a raise on Bitcoin, a public claim anywhere), sR
 // and sI the secret seen on lock R and on lock I, ra a raise, rf and rB a
 // signed refund of output A and of output B, rH a refund of output A signed at
 // the height a reorganisation then gave its block, lM a note of output M of
 // lock R, wd withdrawn, and xC, xD, xF and xL closed clean, complete, refunded
 // and lost.
 var shapes = []string{
-	"", "fi", "fi fu", "fi fu ls", "fi fu ls ci", "fi fu ls ci cl", "fi fu ls ci cl sR", "fi fu ls ci cl sR ra",
+	"", "fi", "fi fu", "fi fu ls", "fi fu ls ci", "fi fu ls ci cl", "fi fu ls ci cl sR", "fi fu ls ci cl sR ra", "fi fu ls ci cl sR c2",
 	"fi fu rf", "fi fu rf rB", "fi fu rB", "fi fu rH", "fi fu ls ci cl rf xF",
 	// The pairs only a stop or a lost entry leaves.
 	"fi fu sI", "fi fu sR", "fi fu ls sI", "fi fu ls ci sI", "fi fu ls ci rf", "fi fu ls ci cl rf", "fi fu rf sI", "fi fu rf sI ls ci cl",
@@ -161,17 +164,19 @@ var (
 	walkTakenA, walkTakenB   = walkID(0xe1), walkID(0xe2)
 	walkClaim, walkOther     = walkID(0xf1), walkID(0xf2)
 	walkRefundR, walkRaise   = walkID(0xf3), walkID(0xf4)
-	walkTakenM               = walkID(0xf5)
+	walkTakenM, walkAgain    = walkID(0xf5), walkID(0xf6)
 )
 
 // walk holds what every cell starts from: a record as Take stored it. files
-// are the records of its cells, by path.
+// are the records of its cells, by path, and refused the paths the store's
+// writes fail at, each with the count of the writes it refused.
 type walk struct {
-	base  Record
-	root  string
-	clock time.Time
-	pair  [2]lockpair.Chain
-	files sync.Map
+	base    Record
+	root    string
+	clock   time.Time
+	pair    [2]lockpair.Chain
+	files   sync.Map
+	refused sync.Map
 }
 
 // held is a record in memory as the store's stat sees it: a file of mode 0600.
@@ -200,6 +205,10 @@ func newWalk(t *testing.T, pair [2]lockpair.Chain) *walk {
 		return sum[:]
 	}
 	writeFile = func(path string, data []byte, _ os.FileMode) error {
+		if n, ok := w.refused.Load(path); ok {
+			*n.(*int)++
+			return errScripted
+		}
 		w.files.Store(path, slices.Clone(data))
 		return nil
 	}
@@ -240,6 +249,9 @@ func (w *walk) entries(shape string, a, b, l, m Found) ([]Entry, map[string]stri
 		case "cl":
 			e = Entry{Kind: EntryClaim, Lock: LockR, TxID: walkClaim, Height: 1}
 			claims[walkClaim] = walkRaw("claim")
+		case "c2":
+			e = Entry{Kind: EntryClaim, Lock: LockR, TxID: walkAgain, Height: 2}
+			claims[walkAgain] = walkRaw("claim again")
 		case "sR":
 			e = Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: walkClaim}
 		case "sI":
@@ -446,6 +458,13 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		return !b.r.missing(cr, fl) && !taken
 	}, func() { b.r.spends[outpoint(fl)] = Spent{TxID: walkClaim, Secret: secret} })
 	b.r.crafted("raise", walkRaise, walkRaw("raise"), func() bool { return b.r.held[walkClaim] }, func() {})
+	// A claim signed again spends L as the first does, and a node that replaces
+	// a spend that waits takes it in the place of the first.
+	b.r.crafted("claim", walkAgain, walkRaw("claim again"), func() bool {
+		s, taken := b.r.spends[outpoint(fl)]
+		replaces := w.pair[1] == lockpair.Bitcoin || w.pair[1] == lockpair.Soqucoin
+		return !b.r.missing(cr, fl) && (!taken || (replaces && s.TxID == walkClaim && s.Height == 0))
+	}, func() { b.r.spends[outpoint(fl)] = Spent{TxID: walkAgain, Secret: secret} })
 	silence(b.r, rr.fail)
 
 	rec := w.base
@@ -461,6 +480,8 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 	period := int64(DefaultPeriod / time.Second)
 
 	var state State
+	var stepErr error
+	noWrite := false
 	r1 := get()
 	pass := func(when string) {
 		r0 := r1
@@ -523,6 +544,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 			}()
 			state, err = b.m.Step(context.Background(), b.id)
 		}()
+		stepErr = err
 		r1 = get()
 		newI, newR := b.i.events[eventsI:], b.r.events[eventsR:]
 		reached := b.secrets() > secrets || slices.ContainsFunc(b.r.sent[sentR:], func(raw string) bool {
@@ -553,8 +575,9 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		}
 		// Asked of an open swap with a funding, on a pass that leaves it open (one
 		// that closes it refunded claims nothing), where node R answers every call
-		// and holds lock R unspent. A record the machine refuses is not asked.
-		if closed == nil && funded && (public || shownI) && !astray && !r1.Closed() && len(b.r.fail) == 0 && answersR && !spentR {
+		// and holds lock R unspent. A record the machine refuses is not asked, nor
+		// is a pass the store takes no write on.
+		if closed == nil && funded && (public || shownI) && !astray && !r1.Closed() && len(b.r.fail) == 0 && answersR && !spentR && !noWrite {
 			if s := b.r.spends[outpoint(*target)]; s.Secret == nil {
 				broke("5: the secret is public and lock R was not claimed on a pass where node R answers (%s, state %q)", when, state)
 			}
@@ -568,6 +591,21 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		}
 	}
 
+	// unwritten runs a pass the store takes no write on. What reaches a node on
+	// it is in the record already (onDisk), and a pass that asked for a write
+	// ends with an error.
+	unwritten := func(when string) {
+		n := new(int)
+		w.refused.Store(store.path(b.id), n)
+		noWrite = true
+		pass(when)
+		noWrite = false
+		w.refused.Delete(store.path(b.id))
+		if *n > 0 && stepErr == nil {
+			broke("6: a pass went on with no error after the store took no write (%s, state %q)", when, state)
+		}
+	}
+	unwritten("as read, and the store takes no write")
 	for range 4 {
 		pass("as read")
 	}
@@ -600,6 +638,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 	}
 	b.i.held[walkA] = len(outsI) > 0
 	b.i.tip = max(b.i.tip, lockI.LockHeight+5)
+	unwritten("the chains grow, and the store takes no write")
 	for range 2 {
 		for range 4 {
 			pass("the chains grow")
@@ -662,9 +701,22 @@ func walkOne(t *testing.T, shape string, ri readI, rr readR) {
 	}
 }
 
-// TestTheWalkOfTheInitiatorsMachine steps every record under every reading.
+// walkPairs are the pairs the walk steps, one for each way a scripted node R
+// treats a spend of lock R that waits: a Litecoin node replaces none and a
+// raise there is a child, a Soqucoin node takes a public claim in its place,
+// and on a Bitcoin node a raise too is a claim signed again.
+var walkPairs = [][2]lockpair.Chain{soqForLitecoin, {lockpair.Litecoin, lockpair.Soqucoin}, {lockpair.Soqucoin, lockpair.Bitcoin}}
+
+// TestTheWalkOfTheInitiatorsMachine steps every record under every reading,
+// for each pair.
 func TestTheWalkOfTheInitiatorsMachine(t *testing.T) {
-	w := newWalk(t, soqForLitecoin)
+	for _, pair := range walkPairs {
+		t.Run(string(pair[0])+" for "+string(pair[1]), func(t *testing.T) { walkAll(t, pair) })
+	}
+}
+
+func walkAll(t *testing.T, pair [2]lockpair.Chain) {
+	w := newWalk(t, pair)
 	is, rs := readingsI(), readingsR()
 	type cell struct {
 		shape string
@@ -934,4 +986,14 @@ func TestAPassThatCannotReadLockRSendsNoFunding(t *testing.T) {
 	if state, err := b.m.Step(context.Background(), b.id); state != StateFunding || err != nil || len(b.i.sent) != 1 {
 		t.Fatalf("node R answers: state %q, %v; %d transactions sent to node I", state, err, len(b.i.sent))
 	}
+}
+
+// A pass whose write the store did not take ends with the store's error,
+// whatever the pass could still do without that write. The cells: a record
+// that does not hold the secret as seen reads it on a chain, in the party's
+// claim of lock R one block deep, where nothing is left to sign, and in a
+// spend of lock I, where the recorded claim could go again.
+func TestASecretSeenTheStoreDidNotTakeEndsThePass(t *testing.T) {
+	walkOne(t, "fi fu ls ci cl", readI{outs: "A"}, readR{outs: "L", l: claimShallow})
+	walkOne(t, "fi fu ls ci cl", readI{outs: "A", a: claimShallow}, readR{outs: "L"})
 }

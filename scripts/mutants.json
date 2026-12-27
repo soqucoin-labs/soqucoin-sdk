@@ -8938,6 +8938,15 @@
       "find": "state != \"\" || err != nil {",
       "replace": "state != \"\" {",
       "why": "With the secret public and no lock R noted, a find of node R that gives no answer leaves the pass with nothing read of lock R. Taken as nothing to claim, the pass goes on to the funding: its recorded bytes go again and the node's error is lost."
+    },
+    {
+      "id": "swap-machine-a-secret-seen-the-store-did-not-take-is-acted-on",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestASecretSeenTheStoreDidNotTakeEndsThePass",
+      "find": "if err := m.add(r, \"\", seen); err != nil {\n\t\t\treturn \"\", err\n\t\t}",
+      "replace": "_ = m.add(r, \"\", seen)",
+      "why": "The record says the secret is public before the pass acts on it. Where the store did not take that write and the pass goes on, it answers a state with no error, and can send the recorded claim, on a record that holds nothing of what it read."
     }
   ]
 }
