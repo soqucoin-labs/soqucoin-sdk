@@ -635,3 +635,40 @@ func TestAPublicSecretWithNoIntentClaimsTheNotedLockRWithoutChainI(t *testing.T)
 		}
 	}
 }
+
+// A swap closed complete whose node holds no output of lock I any more stays
+// closed: it is not reported as funding, and its funding is not sent again.
+func TestACompletedSwapWhoseLockILeftTheChainFundsNothing(t *testing.T) {
+	b, _ := atClaim(t, soqForLitecoin)
+	b.r.mine(b.r.depth)
+	b.want(ClosedComplete)
+	before := len(b.kinds())
+	b.i.outs[LockI] = nil
+	for range 2 {
+		b.want(ClosedComplete)
+	}
+	if len(b.i.events) != 1 || len(b.i.sent) != 0 || len(b.kinds()) != before {
+		t.Fatalf("chain I was sent %v and %d recorded transactions; the record holds %v", b.i.events, len(b.i.sent), b.kinds())
+	}
+}
+
+// A swap closed clean or refunded answers from its record: no node is read.
+func TestASwapClosedCleanOrRefundedReadsNoNode(t *testing.T) {
+	clean := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+	clean.take()
+	if err := clean.m.Withdraw(clean.id); err != nil {
+		t.Fatal(err)
+	}
+	refunded := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+	refunded.locked()
+	refunded.i.tip = refunded.terms.Initiator.LockHeight
+	refunded.want(StateRefunding)
+	refunded.i.mine(refunded.i.depth)
+	refunded.want(ClosedRefunded)
+	for b, state := range map[*bench]State{clean: ClosedClean, refunded: ClosedRefunded} {
+		b.i.fail["tip"], b.r.fail["tip"] = errScripted, errScripted
+		if got, err := b.m.Step(context.Background(), b.id); err != nil || got != state {
+			t.Fatalf("state %q, %v; want %q from the record alone", got, err, state)
+		}
+	}
+}

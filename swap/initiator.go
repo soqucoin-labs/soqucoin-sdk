@@ -171,8 +171,8 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	if err != nil && !errors.Is(err, ErrNoLock) {
 		return m.press(ctx, r, closed, err)
 	}
-	if lost && len(own) < 2 {
-		return ClosedLost, nil // read again only for a second output of lock I
+	if closed != nil && (len(own) == 0 || (lost && len(own) < 2)) {
+		return State("closed-" + closed.Outcome), nil // funds nothing; lost, it is read again only for a second output
 	}
 	if len(own) == 0 || funded == nil {
 		if state, err := m.press(ctx, r, closed, nil); state != "" {

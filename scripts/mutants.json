@@ -8259,10 +8259,10 @@
       "id": "swap-machine-a-closed-swap-stepped",
       "file": "swap/initiator.go",
       "package": "./swap",
-      "test": "TestRow01NothingFunded",
+      "test": "TestASwapClosedCleanOrRefundedReadsNoNode",
       "find": "if closed != nil && closed.Outcome != OutcomeComplete && !lost {",
       "replace": "if false {",
-      "why": "A swap closed clean or refunded takes no further step."
+      "why": "A swap closed clean or refunded takes no further step and reads no node."
     },
     {
       "id": "swap-machine-terms-returned-without-the-record",
@@ -8719,9 +8719,18 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestALostSwapWithNoSecondOutputTakesNoStep",
-      "find": "if lost && len(own) < 2 {",
-      "replace": "if false {",
-      "why": "A lost swap whose node holds no output of lock I reaches the funding, and a funding sent again pays the responder a second time. With one output its pass ends before any reading of it."
+      "find": "(lost && len(own) < 2)",
+      "replace": "false",
+      "why": "A lost swap whose node holds one output of lock I ends its pass before any reading of it: the pass is for a second output alone."
+    },
+    {
+      "id": "swap-machine-a-closed-swap-funds-again",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestACompletedSwapWhoseLockILeftTheChainFundsNothing",
+      "find": "if closed != nil && (len(own) == 0 || (lost",
+      "replace": "if closed != nil && ((lost",
+      "why": "A closed swap whose node holds no output of lock I reaches the funding: it is reported as funding and its recorded funding can be sent again."
     },
     {
       "id": "swap-machine-a-pass-without-chain-i-notes-a-spend-that-shows-no-secret",
