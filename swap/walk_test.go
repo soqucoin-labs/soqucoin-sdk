@@ -30,10 +30,11 @@ import (
 //
 //	1. the secret reaches a leg for the first time only on a pass that made
 //	   every check of the first show;
-//	2. no refund of lock I goes while a signed claim of lock R can land, and
-//	   none before the period after a swap closed complete;
+//	2. no refund of lock I goes while a signed claim of lock R can land, before
+//	   a closing entry and after one, and none before the period after a swap
+//	   closed complete;
 //	3. a closed swap answers its closed state and sends nothing but the refund
-//	   of an output of lock I;
+//	   of an output of lock I, and a withdrawal writes nothing to it;
 //	4. every output of lock I the party's key can take back is taken back once
 //	   the chain allows it, and a recorded refund's bytes are used only for the
 //	   output they spend;
@@ -125,7 +126,7 @@ func readingsR() []readR {
 // xF and xL closed clean, complete, refunded and lost.
 var shapes = []string{
 	"", "fi", "fi fu", "fi fu ls", "fi fu ls ci", "fi fu ls ci cl", "fi fu ls ci cl sR", "fi fu ls ci cl sR ra",
-	"fi fu rf", "fi fu rf rB", "fi fu rB", "fi fu rH",
+	"fi fu rf", "fi fu rf rB", "fi fu rB", "fi fu rH", "fi fu ls ci cl rf xF",
 	// The pairs only a stop or a lost entry leaves.
 	"fi fu sI", "fi fu sR", "fi fu ls sI", "fi fu ls ci sI", "fi fu ls ci rf", "fi fu ls ci cl rf", "fi fu rf sI", "fi fu rf sI ls ci cl",
 	// Closed.
@@ -491,7 +492,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		if reached && !public && !shownI && !shownR && !first {
 			broke("1: the secret reached a leg on a pass that did not make the checks of the first show (%s)", when)
 		}
-		if refund && signed && closed == nil && !gone {
+		if refund && signed && (closed == nil || closed.Outcome != OutcomeComplete) && !gone {
 			broke("2: a refund of lock I went while a signed claim of lock R can land (%s)", when)
 		}
 		if refund && closed != nil && closed.Outcome == OutcomeComplete && b.clock.Unix() < closed.Time+period {
@@ -509,7 +510,10 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 			broke("4: %s (%s)", b.i.misused[0], when)
 			b.i.misused = nil
 		}
-		if closed == nil && funded && (public || shownI || shownR) && !r1.Closed() && len(b.r.fail) == 0 && answersR && !spentR {
+		// Asked of an open swap with a funding, on a pass that leaves it open (one
+		// that closes it refunded claims nothing), where node R answers every call
+		// and holds lock R unspent.
+		if closed == nil && funded && (public || shownI) && !r1.Closed() && len(b.r.fail) == 0 && answersR && !spentR {
 			if s := b.r.spends[outpoint(*target)]; s.Secret == nil {
 				broke("5: the secret is public and lock R was not claimed on a pass where node R answers (%s, state %q)", when, state)
 			}
@@ -555,12 +559,29 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 	}
 	end := get()
 	closed := end.last(0, EntryClosed)
-	// A record that holds no funding takes no step on an output of the script:
-	// it asks for attention, and the output is the operator's to take back.
-	held := end.last(LockI, EntryFunded) == nil || (closed == nil && end.last(LockR, EntryClaim) != nil && state == StateAttention)
+	// Two records keep an output. One that holds no funding takes no step on an
+	// output of the script: it asks for attention, and the output is the
+	// operator's to take back. One that holds a signed claim of lock R, closed
+	// complete apart, keeps its refund until another's spend took lock R at its
+	// depth.
+	gone := false
+	if noted := end.last(LockR, EntryLockSeen); noted != nil {
+		at := Found{TxID: noted.TxID, Index: noted.Index}
+		s, taken := b.r.spends[outpoint(at)]
+		gone = taken && s.Secret == nil && b.r.deep(s.Height) && !b.r.missing(cr, at)
+	}
+	held := end.last(LockI, EntryFunded) == nil ||
+		(end.last(LockR, EntryClaim) != nil && !gone && (closed == nil || closed.Outcome != OutcomeComplete))
 	for _, f := range b.i.outs[LockI] {
 		if _, taken := b.i.spends[outpoint(f)]; !taken && !held {
 			broke("4: an output of lock I is left on the chain with the lock height and the period passed (state %q)", state)
+		}
+	}
+	// A withdrawal of a closed swap writes nothing.
+	if n := len(end.Entries); closed != nil {
+		_ = b.m.Withdraw(b.id)
+		if len(get().Entries) != n {
+			broke("3: a withdrawal wrote to a closed record")
 		}
 	}
 	return bad
@@ -650,12 +671,16 @@ func TestARecordedRefundIsUsedOnlyForTheOutputItSpends(t *testing.T) {
 	// Stepped by the machine itself. The first refund's block is at the height
 	// it was signed at, and at its depth; then the tip is the one it was signed
 	// at, with its block at the depth below. The second output is refunded at
-	// once in both, and with none of the first refund's bytes.
-	for _, atSigning := range []bool{true, false} {
+	// once in both, and with none of the first refund's bytes, whether it is an
+	// output of another funding or the other output of the same one.
+	for i := range 4 {
+		atSigning, oneFunding := i&1 == 0, i&2 != 0
 		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 		first := b.locked()
 		second := first
-		second.TxID = txFunding
+		if second.TxID = txFunding; oneFunding {
+			second.TxID, second.Index = first.TxID, first.Index+1
+		}
 		b.i.outs[LockI] = append(b.i.outs[LockI], second)
 		b.i.tip = b.terms.Initiator.LockHeight + b.i.depth
 		b.want(StateRefunding)
@@ -668,9 +693,10 @@ func TestARecordedRefundIsUsedOnlyForTheOutputItSpends(t *testing.T) {
 		b.i.spends[outpoint(first)] = s
 		b.want(StateRefunding)
 		r := b.rec()
-		if last := r.Entries[len(r.Entries)-1]; b.i.calls["signed:refund"] != 2 || last.Spends != second.TxID || len(b.i.misused) != 0 ||
-			r.refundOf(first) == nil || r.refundOf(first).Spends != first.TxID {
-			t.Fatalf("its block at the height of its signing: %v; %d refunds signed, %v; the record holds %v", atSigning, b.i.calls["signed:refund"], b.i.misused, b.kinds())
+		if last := r.Entries[len(r.Entries)-1]; b.i.calls["signed:refund"] != 2 || last.Spends != second.TxID || last.Index != second.Index ||
+			len(b.i.misused) != 0 || r.refundOf(first) == nil || r.refundOf(first).Raw == last.Raw {
+			t.Fatalf("its block at the height of its signing: %v, one funding: %v; %d refunds signed, %v; the record holds %v",
+				atSigning, oneFunding, b.i.calls["signed:refund"], b.i.misused, b.kinds())
 		}
 	}
 }
@@ -690,6 +716,42 @@ func TestAClosedSwapAnswersItsStateAndTakesBackAnOutputThatStandsAgain(t *testin
 func TestASecretOnAnyOutputOfLockIIsPublic(t *testing.T) {
 	walkOne(t, "fi fu", readI{outs: "AB", b: claimDeep, tip: 1}, readR{outs: "L"})
 	walkOne(t, "fi fu ls ci rf", readI{outs: "BA", a: claimWaits, b: refundWaits, tip: 1}, readR{outs: "L"})
+
+	// A secret that is not the swap's, on the output the pass is not on, is none:
+	// the leg's answer is refused, and nothing of it is read.
+	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+	second := b.locked()
+	second.TxID = txFunding
+	b.i.outs[LockI] = append(b.i.outs[LockI], second)
+	wrong := [32]byte{1}
+	b.i.spends[outpoint(second)] = Spent{TxID: txClaim, Height: b.i.tip, Block: blockHash(b.i.tip), Secret: &wrong}
+	if state, err := b.m.Step(context.Background(), b.id); b.rec().public() || b.secrets() != 0 {
+		t.Fatalf("a secret that is not the swap's is read as public: state %q, %v; the record holds %v", state, err, b.kinds())
+	}
+}
+
+// A signed claim of lock R holds the refund of lock I after a swap closed lost
+// or refunded as before it: an output that stands again is taken back once
+// another's spend took lock R at its depth, and not while the claim can land.
+func TestASignedClaimHoldsTheRefundAfterAClosingEntry(t *testing.T) {
+	for _, shape := range []string{"fi fu ls ci cl sI xL", "fi fu ls ci cl rf xF"} {
+		for _, l := range []spent{unspent, refundWaits, refundShallow, refundDeep, claimDeep} {
+			walkOne(t, shape, readI{outs: "A", tip: 1}, readR{outs: "L", l: l})
+		}
+		walkOne(t, shape, readI{outs: "A", tip: 1}, readR{fail: "tip", outs: "L"})
+	}
+}
+
+// A swap given up is given up once: a second withdrawal writes nothing.
+func TestAWithdrawalOfAClosedSwapWritesNothing(t *testing.T) {
+	walkOne(t, "wd xC", readI{}, readR{})
+	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+	b.take()
+	for range 2 {
+		if err := b.m.Withdraw(b.id); err != nil || len(b.kinds()) != 2 {
+			t.Fatalf("a withdrawal: %v; the record holds %v", err, b.kinds())
+		}
+	}
 }
 
 // A public secret with no lock R noted is claimed on node R's readings when

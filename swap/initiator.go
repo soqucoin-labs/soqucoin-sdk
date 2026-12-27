@@ -100,12 +100,16 @@ func (m *InitiatorMachine) Take(ctx context.Context, o Offer, req Request) (Term
 	return t, nil
 }
 
-// Withdraw gives a swap up and closes it clean. The store refuses it once the
-// record holds the intent to fund.
+// Withdraw gives a swap up and closes it clean, once: a swap closed clean is
+// given up already. The store refuses it once the record holds the intent to
+// fund.
 func (m *InitiatorMachine) Withdraw(id ID) error {
 	r, err := m.own(id)
 	if err != nil {
 		return err
+	}
+	if c := r.last(0, EntryClosed); c != nil && c.Outcome == OutcomeClean {
+		return nil
 	}
 	return m.add(r, "", Entry{Kind: EntryWithdrawn}, Entry{Kind: EntryClosed, Outcome: OutcomeClean})
 }
@@ -124,18 +128,18 @@ func (m *InitiatorMachine) own(id ID) (*Record, error) {
 
 // mayRefund is the one place that decides a refund of lock I. None before its
 // height. After a swap that closed complete, none before the period has also
-// passed, by the party's clock, since the entry that closed it; after one that
-// closed lost or refunded nothing more is owed. Before a swap closed,
-// none once the record holds a signed claim of lock R, until another's spend
-// took lock R at its depth (gone): a signed claim can still confirm. The store
-// holds a claim before a leg sends it, so an intent alone holds no refund.
+// passed, by the party's clock, since the entry that closed it. In every other
+// swap, closed lost or refunded or not closed, none once the record holds a
+// signed claim of lock R, until another's spend took lock R at its depth
+// (gone): a signed claim can still confirm. The store holds a claim before a
+// leg sends it, so an intent alone holds no refund.
 func (m *InitiatorMachine) mayRefund(r *Record, tipI Tip, closed *Entry, gone bool) bool {
 	period := cmp.Or(m.Period, DefaultPeriod)
 	if tipI.Height < r.Terms.Initiator.LockHeight {
 		return false
 	}
-	if closed != nil {
-		return closed.Outcome != OutcomeComplete || m.now().Unix() >= closed.Time+int64(period/time.Second)
+	if closed != nil && closed.Outcome == OutcomeComplete {
+		return m.now().Unix() >= closed.Time+int64(period/time.Second)
 	}
 	return gone || r.last(LockR, EntryClaim) == nil
 }
@@ -207,11 +211,16 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		})
 	}
 	if closed != nil {
-		state := State("closed-" + closed.Outcome)
-		if open && m.mayRefund(r, tipI, closed, true) {
+		// A signed claim holds the refund after a closing entry as before one:
+		// lock R is read, and no answer of its node is no refund.
+		state, gone := State("closed-"+closed.Outcome), false
+		if open && closed.Outcome != OutcomeComplete && r.last(LockR, EntryClaim) != nil {
+			gone, err = m.goneR(ctx, r)
+		}
+		if open && m.mayRefund(r, tipI, closed, gone) {
 			return refund(state)
 		}
-		return state, nil
+		return state, err
 	}
 
 	// A secret any output of lock I shows is public, whichever output the pass is on.
@@ -330,6 +339,19 @@ func (m *InitiatorMachine) lockR(ctx context.Context, r *Record, cr Contract, er
 		return nil, err
 	}
 	return &found[0], nil
+}
+
+// goneR reads lock R for a closed swap: another's spend took it at its depth,
+// so the signed claim of it can no longer confirm.
+func (m *InitiatorMachine) goneR(ctx context.Context, r *Record) (bool, error) {
+	cr := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
+	tipR, err := m.R.Tip(ctx, r.Terms.Responder.Side)
+	lockR, err := m.lockR(ctx, r, cr, err)
+	if lockR == nil || err != nil {
+		return false, err
+	}
+	sR, unspentR, err := m.R.spend(ctx, cr, *lockR)
+	return err == nil && !unspentR && sR.Secret == nil && m.R.deep(tipR, sR.Height), err
 }
 
 // press is the pass of a machine that cannot see lock I: its node gave errI, or
