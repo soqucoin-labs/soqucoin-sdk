@@ -70,12 +70,15 @@ const (
 // its node showed it. Entries are written in order and never changed. Time
 // is the writer's clock in UTC seconds. TxID and Index name a transaction or
 // an outpoint, Value an output's value, Height and Block the block of it. For
-// a claim, a raise or a refund the party signed, Height is the tip it was signed at.
+// a claim, a raise or a refund the party signed, Height is the tip it was signed
+// at. A refund names the output it spends: Spends is that output's funding
+// transaction and Index its index.
 type Entry struct {
 	Kind   string `json:"kind"`
 	Lock   Which  `json:"lock,omitempty"`
 	Time   int64  `json:"time"`
 	TxID   string `json:"txid,omitempty"`
+	Spends string `json:"spends,omitempty"`
 	Index  uint32 `json:"index,omitempty"`
 	Value  int64  `json:"value,omitempty"`
 	Height int64  `json:"height,omitempty"`
@@ -188,7 +191,8 @@ func (r *Record) check() error {
 			return bad("entry %d, %s, names the wrong lock", i, e.Kind)
 		}
 		if k.txid != (e.TxID != "") || k.raw != (e.Raw != "") || (k.txid && !isHex(e.TxID, 32)) ||
-			!isHex(e.Raw, 0) || !isHex(e.Block, 0) || (e.Kind == EntryClosed) != (e.Outcome != "") {
+			!isHex(e.Raw, 0) || !isHex(e.Block, 0) || (e.Kind == EntryClosed) != (e.Outcome != "") ||
+			(e.Kind == EntryRefund) != isHex(e.Spends, 32) || (e.Kind != EntryRefund && e.Spends != "") {
 			return bad("entry %d, %s, holds a field it does not carry, lacks one, or one is not lowercase hex", i, e.Kind)
 		}
 		at, follows := fmt.Sprintf("%s:%d", e.TxID, e.Index), true

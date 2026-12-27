@@ -229,3 +229,13 @@ func (r *Record) last(lock Which, kinds ...string) *Entry {
 	}
 	return nil
 }
+
+// refundOf returns the newest refund the record holds of an output, or nil.
+func (r *Record) refundOf(at Found) *Entry {
+	for i := len(r.Entries) - 1; i >= 0; i-- {
+		if e := &r.Entries[i]; e.Kind == EntryRefund && e.Spends == at.TxID && e.Index == at.Index {
+			return e
+		}
+	}
+	return nil
+}

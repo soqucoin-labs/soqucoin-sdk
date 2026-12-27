@@ -384,7 +384,7 @@ func TestAPublicSecretClaimsLockRWhateverChainIAnswers(t *testing.T) {
 		b.want(ClosedComplete)
 		entries := len(b.kinds())
 		b.i.fail["tip"] = errScripted
-		if state, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || state != "" || len(b.kinds()) != entries {
+		if state, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || state != ClosedComplete || len(b.kinds()) != entries {
 			t.Fatalf("state %q, %v; the record holds %v", state, err, b.kinds())
 		}
 	})
@@ -577,7 +577,9 @@ func TestTheSecondOutputOfLockIIsTakenBackAfterALostSwap(t *testing.T) {
 }
 
 // A swap closed lost whose node holds one output of lock I, or none, takes no
-// step: a funding sent again would pay the responder a second time.
+// step while the responder's claim holds that output: a funding sent again
+// would pay the responder a second time. Once that claim has left the chain
+// the output stands again, and the party's key takes it back.
 func TestALostSwapWithNoSecondOutputTakesNoStep(t *testing.T) {
 	for _, none := range []bool{false, true} {
 		b, lock := atClaim(t, soqForLitecoin)
@@ -588,25 +590,33 @@ func TestALostSwapWithNoSecondOutputTakesNoStep(t *testing.T) {
 		b.i.spends[outpoint(own)] = Spent{TxID: txClaim, Secret: b.rec().Secret}
 		b.i.mine(b.i.depth)
 		b.want(ClosedLost)
-		if before := len(b.kinds()); none {
+		before := len(b.kinds())
+		if none {
 			b.i.outs[LockI] = nil
-			b.i.tip = b.terms.Initiator.LockHeight + 1
-			b.want(ClosedLost)
-			if len(b.i.events) != 1 || len(b.kinds()) != before {
-				t.Fatalf("chain I was sent %v; the record holds %v", b.i.events, b.kinds())
-			}
 		}
-		b.i.fail["spend"] = errScripted // one output: the pass ends before it is read
+		b.i.tip = b.terms.Initiator.LockHeight + 1
 		b.want(ClosedLost)
+		if len(b.i.events) != 1 || len(b.i.sent) != 0 || len(b.kinds()) != before {
+			t.Fatalf("chain I was sent %v and %d recorded transactions; the record holds %v", b.i.events, len(b.i.sent), b.kinds())
+		}
+		if none {
+			continue
+		}
+		delete(b.i.spends, outpoint(own)) // the claim left the chain
+		b.want(ClosedLost)
+		if !slices.Equal(b.i.events, []string{"fund", "refund"}) || b.i.spends[outpoint(own)].TxID == "" {
+			t.Fatalf("chain I was sent %v, want a refund of the output that stands again", b.i.events)
+		}
 	}
 }
 
-// The record holds the secret as public and the note of lock R, and no intent
-// to claim: the process stopped between the two writes. A pass that cannot
-// read chain I writes the intent and claims. The attack it stands for: the
-// responder claimed lock I with the secret, the node of chain I is down, and
-// lock R's height passes with lock R unclaimed.
-func TestAPublicSecretWithNoIntentClaimsTheNotedLockRWithoutChainI(t *testing.T) {
+// The record holds the secret as public and no intent to claim, with the note
+// of lock R or without it: the process stopped between two writes. A pass
+// that cannot read chain I notes the lock where the record holds none, writes
+// the intent and claims. The attack it stands for: the responder claimed lock
+// I with the secret, the node of chain I is down, and lock R's height passes
+// with lock R unclaimed.
+func TestAPublicSecretWithNoIntentClaimsLockRWithoutChainI(t *testing.T) {
 	for _, note := range []bool{true, false} {
 		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 		b.locked()
@@ -625,13 +635,10 @@ func TestAPublicSecretWithNoIntentClaimsTheNotedLockRWithoutChainI(t *testing.T)
 			t.Fatalf("Step: %v", err)
 		}
 		r := b.rec()
-		if intent := r.last(LockR, EntryClaimIntent); !note {
-			// press claims the output the record noted and looks for no other.
-			if state != "" || intent != nil || len(b.r.events) != 0 {
-				t.Fatalf("with no lock R noted: state %q, the record holds %v, chain R was sent %v", state, b.kinds(), b.r.events)
-			}
-		} else if state != StateClaiming || intent == nil || intent.TxID != lock.TxID || r.last(LockR, EntryClaim) == nil || !slices.Equal(b.r.events, []string{"claim-public"}) {
-			t.Fatalf("state %q; the record holds %v; chain R was sent %v", state, b.kinds(), b.r.events)
+		seen, intent := r.last(LockR, EntryLockSeen), r.last(LockR, EntryClaimIntent)
+		if state != StateClaiming || seen == nil || seen.TxID != lock.TxID || intent == nil || intent.TxID != lock.TxID ||
+			r.last(LockR, EntryClaim) == nil || !slices.Equal(b.r.events, []string{"claim-public"}) {
+			t.Fatalf("lock R noted before the pass: %v; state %q; the record holds %v; chain R was sent %v", note, state, b.kinds(), b.r.events)
 		}
 	}
 }
@@ -652,23 +659,16 @@ func TestACompletedSwapWhoseLockILeftTheChainFundsNothing(t *testing.T) {
 	}
 }
 
-// A swap closed clean or refunded answers from its record: no node is read.
-func TestASwapClosedCleanOrRefundedReadsNoNode(t *testing.T) {
-	clean := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
-	clean.take()
-	if err := clean.m.Withdraw(clean.id); err != nil {
+// A swap closed clean answers from its record: nothing was funded, and no
+// node is read.
+func TestASwapClosedCleanReadsNoNode(t *testing.T) {
+	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+	b.take()
+	if err := b.m.Withdraw(b.id); err != nil {
 		t.Fatal(err)
 	}
-	refunded := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
-	refunded.locked()
-	refunded.i.tip = refunded.terms.Initiator.LockHeight
-	refunded.want(StateRefunding)
-	refunded.i.mine(refunded.i.depth)
-	refunded.want(ClosedRefunded)
-	for b, state := range map[*bench]State{clean: ClosedClean, refunded: ClosedRefunded} {
-		b.i.fail["tip"], b.r.fail["tip"] = errScripted, errScripted
-		if got, err := b.m.Step(context.Background(), b.id); err != nil || got != state {
-			t.Fatalf("state %q, %v; want %q from the record alone", got, err, state)
-		}
+	b.i.fail["tip"], b.r.fail["tip"] = errScripted, errScripted
+	if got, err := b.m.Step(context.Background(), b.id); err != nil || got != ClosedClean {
+		t.Fatalf("state %q, %v; want %q from the record alone", got, err, ClosedClean)
 	}
 }

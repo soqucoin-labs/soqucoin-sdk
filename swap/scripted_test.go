@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -80,14 +81,26 @@ type scripted struct {
 	// onSend runs as bytes reach the node, before as a transaction is signed.
 	onSend func(txid, raw string)
 	before func(method string)
+	// strict refuses an outpoint no block holds, as a node does. refunds names
+	// the output each signed refund spends, and misused each refund a machine
+	// handed to the refund of another output.
+	strict  bool
+	refunds map[string]string
+	misused []string
 }
 
 func newScripted(chain lockpair.Chain, tip int64) *scripted {
 	return &scripted{chain: chain, tip: tip, depth: figures[chain][0], outs: map[Which][]Found{}, spends: map[string]Spent{},
-		fail: map[string]error{}, stop: map[string]bool{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{}}
+		fail: map[string]error{}, stop: map[string]bool{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{},
+		refunds: map[string]string{}}
 }
 
 func outpoint(f Found) string { return fmt.Sprintf("%s:%d", f.TxID, f.Index) }
+
+// missing reports, on a strict chain, an output of a lock that no block holds.
+func (l *scripted) missing(c Contract, at Found) bool {
+	return l.strict && !slices.ContainsFunc(l.outs[c.Lock], func(f Found) bool { return outpoint(f) == outpoint(at) })
+}
 
 func blockHash(height int64) string { return fmt.Sprintf("%064x", height) }
 
@@ -197,7 +210,7 @@ func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) 
 	switch lock := lockOf(c); {
 	case l.fail["audit"] != nil:
 		return l.fail["audit"]
-	case spent || at.Height == 0:
+	case spent || at.Height == 0 || l.missing(c, at):
 		return errNotFunded
 	case l.tip-at.Height+1 < l.depth:
 		return errShallow
@@ -234,9 +247,9 @@ func (l *scripted) Claim(ctx context.Context, c Contract, at Found, secret [32]b
 	})
 }
 
-func (l *scripted) ClaimPublic(_ context.Context, _ Contract, at Found, secret [32]byte, note Note) error {
+func (l *scripted) ClaimPublic(_ context.Context, c Contract, at Found, secret [32]byte, note Note) error {
 	l.calls["secret"]++
-	if s, spent := l.spends[outpoint(at)]; spent && s.Height > 0 {
+	if s, spent := l.spends[outpoint(at)]; (spent && s.Height > 0) || l.missing(c, at) {
 		return errNotFunded
 	} else if spent && l.chain != lockpair.Bitcoin && l.chain != lockpair.Soqucoin {
 		// otherchain.RedeemPublicSecret: a Litecoin or Dogecoin node names no
@@ -267,20 +280,30 @@ func (l *scripted) Raise(_ context.Context, _ Contract, at Found, waiting string
 }
 
 func (l *scripted) Refund(_ context.Context, c Contract, at Found, last string, note Note) error {
-	if s, spent := l.spends[outpoint(at)]; spent && (s.Height > 0 || s.Secret != nil) {
+	if last != "" && l.refunds[last] != outpoint(at) {
+		l.misused = append(l.misused, fmt.Sprintf("a refund of %.8s was handed to the refund of %.8s", l.refunds[last], outpoint(at)))
+	}
+	if s, spent := l.spends[outpoint(at)]; (spent && (s.Height > 0 || s.Secret != nil)) || l.missing(c, at) {
 		return errNotFunded
 	}
 	if l.tip < lockOf(c).LockHeight {
 		return errEarly
 	}
-	return l.sign("refund", 0, []byte(last), note, func(txid, _ string) {
+	noted := func(txid string, index uint32, raw string) error {
+		l.refunds[raw] = outpoint(at)
+		return note(txid, index, raw)
+	}
+	return l.sign("refund", 0, []byte(last), noted, func(txid, _ string) {
 		l.spends[outpoint(at)] = Spent{TxID: txid}
 	})
 }
 
-func (l *scripted) Spend(_ context.Context, _ Contract, at Found) (Spent, error) {
+func (l *scripted) Spend(_ context.Context, c Contract, at Found) (Spent, error) {
 	if err := l.fail["spend"]; err != nil {
 		return Spent{}, err
+	}
+	if l.missing(c, at) {
+		return Spent{}, errNotFunded
 	}
 	s, spent := l.spends[outpoint(at)]
 	if !spent {

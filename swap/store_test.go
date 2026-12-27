@@ -423,7 +423,9 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 			r.Entries = append(r.Entries, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: txRefund, Value: 50_000_000, Height: 311, Block: block, Raw: rawPublic},
 				Entry{Kind: EntryClaimIntent, Lock: LockR, TxID: txRefund})
 		},
-		"a refund of the other's lock":   add(Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Raw: rawPublic}),
+		"a refund of the other's lock":   add(Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Spends: txFunding, Raw: rawPublic}),
+		"a refund that names no output":  add(Entry{Kind: EntryRefund, Lock: LockI, TxID: txRefund, Raw: rawPublic}),
+		"a claim that spends an output":  entry(4, func(e *Entry) { e.Spends = "00" }),
 		"a withdrawal after the funding": add(Entry{Kind: EntryWithdrawn}),
 		"a withdrawal that names a lock": func(r *Record) { r.Entries = []Entry{{Kind: EntryWithdrawn, Lock: LockI}}; r.Claims = nil },
 		"a funding after a withdrawal": func(r *Record) {
@@ -431,7 +433,7 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 			r.Claims = nil
 		},
 		"a refund with no funding": func(r *Record) {
-			r.Entries = []Entry{{Kind: EntryFundIntent, Lock: LockI}, {Kind: EntryRefund, Lock: LockI, TxID: txRefund, Raw: rawPublic}}
+			r.Entries = []Entry{{Kind: EntryFundIntent, Lock: LockI}, {Kind: EntryRefund, Lock: LockI, TxID: txRefund, Spends: txFunding, Raw: rawPublic}}
 			r.Claims = nil
 		},
 		"closed with no outcome":         add(Entry{Kind: EntryClosed}),
