@@ -8893,6 +8893,42 @@
       "find": "e.TxID, e.Spends, e.Block)",
       "replace": "e.TxID, e.Block)",
       "why": "The output a refund spends is a readable field the party fills. A key or an initiator's secret written there would lie in the open part of the file."
+    },
+    {
+      "id": "swap-machine-a-withdrawal-writes-over-a-swap-closed-another-way",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAWithdrawalOfAClosedSwapWritesNothing",
+      "find": "} else if c != nil {",
+      "replace": "} else if c != nil && r.ID == (ID{}) {",
+      "why": "A swap closed lost, refunded or complete whose record holds no intent to fund passes the store's rules for a withdrawal. Written, the record holds two closing entries and the swap answers closed clean from then on."
+    },
+    {
+      "id": "swap-machine-a-closed-swap-takes-the-depth-of-lock-r-from-a-tip-its-node-did-not-give",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestASignedClaimHoldsTheRefundAfterAClosingEntry",
+      "find": "lockR, err := m.lockR(ctx, r, cr, err)",
+      "replace": "lockR, err := m.lockR(ctx, r, cr, nil)",
+      "why": "A leg's error says nothing of its chain. With the tip's error dropped, a closed swap counts the depth of another's spend of lock R from a tip its node did not give, and refunds lock I while its signed claim can confirm."
+    },
+    {
+      "id": "swap-machine-a-closed-swap-never-reads-lock-r-as-taken",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestASignedClaimHoldsTheRefundAfterAClosingEntry",
+      "find": "gone, err = m.goneR(ctx, r)",
+      "replace": "_, err = m.goneR(ctx, r)",
+      "why": "Once another's spend took lock R at its depth the signed claim cannot confirm, and the output of lock I is the party's to take back. Never read as taken, a swap closed lost or refunded leaves that output on the chain for good."
+    },
+    {
+      "id": "swap-machine-a-swap-closed-refunded-never-reads-lock-r-as-taken",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestASignedClaimHoldsTheRefundAfterAClosingEntry",
+      "find": "gone, err = m.goneR(ctx, r)",
+      "replace": "gone, err = m.goneR(ctx, r)\n\t\t\tgone = gone && closed.Outcome != OutcomeRefunded",
+      "why": "A swap closed refunded reads lock R as one closed lost does: an output of lock I that stands again is taken back once the claim cannot confirm."
     }
   ]
 }

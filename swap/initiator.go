@@ -101,8 +101,8 @@ func (m *InitiatorMachine) Take(ctx context.Context, o Offer, req Request) (Term
 }
 
 // Withdraw gives a swap up and closes it clean, once: a swap closed clean is
-// given up already. The store refuses it once the record holds the intent to
-// fund.
+// given up already, and one closed any other way is refused. The store refuses
+// it once the record holds the intent to fund.
 func (m *InitiatorMachine) Withdraw(id ID) error {
 	r, err := m.own(id)
 	if err != nil {
@@ -110,6 +110,8 @@ func (m *InitiatorMachine) Withdraw(id ID) error {
 	}
 	if c := r.last(0, EntryClosed); c != nil && c.Outcome == OutcomeClean {
 		return nil
+	} else if c != nil {
+		return fmt.Errorf("%w %s: closed %s, and not to be given up", ErrRecord, id, c.Outcome)
 	}
 	return m.add(r, "", Entry{Kind: EntryWithdrawn}, Entry{Kind: EntryClosed, Outcome: OutcomeClean})
 }
@@ -154,7 +156,8 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		return "", err
 	}
 	// A swap closed clean funded nothing. Any other closed swap is read again: an
-	// output of lock I that stands, or stands again, is taken back.
+	// output of lock I that stands, or stands again, is taken back once mayRefund
+	// allows it.
 	closed := r.last(0, EntryClosed)
 	if closed != nil && closed.Outcome == OutcomeClean {
 		return State("closed-" + closed.Outcome), nil
