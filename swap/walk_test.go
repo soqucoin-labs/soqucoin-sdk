@@ -120,11 +120,12 @@ func readingsR() []readR {
 // shapes are the records, each a list of entries: fi the intent to fund, fu
 // the funding, ls lock R noted, ci the intent to claim, cl a signed claim, sR
 // and sI the secret seen on lock R and on lock I, ra a raise, rf and rB a
-// signed refund of output A and of output B, wd withdrawn, and xC, xD, xF and
-// xL closed clean, complete, refunded and lost.
+// signed refund of output A and of output B, rH a refund of output A signed at
+// the height a reorganisation then gave its block, wd withdrawn, and xC, xD,
+// xF and xL closed clean, complete, refunded and lost.
 var shapes = []string{
 	"", "fi", "fi fu", "fi fu ls", "fi fu ls ci", "fi fu ls ci cl", "fi fu ls ci cl sR", "fi fu ls ci cl sR ra",
-	"fi fu rf", "fi fu rf rB", "fi fu rB",
+	"fi fu rf", "fi fu rf rB", "fi fu rB", "fi fu rH",
 	// The pairs only a stop or a lost entry leaves.
 	"fi fu sI", "fi fu sR", "fi fu ls sI", "fi fu ls ci sI", "fi fu ls ci rf", "fi fu ls ci cl rf", "fi fu rf sI", "fi fu rf sI ls ci cl",
 	// Closed.
@@ -224,6 +225,8 @@ func (w *walk) entries(shape string, a, b, l Found) ([]Entry, map[string]string)
 			e = Entry{Kind: EntryRaise, Lock: LockR, TxID: walkRaise, Height: 2, Raw: walkRaw("raise")}
 		case "rf":
 			e = Entry{Kind: EntryRefund, Lock: LockI, TxID: walkRefundA, Spends: a.TxID, Index: a.Index, Height: 1, Raw: walkRaw("refund A")}
+		case "rH":
+			e = Entry{Kind: EntryRefund, Lock: LockI, TxID: walkRefundA, Spends: a.TxID, Index: a.Index, Height: a.Height, Raw: walkRaw("refund A")}
 		case "rB":
 			e = Entry{Kind: EntryRefund, Lock: LockI, TxID: walkRefundB, Spends: b.TxID, Index: b.Index, Height: 1, Raw: walkRaw("refund B")}
 		case "wd":
@@ -636,30 +639,39 @@ func TestTheWalkOfTheInitiatorsMachine(t *testing.T) {
 // A recorded refund spends one output, and the record names it. Its bytes go
 // to the refund of that output alone, and the once-a-block rule reads it for
 // that output alone. The cell: two outputs of lock I, the first taken back at
-// its depth, and the record's last refund signed at a height the chain gave
-// its block after a reorganisation.
+// its depth by a refund signed at the height a reorganisation then gave its
+// block.
 func TestARecordedRefundIsUsedOnlyForTheOutputItSpends(t *testing.T) {
-	walkOne(t, "fi fu rf", readI{outs: "AB", a: refundDeep, tip: 1}, readR{outs: "L"})
+	walkOne(t, "fi fu rH", readI{outs: "AB", a: refundDeep, tip: 1}, readR{outs: "L"})
 	walkOne(t, "fi fu rf", readI{outs: "BA", a: refundDeep, tip: 1}, readR{outs: "L"})
 	// The earlier output is unspent again after the machine went on to the later one.
 	walkOne(t, "fi fu rf rB", readI{outs: "AB", b: refundWaits, tip: 1}, readR{})
 
-	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
-	first := b.locked()
-	second := first
-	second.TxID = txFunding
-	b.i.outs[LockI] = append(b.i.outs[LockI], second)
-	b.i.tip = b.terms.Initiator.LockHeight + b.i.depth
-	b.want(StateRefunding)
-	// The first refund's block is at its depth, and the tip is the one it was signed at.
-	s := b.i.spends[outpoint(first)]
-	s.Height, s.Block = b.i.tip-b.i.depth+1, blockHash(b.i.tip-b.i.depth+1)
-	b.i.spends[outpoint(first)] = s
-	b.want(StateRefunding)
-	r := b.rec()
-	if last := r.Entries[len(r.Entries)-1]; b.i.calls["signed:refund"] != 2 || last.Spends != second.TxID || len(b.i.misused) != 0 ||
-		r.refundOf(first) == nil || r.refundOf(first).Spends != first.TxID {
-		t.Fatalf("%d refunds signed, %v; the record holds %v", b.i.calls["signed:refund"], b.i.misused, b.kinds())
+	// Stepped by the machine itself. The first refund's block is at the height
+	// it was signed at, and at its depth; then the tip is the one it was signed
+	// at, with its block at the depth below. The second output is refunded at
+	// once in both, and with none of the first refund's bytes.
+	for _, atSigning := range []bool{true, false} {
+		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+		first := b.locked()
+		second := first
+		second.TxID = txFunding
+		b.i.outs[LockI] = append(b.i.outs[LockI], second)
+		b.i.tip = b.terms.Initiator.LockHeight + b.i.depth
+		b.want(StateRefunding)
+		s := b.i.spends[outpoint(first)]
+		if s.Height = b.i.tip - b.i.depth + 1; atSigning {
+			s.Height = b.i.tip
+			b.i.tip += b.i.depth - 1
+		}
+		s.Block = blockHash(s.Height)
+		b.i.spends[outpoint(first)] = s
+		b.want(StateRefunding)
+		r := b.rec()
+		if last := r.Entries[len(r.Entries)-1]; b.i.calls["signed:refund"] != 2 || last.Spends != second.TxID || len(b.i.misused) != 0 ||
+			r.refundOf(first) == nil || r.refundOf(first).Spends != first.TxID {
+			t.Fatalf("its block at the height of its signing: %v; %d refunds signed, %v; the record holds %v", atSigning, b.i.calls["signed:refund"], b.i.misused, b.kinds())
+		}
 	}
 }
 

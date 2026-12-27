@@ -8063,7 +8063,7 @@
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
       "find": "intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index) {",
-      "replace": "intent != nil && false {",
+      "replace": "intent != nil && noted == nil {",
       "why": "A swap claims one output: a second claim under one secret takes what the responder may take back."
     },
     {
@@ -8666,7 +8666,7 @@
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
       "find": "(intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index)) ||",
-      "replace": "(intent != nil && false) ||",
+      "replace": "(intent != nil && noted == nil) ||",
       "why": "A record whose intent names another output than the one noted last is refused by a full pass. Claimed on a pass that cannot read chain I, the noted output is taken with a secret whose claim was decided on the other."
     },
     {
