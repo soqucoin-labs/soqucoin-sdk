@@ -487,6 +487,9 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 		b, raw := stoppedAtClaim(t)
 		audits := b.i.calls["audit"] + b.r.calls["audit"]
 		b.want(StateClaiming)
+		if k := b.kinds(); k[len(k)-1] != EntrySecretSeen {
+			t.Fatalf("a recorded claim the node took is not noted as taken: %v", k)
+		}
 		b.want(StateClaimed)
 		if !slices.Equal(b.r.sent, []string{raw}) || b.secrets() != 1 || b.r.calls["signed:claim"] != 1 {
 			t.Fatalf("chain R was sent %d recorded claims; the secret was handed to %d calls", len(b.r.sent), b.secrets())
@@ -920,6 +923,15 @@ func TestAnIntentForAnotherOutputClaimsNothing(t *testing.T) {
 	if err := b.stepErr(); !errors.Is(err, ErrRecord) || b.secrets() != 0 || len(b.r.events) != 0 {
 		t.Fatalf("Step: %v; the secret was handed to %d calls", err, b.secrets())
 	}
+	// Nor on a pass that cannot read chain I, with the secret public.
+	if err := b.m.add(r, "", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: txClaim}); err != nil {
+		t.Fatal(err)
+	}
+	b.i.fail["tip"] = errScripted
+	if err := b.stepErr(); !errors.Is(err, errScripted) || b.secrets() != 0 || len(b.r.events) != 0 {
+		t.Fatalf("Step: %v; the secret was handed to %d calls", err, b.secrets())
+	}
+	b.i.fail["tip"] = nil
 	// A refund of the noted output says nothing of the output the intent
 	// names: lock I is not taken back on the strength of it.
 	b.r.tip = b.terms.Responder.LockHeight + 1

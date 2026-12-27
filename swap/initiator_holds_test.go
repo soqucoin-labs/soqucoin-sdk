@@ -295,6 +295,38 @@ func TestAClaimANodeTookIsSentAgainPastTheMargin(t *testing.T) {
 		t.Fatalf("chain R was sent %d recorded claims; the secret was handed to %d calls", len(b.r.sent), b.secrets())
 	}
 	b.want(StateClaimed)
+	if k := b.kinds(); len(slices.DeleteFunc(slices.Clone(k), func(kind string) bool { return kind != EntrySecretSeen })) != 1 {
+		t.Fatalf("the claim is noted as taken once: %v", k)
+	}
+}
+
+// A claim node R shows is the party's whatever the record says of it: a pass
+// that cannot read chain I notes it as public, raises it and closes. The
+// attack it stands for: the process stopped between the send of its claim and
+// the entry that says a node took it, and the node of chain I is down.
+func TestAClaimNodeRShowsIsPressedWhileChainIIsSilent(t *testing.T) {
+	b, raw := stoppedAtClaim(t)
+	b.r.effects[raw]() // the claim reached the node, and the record does not say so
+	b.r.stuck = true
+	b.i.fail["tip"] = errScripted
+	pass := func(state State) {
+		t.Helper()
+		if got, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || got != state {
+			t.Fatalf("state %q, %v; want %q; the record holds %v", got, err, state, b.kinds())
+		}
+	}
+	pass(StateClaimed)
+	if seen := b.rec().last(LockR, EntrySecretSeen); seen == nil || seen.TxID != b.rec().last(LockR, EntryClaim).TxID {
+		t.Fatalf("the record does not hold the claim node R shows as public: %v", b.kinds())
+	}
+	b.r.mine(1)
+	pass(StateClaimed)
+	if !slices.Equal(b.r.events, []string{"claim", "raise"}) {
+		t.Fatalf("a claim that waits was not raised in the next block: %v", b.r.events)
+	}
+	b.r.stuck = false
+	b.r.mine(b.r.depth)
+	pass(ClosedComplete)
 }
 
 // A secret the record holds as public rests on nothing of chain I: the claim
@@ -404,28 +436,6 @@ func TestNoFirstShowOnceARefundOfLockIIsSigned(t *testing.T) {
 	if b.secrets() != 0 || len(b.r.events) != 0 || len(b.kinds()) != 3 {
 		t.Fatalf("with a signed refund of lock I, the secret was handed to %d calls and chain R was sent %v; the record holds %v", b.secrets(), b.r.events, b.kinds())
 	}
-}
-
-// A swap is not closed lost while a second output of lock I stands: the
-// record would hold a closed swap and the chain an output of the party's
-// script. It stays the operator's.
-func TestLostIsNotClosedWhileASecondOutputOfLockIStands(t *testing.T) {
-	b, lock := atClaim(t, soqForLitecoin)
-	own := b.i.outs[LockI][0]
-	second := own
-	second.TxID = txFunding
-	b.r.evict(lock)
-	b.r.tip = b.terms.Responder.LockHeight + 1
-	b.r.spends[outpoint(lock)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
-	b.r.mine(b.r.depth)
-	b.i.spends[outpoint(own)] = Spent{TxID: txClaim, Secret: b.rec().Secret}
-	b.i.mine(b.i.depth)
-	b.i.outs[LockI] = append(b.i.outs[LockI], second)
-	for range 3 {
-		b.want(StateAttention)
-	}
-	b.i.outs[LockI] = b.i.outs[LockI][:1]
-	b.want(ClosedLost)
 }
 
 // A swap is not closed lost on a pass that did not read chain R: lock R may

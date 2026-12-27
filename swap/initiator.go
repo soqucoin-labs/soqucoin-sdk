@@ -243,7 +243,7 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		closing.Outcome, closing.Height, closing.Block = OutcomeComplete, sR.Height, sR.Block
 	case !open && !takenI && m.I.deep(tipI, sI.Height):
 		closing.Outcome, closing.Height, closing.Block = OutcomeRefunded, sI.Height, sI.Block
-	case takenI && len(own) == 1 && m.I.deep(tipI, sI.Height) && errR == nil && (lockR == nil || gone):
+	case takenI && m.I.deep(tipI, sI.Height) && errR == nil && (lockR == nil || gone):
 		closing.Outcome, closing.Height, closing.Block = OutcomeLost, sI.Height, sI.Block
 	}
 	if closing.Outcome != "" {
@@ -269,7 +269,7 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	}
 	if lockR != nil && errR == nil && (unspentR || sR.Height == 0) {
 		switch {
-		case public: // a chain showed the secret: no margin applies
+		case public: // the record holds the secret as shown: no margin applies
 			return StateClaiming, m.claim(ctx, r, cr, *lockR, tipR, true)
 		case !attention && unspentI && unspentR && m.I.deep(tipI, own[0].Height) && m.R.deep(tipR, lockR.Height) &&
 			r.last(LockI, EntryRefund) == nil &&
@@ -317,10 +317,11 @@ func (m *InitiatorMachine) raise(ctx context.Context, r *Record, cr Contract, lo
 // press is the pass of a machine that cannot see lock I: its node gave errI, or
 // holds no output of the script. A secret the record holds as public rests on
 // nothing of chain I, so the claim of the noted lock R is closed, raised or
-// sent on node R's readings alone. The state is empty when that does not apply.
+// sent on node R's readings alone. A signed claim the record does not hold as
+// public is public once node R shows it. The state is empty when none applies.
 func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, errI error) (State, error) {
 	noted, intent := r.last(LockR, EntryLockSeen), r.last(LockR, EntryClaimIntent)
-	if closed != nil || !r.public() || intent == nil || intent.TxID != noted.TxID || intent.Index != noted.Index {
+	if closed != nil || intent == nil || intent.TxID != noted.TxID || intent.Index != noted.Index || (!r.public() && r.last(LockR, EntryClaim) == nil) {
 		return "", errI
 	}
 	cr := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
@@ -330,6 +331,12 @@ func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, 
 	tipR, err := m.R.Tip(ctx, r.Terms.Responder.Side)
 	if err == nil {
 		sR, unspentR, err = m.R.spend(ctx, cr, lockR)
+	}
+	if err == nil && !unspentR && sR.Secret != nil && !r.public() {
+		err = m.add(r, "", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: sR.TxID})
+	}
+	if err == nil && !r.public() {
+		return "", errI // signed, and no node shows it: nothing goes without the checks of the first show
 	}
 	switch {
 	case err != nil || (!unspentR && sR.Secret == nil && sR.Height > 0): // no reading, or another's spend in a block

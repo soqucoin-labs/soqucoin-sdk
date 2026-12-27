@@ -44,7 +44,7 @@ const (
 	// EntryLockSeen holds the other party's lock: outpoint, value, block, bytes.
 	EntryLockSeen = "lock-seen"
 	// EntryClaimIntent names the one output the party claims. An initiator's
-	// secret is possibly public from it on.
+	// secret is possibly public from the first signed claim of it on.
 	EntryClaimIntent = "claim-intent"
 	// EntryClaim names a signed claim. Its bytes are in Record.Claims.
 	EntryClaim = "claim"
