@@ -6,6 +6,7 @@
 package swap
 
 // walkEvery is the step of the walk through its cells. Under the race detector
-// it is every eleventh: a cell runs on one goroutine and shares nothing with
-// another, and the detector makes each several times slower.
-const walkEvery = 11
+// it is every thirty-third: a cell runs on one goroutine and shares nothing
+// with another, the detector makes each several times slower, and go test
+// stops a package's tests at ten minutes unless it is given another limit.
+const walkEvery = 33
