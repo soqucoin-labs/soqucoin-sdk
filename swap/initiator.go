@@ -180,8 +180,9 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		return m.press(ctx, r, closed, err)
 	}
 	if len(own) == 0 || funded == nil {
-		if state, err := m.press(ctx, r, closed, nil); state != "" {
-			return state, err // a closed swap funds nothing
+		// A closed swap funds nothing, nor does a pass that could not read lock R.
+		if state, err := m.press(ctx, r, closed, nil); state != "" || err != nil {
+			return state, err
 		}
 		return m.fund(ctx, r, ci, funded, len(own) > 0, tipI, at)
 	}

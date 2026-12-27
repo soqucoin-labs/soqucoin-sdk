@@ -8512,7 +8512,7 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
-      "find": "if state, err := m.press(ctx, r, closed, nil); state != \"\" {",
+      "find": "if state, err := m.press(ctx, r, closed, nil); state != \"\" || err != nil {",
       "replace": "if state, err := m.press(ctx, r, closed, nil); false {",
       "why": "A lock I that a reorganisation took off the chain says nothing of lock R. With the secret public the claim of lock R still has to go, and a pass that only waits for the funding sends nothing for it."
     },
@@ -8728,8 +8728,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestACompletedSwapWhoseLockILeftTheChainFundsNothing",
-      "find": "if state, err := m.press(ctx, r, closed, nil); state != \"\" {",
-      "replace": "if state, err := m.press(ctx, r, closed, nil); state != \"\" && closed == nil {",
+      "find": "if state, err := m.press(ctx, r, closed, nil); state != \"\" || err != nil {",
+      "replace": "if state, err := m.press(ctx, r, closed, nil); (state != \"\" && closed == nil) || err != nil {",
       "why": "A closed swap whose node holds no output of lock I reaches the funding: it is reported as funding and its recorded funding can be sent again."
     },
     {
@@ -8929,6 +8929,15 @@
       "find": "gone, err = m.goneR(ctx, r)",
       "replace": "gone, err = m.goneR(ctx, r)\n\t\t\tgone = gone && closed.Outcome != OutcomeRefunded",
       "why": "A swap closed refunded reads lock R as one closed lost does: an output of lock I that stands again is taken back once the claim cannot confirm."
+    },
+    {
+      "id": "swap-machine-a-pass-that-could-not-read-lock-r-funds",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPassThatCannotReadLockRSendsNoFunding",
+      "find": "state != \"\" || err != nil {",
+      "replace": "state != \"\" {",
+      "why": "With the secret public and no lock R noted, a find of node R that gives no answer leaves the pass with nothing read of lock R. Taken as nothing to claim, the pass goes on to the funding: its recorded bytes go again and the node's error is lost."
     }
   ]
 }

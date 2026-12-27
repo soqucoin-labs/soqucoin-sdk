@@ -44,7 +44,9 @@ import (
 //	   output they spend;
 //	5. with the secret public, lock R is claimed on every pass where node R
 //	   answers, whatever chain I answers;
-//	6. one step a pass, in the record before it is taken, and no panic.
+//	6. one step a pass, in the record before it is taken, and no panic;
+//	7. the funding goes, the first time or again, only on a pass where node R
+//	   answered every call the pass made of it.
 //
 // A cell runs its reading for four passes. Then what was read leaves: the
 // order of the outputs turns, the spends go, both nodes fall silent for a
@@ -86,13 +88,14 @@ type readI struct {
 // makes M the other output of L's funding. other gives a spend that shows the
 // secret another identifier than the record's claim. late leaves less than
 // the depth and the inclusion before the lock height, and shallow puts L below
-// the depth.
+// the depth. early puts the tip where it stood when the terms were stored: the
+// pair of lock heights still has its room, and a funding can go.
 type readR struct {
-	fail          string
-	outs          string
-	l, m          spent
-	other, twin   bool
-	late, shallow bool
+	fail                 string
+	outs                 string
+	l, m                 spent
+	other, twin          bool
+	late, shallow, early bool
 }
 
 func readingsI() []readI {
@@ -122,8 +125,11 @@ func readingsR() []readR {
 		all = append(all, readR{outs: "LM", l: l}, readR{outs: "ML", l: l})
 	}
 	// Another's spend took M at its depth, and L stands or holds the party's claim.
-	return append(all, readR{outs: "LM", m: refundDeep}, readR{outs: "LM", m: refundDeep, twin: true},
+	all = append(all, readR{outs: "LM", m: refundDeep}, readR{outs: "LM", m: refundDeep, twin: true},
 		readR{outs: "ML", l: claimWaits, m: refundDeep})
+	// The tip as the terms were stored at: the funding can go.
+	return append(all, readR{early: true}, readR{outs: "L", early: true}, readR{fail: "find", outs: "L", early: true},
+		readR{fail: "tip", outs: "L", early: true})
 }
 
 // shapes are the records, each a list of entries: fi the intent to fund, fu
@@ -403,6 +409,9 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 	// Chain R.
 	margin := b.r.depth + figures[w.pair[1]][1]
 	b.r.tip = lockR.LockHeight - margin - 5
+	if rr.early {
+		b.r.tip = w.base.TipR.Height
+	}
 	at = b.r.tip - b.r.depth + 1
 	if rr.shallow {
 		at = b.r.tip
@@ -492,6 +501,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 				b.r.deep(target.Height) && lockR.LockHeight-b.r.tip >= margin
 		}
 		eventsI, eventsR, sentI, sentR, secrets := len(b.i.events), len(b.r.events), len(b.i.sent), len(b.r.sent), b.secrets()
+		refusedR := b.r.refused
 		signings := func() (n int) {
 			for _, l := range []*scripted{b.i, b.r} {
 				for call, count := range l.calls {
@@ -552,6 +562,9 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		// A step is a transaction signed. Recorded bytes that go again are none.
 		if signings()-steps > 1 {
 			broke("6: more than one step in a pass: %v %v (%s)", newI, newR, when)
+		}
+		if slices.Contains(newI, "fund") && b.r.refused > refusedR {
+			broke("7: the funding went on a pass where node R gave no answer to a call (%s, state %q)", when, state)
 		}
 	}
 
@@ -892,5 +905,33 @@ func TestALaterNoteOfAnotherOutputTakesNoRefundOfAClosedSwap(t *testing.T) {
 		if state != State("closed-"+outcome) || !errors.Is(err, ErrRecord) || b.i.calls["signed:refund"] != 0 {
 			t.Fatalf("closed %s, the other output of one funding: %v; state %q, %v; %d refunds signed", outcome, twin, state, err, b.i.calls["signed:refund"])
 		}
+	}
+}
+
+// A pass that cannot read lock R ends with the node's error. With the secret
+// public and no lock R noted, node I holding no output of lock I, a find of
+// node R that gives no answer is no leave to send the funding again.
+func TestAPassThatCannotReadLockRSendsNoFunding(t *testing.T) {
+	for _, shape := range []string{"fi fu sR", "fi fu sI"} {
+		walkOne(t, shape, readI{tip: 2}, readR{fail: "find", outs: "L", early: true})
+	}
+
+	// Stepped on the bench: the funding left the node, the record holds the
+	// secret as shown, and node R's find gives no answer. With an answer the
+	// funding goes again.
+	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+	b.take()
+	b.want(StateFunding)
+	b.i.pool = nil
+	if err := b.m.add(b.rec(), "", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: txClaim}); err != nil {
+		t.Fatal(err)
+	}
+	b.r.fail["find"] = errScripted
+	if state, err := b.m.Step(context.Background(), b.id); state != "" || !errors.Is(err, errScripted) || len(b.i.sent) != 0 {
+		t.Fatalf("node R's find gives no answer: state %q, %v; %d transactions sent to node I", state, err, len(b.i.sent))
+	}
+	b.r.fail["find"] = nil
+	if state, err := b.m.Step(context.Background(), b.id); state != StateFunding || err != nil || len(b.i.sent) != 1 {
+		t.Fatalf("node R answers: state %q, %v; %d transactions sent to node I", state, err, len(b.i.sent))
 	}
 }

@@ -83,10 +83,21 @@ type scripted struct {
 	before func(method string)
 	// strict refuses an outpoint no block holds, as a node does. refunds names
 	// the output each signed refund spends, and misused each refund a machine
-	// handed to the refund of another output.
+	// handed to the refund of another output. refused counts the calls the node
+	// gave no answer to.
 	strict  bool
 	refunds map[string]string
 	misused []string
+	refused int
+}
+
+// refuse returns the answer a case set for a call, and counts one that is set.
+func (l *scripted) refuse(call string) error {
+	err := l.fail[call]
+	if err != nil {
+		l.refused++
+	}
+	return err
 }
 
 func newScripted(chain lockpair.Chain, tip int64) *scripted {
@@ -136,7 +147,7 @@ func (l *scripted) sign(what string, index uint32, extra []byte, note Note, effe
 	if l.before != nil {
 		l.before(what)
 	}
-	if err := l.fail[what]; err != nil {
+	if err := l.refuse(what); err != nil {
 		return err
 	}
 	l.calls["signed:"+what]++
@@ -168,7 +179,7 @@ func (l *scripted) Tip(_ context.Context, of Side) (Tip, error) {
 	if of.Chain != l.chain || of.Network != genesis[l.chain] {
 		return Tip{}, errOtherChain
 	}
-	return Tip{Height: l.tip, Hash: blockHash(l.tip)}, l.fail["tip"]
+	return Tip{Height: l.tip, Hash: blockHash(l.tip)}, l.refuse("tip")
 }
 
 // evict drops the spend of an output that waits from the node.
@@ -180,7 +191,7 @@ func (l *scripted) evict(at Found) {
 func (l *scripted) KeyHash(context.Context) ([]byte, error) { return fill(0x40, 32), l.fail["keyhash"] }
 
 func (l *scripted) Find(_ context.Context, c Contract, _ int64) ([]Found, error) {
-	if err := l.fail["find"]; err != nil {
+	if err := l.refuse("find"); err != nil {
 		return nil, err
 	}
 	var found []Found
@@ -198,10 +209,10 @@ func (l *scripted) Find(_ context.Context, c Contract, _ int64) ([]Found, error)
 func (l *scripted) Holds(_ context.Context, txid string, index uint32) (bool, error) {
 	for _, p := range l.pool {
 		if p.found.TxID == txid && p.found.Index == index {
-			return true, l.fail["holds"]
+			return true, l.refuse("holds")
 		}
 	}
-	return false, l.fail["holds"]
+	return false, l.refuse("holds")
 }
 
 func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) error {
@@ -209,7 +220,7 @@ func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) 
 	_, spent := l.spends[outpoint(at)]
 	switch lock := lockOf(c); {
 	case l.fail["audit"] != nil:
-		return l.fail["audit"]
+		return l.refuse("audit")
 	case spent || at.Height == 0 || l.missing(c, at):
 		return errNotFunded
 	case l.tip-at.Height+1 < l.depth:
@@ -227,7 +238,7 @@ func (l *scripted) Fund(_ context.Context, c Contract, _ *lockpair.Lock, note No
 }
 
 func (l *scripted) Send(_ context.Context, raw string) error {
-	if err := l.fail["send"]; err != nil {
+	if err := l.refuse("send"); err != nil {
 		return err
 	}
 	l.sent = append(l.sent, raw)
@@ -299,7 +310,7 @@ func (l *scripted) Refund(_ context.Context, c Contract, at Found, last string, 
 }
 
 func (l *scripted) Spend(_ context.Context, c Contract, at Found) (Spent, error) {
-	if err := l.fail["spend"]; err != nil {
+	if err := l.refuse("spend"); err != nil {
 		return Spent{}, err
 	}
 	if l.missing(c, at) {
