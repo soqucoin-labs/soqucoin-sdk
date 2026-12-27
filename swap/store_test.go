@@ -848,3 +848,107 @@ func TestARecordTooLongIsNotWritten(t *testing.T) {
 		t.Fatalf("the next write: %v", err)
 	}
 }
+
+// TestANewDirectoryIsSynced holds that a directory OpenStore makes is on disk
+// before a record goes into it: one level is made, and its parent is synced
+// on every open, since an open that failed at the sync leaves the directory
+// behind. A path that is no directory is refused.
+func TestANewDirectoryIsSynced(t *testing.T) {
+	var synced []string
+	fail := error(nil)
+	real := syncDir
+	syncDir = func(dir string) error {
+		synced = append(synced, dir)
+		return errors.Join(fail, real(dir))
+	}
+	t.Cleanup(func() { syncDir = real })
+
+	// The parent is the one of the directory itself: a temporary directory can
+	// lie behind a link, as on macOS.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(parent, "swaps")
+	if _, err := OpenStore(dir, testPassphrase); err != nil || !slices.Equal(synced, []string{parent}) {
+		t.Fatalf("OpenStore of a new directory: %v, synced %v, want its parent", err, synced)
+	}
+	if _, err := OpenStore(dir+string(filepath.Separator), testPassphrase); err != nil || !slices.Equal(synced, []string{parent, parent}) {
+		t.Fatalf("OpenStore of the directory it made, named with a separator at its end: %v, synced %v, want its parent again", err, synced)
+	}
+	fail = errors.New("the sync failed")
+	more := filepath.Join(parent, "more")
+	for range 2 { // the second open finds the directory the first one made
+		if _, err := OpenStore(more, testPassphrase); !errors.Is(err, ErrStore) || !strings.Contains(err.Error(), fail.Error()) {
+			t.Fatalf("OpenStore with a parent that is not synced: %v, want ErrStore", err)
+		}
+	}
+	fail = nil
+	if _, err := OpenStore(more, testPassphrase); err != nil {
+		t.Fatalf("OpenStore once the parent is synced: %v", err)
+	}
+	if _, err := OpenStore(filepath.Join(parent, "two", "levels"), testPassphrase); !errors.Is(err, ErrStore) {
+		t.Fatalf("OpenStore two levels below a directory: %v, want ErrStore", err)
+	}
+	file := filepath.Join(parent, "a-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(file, testPassphrase); !errors.Is(err, ErrStore) {
+		t.Fatalf("OpenStore of a file: %v, want ErrStore", err)
+	}
+	// A link to the directory, and a relative name of it, sync the parent of
+	// the directory itself.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err == nil {
+		if _, err := OpenStore(link, testPassphrase); err != nil || synced[len(synced)-1] != parent {
+			t.Fatalf("OpenStore through a link: %v, synced %v last, want %v", err, synced[len(synced)-1], parent)
+		}
+	}
+	t.Chdir(dir)
+	for _, name := range []string{".", filepath.Join("..", "swaps")} {
+		synced = nil
+		if _, err := OpenStore(name, testPassphrase); err != nil || !slices.Equal(synced, []string{parent}) {
+			t.Fatalf("OpenStore of %q from inside the directory: %v, synced %v, want %v", name, err, synced, parent)
+		}
+	}
+	// A working directory that is itself reached through a link: a relative
+	// name is taken from the directory the process is in, not from the link.
+	if wd := filepath.Join(t.TempDir(), "wd"); os.Symlink(dir, wd) == nil {
+		t.Chdir(wd)
+		for name, want := range map[string]string{".": dir, filepath.Join("..", "more"): more} {
+			synced = nil
+			if s, err := OpenStore(name, testPassphrase); err != nil || s.dir != want || !slices.Equal(synced, []string{parent}) {
+				t.Fatalf("OpenStore of %q from a linked working directory: %v, synced %v, want the store in %s", name, err, synced, want)
+			}
+		}
+	}
+	// On Windows a directory handle is not synced, and syncDir asks nothing.
+	if err := real(filepath.Join(parent, "none")); err == nil && runtime.GOOS != "windows" {
+		t.Fatal("the sync of a directory that does not exist gave no error")
+	}
+}
+
+// TestAReadSyncsTheDirectory holds that a record a read returns is on disk. A
+// write that failed after its rename leaves a file the next read finds, and a
+// party acts on what it reads: the directory is synced before the file is
+// read, and a sync that fails gives no record.
+func TestAReadSyncsTheDirectory(t *testing.T) {
+	s := newStore(t)
+	r := create(t, s, sampleRecord(t, Initiator))
+	var synced []string
+	fail := errors.New("the sync failed")
+	real := syncDir
+	syncDir = func(dir string) error {
+		synced = append(synced, dir)
+		return errors.Join(fail, real(dir))
+	}
+	t.Cleanup(func() { syncDir = real })
+	if got, err := s.Get(r.ID); !errors.Is(err, ErrStore) || got != nil {
+		t.Fatalf("Get with a directory that is not synced: %v, %v, want ErrStore and no record", got, err)
+	}
+	fail = nil
+	if got, err := s.Get(r.ID); err != nil || !sameRecord(got, r) || !slices.Equal(synced, []string{s.dir, s.dir}) {
+		t.Fatalf("Get: %v, %v, synced %v, want the store's directory each time", got, err, synced)
+	}
+}

@@ -28,7 +28,8 @@ import (
 )
 
 var (
-	// ErrStore reports an empty passphrase, and a directory open to others.
+	// ErrStore reports an empty passphrase, a directory open to others, and a
+	// directory that is not known to be on disk.
 	ErrStore = errors.New("swap: the store is refused")
 	// ErrRecord reports a record refused on a write or a read: its parts do not fit,
 	// it does not extend the one on disk, its file was changed, or another passphrase.
@@ -110,7 +111,24 @@ func openToOthers(info fs.FileInfo) bool {
 	return runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0
 }
 
-// OpenStore opens the store in dir, which it creates with mode 0700. It refuses
+// syncDir forces a directory's entries to disk. A test replaces it.
+var syncDir = func(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // a directory handle is not synced there
+	}
+	d, err := os.Open(dir) //nolint:gosec // the operator's own path
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+// OpenStore opens the store in dir. A dir that does not exist is made with mode
+// 0700, one level. Its parent is synced on every open: a directory a power loss
+// takes away takes its records with it, and an open that failed at the sync
+// leaves the directory behind. The parent is that of the directory itself, by
+// its absolute path with every link followed, which the store then uses. The
+// directories above the parent are the operator's to have on disk. It refuses
 // an empty passphrase and a directory other users can read or write (ErrStore).
 // It reads no owner and, on Windows, no mode: who may open the directory is the
 // operator's to set. Another passphrase shows at the first Get or Create.
@@ -118,12 +136,35 @@ func OpenStore(dir, passphrase string) (*Store, error) {
 	if passphrase == "" {
 		return nil, fmt.Errorf("%w: the passphrase is empty", ErrStore)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrStore, err)
+	made := os.Mkdir(dir, 0o700)
+	if made != nil && !errors.Is(made, fs.ErrExist) {
+		return nil, fmt.Errorf("%w: the directory is not made: %v", ErrStore, made)
+	}
+	// A relative name is joined to the working directory with that directory's
+	// own links followed: the name a process was started under can pass through one.
+	wd, errWD := os.Getwd()
+	if errWD == nil {
+		wd, errWD = filepath.EvalSymlinks(wd)
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	switch {
+	case err != nil || filepath.IsAbs(dir):
+	case runtime.GOOS == "windows":
+		// There the system reads a relative name, one from a drive's root
+		// too, by the text of the working directory, as Abs does.
+		dir, err = filepath.Abs(dir)
+	default:
+		dir, err = filepath.Join(wd, dir), errWD
+	}
+	if err == nil {
+		err = syncDir(filepath.Dir(dir))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: the directory is not made, or is not known to be on disk: %v", ErrStore, err)
 	}
 	info, err := os.Stat(dir)
-	if err != nil || openToOthers(info) {
-		return nil, fmt.Errorf("%w: the directory is open to other users, or is not read: want mode 0700", ErrStore)
+	if err != nil || !info.IsDir() || openToOthers(info) {
+		return nil, fmt.Errorf("%w: the directory is open to other users, or is not read: want a directory of mode 0700", ErrStore)
 	}
 	s := &Store{dir: dir, pass: []byte(passphrase), salt: make([]byte, 32), keys: map[string]cipher.AEAD{}}
 	if _, err := rand.Read(s.salt); err != nil {
@@ -264,10 +305,15 @@ func (s *Store) get(id ID) (*Record, error) {
 }
 
 // Get returns the record of id: ErrNoRecord when there is none, ErrRecord for a
-// file other users can read, one changed or cut, and another passphrase's.
+// file other users can read, one changed or cut, and another passphrase's. It
+// syncs the directory first: a write that failed after its rename left a file
+// a read finds, and a record Get returns is on disk (ErrStore when it is not).
 func (s *Store) Get(id ID) (*Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := syncDir(s.dir); err != nil {
+		return nil, fmt.Errorf("%w: the directory is not known to be on disk: %v", ErrStore, err)
+	}
 	return s.get(id)
 }
 
