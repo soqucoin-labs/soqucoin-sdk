@@ -97,7 +97,8 @@ type sealed struct {
 // Store keeps a party's swaps, one file a swap, in one directory. The secret, the
 // key and every signed claim are sealed under a key Argon2id stretches from the
 // passphrase; the rest is readable and bound to the seal. A file is replaced whole
-// and synced. One program uses a directory: Put narrows two writers to one write.
+// and synced. One program uses a directory, through one Store: Put refuses the
+// later of two writers of one Store, and holds no two programs apart.
 type Store struct {
 	dir string
 	mu  sync.Mutex
@@ -307,7 +308,8 @@ func (s *Store) get(id ID) (*Record, error) {
 // Get returns the record of id: ErrNoRecord when there is none, ErrRecord for a
 // file other users can read, one changed or cut, and another passphrase's. It
 // syncs the directory first: a write that failed after its rename left a file
-// a read finds, and a record Get returns is on disk (ErrStore when it is not).
+// a read finds, and a record Get returns is on disk where the system syncs a
+// directory (ErrStore when it is not).
 func (s *Store) Get(id ID) (*Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

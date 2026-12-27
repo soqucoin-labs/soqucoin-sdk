@@ -445,7 +445,7 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 		}
 		b.restart()
 		b.want(StateClaiming)
-		if want := []string{EntryFundIntent, EntryFunded, EntryLockSeen, EntryClaimIntent, EntryClaim}; !slices.Equal(b.kinds(), want) {
+		if want := []string{EntryFundIntent, EntryFunded, EntryLockSeen, EntryClaimIntent, EntryClaim, EntrySecretSeen}; !slices.Equal(b.kinds(), want) {
 			t.Fatalf("the record holds %v, want %v", b.kinds(), want)
 		}
 	})
@@ -453,7 +453,7 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 		for _, gone := range []bool{false, true} {
 			b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 			b.locked()
-			lock := b.lockR(b.offer.Wants.Amount, b.r.depth)
+			b.lockR(b.offer.Wants.Amount, b.r.depth)
 			b.r.fail["claim"] = errScripted
 			if err := b.stepErr(); !errors.Is(err, errScripted) || b.kinds()[3] != EntryClaimIntent || len(b.kinds()) != 4 {
 				t.Fatalf("Step: %v with the record at %v", err, b.kinds())
@@ -465,16 +465,15 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 				for range 3 {
 					b.want(StateClaiming)
 				}
-				// Row W3-1 holds from the intent on: the entry of a claim can be lost.
-				b.i.tip = b.terms.Initiator.LockHeight
-				b.want(StateAttention)
-				if len(b.i.events) != 1 {
-					t.Fatalf("a refund of lock I went with the intent to claim on disk and lock R unspent: %v", b.i.events)
-				}
-				b.r.tip = b.terms.Responder.LockHeight + 1
-				b.r.spends[outpoint(lock)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
-				b.r.mine(b.r.depth - 1)
+				// Row W3-1 holds from the signed claim on. No claim was signed, so
+				// none can land: lock I is taken back at its height, lock R unspent.
+				b.i.tip = b.terms.Initiator.LockHeight - 1
+				b.want(StateClaiming)
+				b.i.tip++
 				b.want(StateRefunding)
+				if !slices.Equal(b.i.events, []string{"fund", "refund"}) || b.secrets() != 1 {
+					t.Fatalf("with an intent and no signed claim, chain I was sent %v; the secret was handed to %d calls", b.i.events, b.secrets())
+				}
 			} else {
 				b.want(StateClaiming)
 				b.want(StateClaimed)
@@ -564,7 +563,7 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 		b.want(ClosedComplete)
 		b.restart()
 		b.want(ClosedComplete)
-		if n := len(b.kinds()); n != 6 {
+		if n := len(b.kinds()); n != 7 {
 			t.Fatalf("a second closing entry: %v", b.kinds())
 		}
 	})
@@ -782,10 +781,12 @@ func TestAnotherWriterMovesTheRecord(t *testing.T) {
 // and what only takes back still goes when the other chain is the silent one.
 func TestANodeThatDoesNotAnswer(t *testing.T) {
 	for _, call := range []string{"tip", "find", "spend"} {
-		b, _ := atClaim(t, soqForLitecoin)
+		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+		b.locked()
+		b.lockR(b.offer.Wants.Amount, b.r.depth)
 		b.i.fail[call] = errScripted
-		if state, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || state != "" {
-			t.Fatalf("chain I gives no %s: state %q, %v", call, state, err)
+		if state, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || state != "" || b.secrets() != 0 {
+			t.Fatalf("chain I gives no %s before the first show: state %q, %v; the secret was handed to %d calls", call, state, err, b.secrets())
 		}
 	}
 	t.Run("a funding that waits, and a node that does not say whether it holds it", func(t *testing.T) {

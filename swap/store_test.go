@@ -849,6 +849,18 @@ func TestARecordTooLongIsNotWritten(t *testing.T) {
 	}
 }
 
+// A file over the limit is refused by its size, before a read takes it into memory.
+func TestARecordTooLongIsNotRead(t *testing.T) {
+	s := newStore(t)
+	r := create(t, s, claimed(t))
+	if err := os.Truncate(s.path(r.ID), maxRecordBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(r.ID); !errors.Is(err, ErrRecord) || !strings.Contains(err.Error(), "16 MiB at most") {
+		t.Fatalf("Get of a file over the limit: %v, want the refusal of its size", err)
+	}
+}
+
 // TestANewDirectoryIsSynced holds that a directory OpenStore makes is on disk
 // before a record goes into it: one level is made, and its parent is synced
 // on every open, since an open that failed at the sync leaves the directory

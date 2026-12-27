@@ -47,11 +47,17 @@ const (
 )
 
 // Contract names one lock of a swap to a leg: the terms, which of the two locks,
-// and the party's key on the chain that is not Soqucoin. It holds no secret.
+// and the party's private key on the chain that is not Soqucoin. It holds no
+// secret of the swap, and prints as the lock's number alone.
 type Contract struct {
 	Terms Terms
 	Lock  Which
 	Key   []byte
+}
+
+// Format prints which lock under every verb, and nothing of the key.
+func (c Contract) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprintf(f, "the contract of lock %d", c.Lock)
 }
 
 // Found is an output that pays a lock's script, as a block holds it. Raw is its
@@ -83,7 +89,7 @@ type Note func(txid string, index uint32, rawHex string) error
 // Leg is one chain as a machine drives it. The legs of the SDK lie over packages
 // htlc and otherchain, whose functions make every check of one contract; a leg
 // adds none and skips none. Every error but ErrNoLock and ErrNoSpend says
-// nothing about the chain: the machine acts on no error and reads again.
+// nothing about the chain: the machine reads nothing of the chain from one.
 type Leg interface {
 	// Tip reads the node's tip, the hash as 32 bytes in lowercase hex. It refuses
 	// a node that is not of the side's chain and network, and one not synchronised.
@@ -207,6 +213,11 @@ func (p *Party) add(r *Record, claim string, entries ...Entry) error {
 	}
 	*r = next
 	return nil
+}
+
+// public reports whether the record holds a spend that showed the secret.
+func (r *Record) public() bool {
+	return r.last(LockI, EntrySecretSeen) != nil || r.last(LockR, EntrySecretSeen) != nil
 }
 
 // last returns the newest entry of one of the kinds that names the lock, or nil.

@@ -47,9 +47,11 @@ const (
 	// secret is possibly public from it on.
 	EntryClaimIntent = "claim-intent"
 	// EntryClaim names a signed claim. Its bytes are in Record.Claims.
-	EntryClaim      = "claim"
-	EntrySecretSeen = "secret-seen" // the spend that showed the secret on a chain
-	EntryRefund     = "refund"      // a signed refund of the party's lock
+	EntryClaim = "claim"
+	// EntrySecretSeen names the spend that showed the secret: one a chain
+	// holds, or the party's own claim once a node took it.
+	EntrySecretSeen = "secret-seen"
+	EntryRefund     = "refund" // a signed refund of the party's lock
 	// EntryRaise holds a signed transaction that raises a fee and is no claim.
 	EntryRaise     = "raise"
 	EntryWithdrawn = "withdrawn" // the party gave the swap up before it funded
@@ -68,7 +70,7 @@ const (
 // its node showed it. Entries are written in order and never changed. Time
 // is the writer's clock in UTC seconds. TxID and Index name a transaction or
 // an outpoint, Value an output's value, Height and Block the block of it. For
-// a transaction the party signed, Height is the tip it was signed at.
+// a claim, a raise or a refund the party signed, Height is the tip it was signed at.
 type Entry struct {
 	Kind   string `json:"kind"`
 	Lock   Which  `json:"lock,omitempty"`

@@ -27,7 +27,7 @@ func TestRow05LockRDiffers(t *testing.T) {
 	}{
 		{"a value below the amount", func(b *bench, _ Found) { b.lockR(amount-1, 12) }},
 		{"a funding one block below the depth", func(b *bench, _ Found) { b.lockR(amount, 11) }},
-		{"a field changed, so nothing pays the script of the terms", func(b *bench, _ Found) {}},
+		{"no output pays the script of the terms", func(b *bench, _ Found) {}},
 		{"an output a block already spends", func(b *bench, _ Found) {
 			b.r.spends[outpoint(b.lockR(amount, 12))] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
 		}},

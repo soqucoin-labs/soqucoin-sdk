@@ -7740,7 +7740,7 @@
       "test": "TestTwoWritersOfOneRecord",
       "find": "\tif len(old.Entries) != r.read {",
       "replace": "\tif len(old.Entries) > len(r.Entries) {",
-      "why": "Two programs that each add a fund intent to the same copy both go on to fund, and one secret opens both outputs."
+      "why": "Two writers that each add a fund intent to the same copy both go on to fund, and one secret opens both outputs."
     },
     {
       "id": "swap-store-writes-a-sealed-value-in-a-readable-field",
@@ -8328,22 +8328,22 @@
       "why": "A transaction sent while its record is not on disk is one a restart knows nothing of."
     },
     {
-      "id": "swap-machine-refund-of-lock-i-with-a-claim-of-lock-r-intended",
+      "id": "swap-machine-refund-of-lock-i-with-a-claim-of-lock-r-signed",
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestNoRefundOfLockIWhileASignedClaimCanLand",
-      "find": "return gone || r.last(LockR, EntryClaimIntent) == nil",
+      "find": "return gone || r.last(LockR, EntryClaim) == nil",
       "replace": "return true",
       "why": "A claim that was signed and that the party's node no longer holds can still confirm. A refund of lock I sent in the meantime leaves the party with both coins and a responder that was away with none."
     },
     {
-      "id": "swap-machine-refund-held-by-the-entry-of-a-claim-alone",
+      "id": "swap-machine-refund-held-by-an-intent-alone",
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestRow20StopAtEachWrite",
-      "find": "return gone || r.last(LockR, EntryClaimIntent) == nil",
-      "replace": "return gone || r.last(LockR, EntryClaim) == nil",
-      "why": "The entry of a signed claim can be lost with a write that was not durable. The intent is written before any claim is signed, so it is what holds the refund."
+      "find": "return gone || r.last(LockR, EntryClaim) == nil",
+      "replace": "return gone || r.last(LockR, EntryClaimIntent) == nil",
+      "why": "An intent with no signed claim has shown nothing: the store holds a claim before a leg sends it. A refund held by the intent leaves lock I locked for as long as the responder leaves lock R unspent."
     },
     {
       "id": "swap-machine-lock-r-read-as-gone-below-the-depth",
@@ -8410,11 +8410,11 @@
     },
     {
       "id": "swap-machine-a-noted-secret-not-read-as-public",
-      "file": "swap/initiator.go",
+      "file": "swap/machine.go",
       "package": "./swap",
       "test": "TestASecretAChainShowedStaysPublic",
-      "find": "public := r.last(LockI, EntrySecretSeen) != nil || r.last(LockR, EntrySecretSeen) != nil",
-      "replace": "public := false",
+      "find": "return r.last(LockI, EntrySecretSeen) != nil || r.last(LockR, EntrySecretSeen) != nil",
+      "replace": "return false",
       "why": "The note of the spend that showed the secret is what a later pass has once that spend is gone from the node."
     },
     {
@@ -8479,6 +8479,159 @@
       "find": "(sI.Secret == nil || closed != nil)",
       "replace": "sI.Secret == nil",
       "why": "After a completed swap the responder claims one of two outputs of lock I. The pass stayed on that output, and the other, which can be the party's own second funding, was never taken back."
+    },
+    {
+      "id": "swap-machine-a-public-claim-waits-on-chain-is-tip",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "tipI, err := m.I.Tip(ctx, r.Terms.Initiator.Side)\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)",
+      "replace": "tipI, err := m.I.Tip(ctx, r.Terms.Initiator.Side)\n\tif err != nil {\n\t\treturn \"\", err",
+      "why": "With the secret public and the party's claim gone from its node, a pass that ends on chain I's silence sends nothing for lock R: its height passes, the responder takes it back and takes lock I with the secret."
+    },
+    {
+      "id": "swap-machine-a-public-claim-waits-on-chain-is-outputs",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "if err != nil && !errors.Is(err, ErrNoLock) {\n\t\treturn m.press(ctx, r, closed, err)",
+      "replace": "if err != nil && !errors.Is(err, ErrNoLock) {\n\t\treturn \"\", err",
+      "why": "With the secret public and the party's claim gone from its node, a pass that ends on chain I's silence sends nothing for lock R: its height passes, the responder takes it back and takes lock I with the secret."
+    },
+    {
+      "id": "swap-machine-a-public-claim-waits-on-chain-is-spend",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "sI, unspentI, err = m.I.spend(ctx, ci, own[1])\n\t}\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)",
+      "replace": "sI, unspentI, err = m.I.spend(ctx, ci, own[1])\n\t}\n\tif err != nil {\n\t\treturn \"\", err",
+      "why": "With the secret public and the party's claim gone from its node, a pass that ends on chain I's silence sends nothing for lock R: its height passes, the responder takes it back and takes lock I with the secret."
+    },
+    {
+      "id": "swap-machine-a-public-claim-waits-on-a-lock-i-off-the-chain",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "if state, err := m.press(ctx, r, closed, nil); state != \"\" {",
+      "replace": "if state, err := m.press(ctx, r, closed, nil); false {",
+      "why": "A lock I that a reorganisation took off the chain says nothing of lock R. With the secret public the claim of lock R still has to go, and a pass that only waits for the funding sends nothing for it."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-shows-a-private-secret",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "if closed != nil || !r.public() || intent == nil",
+      "replace": "if closed != nil || intent == nil",
+      "why": "A claim signed and never sent has shown nothing. Sent with no margin on a pass that read nothing of lock I, it shows the secret when the claim can no longer confirm before lock R's height."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-closes-a-closed-swap",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "if closed != nil || !r.public() || intent == nil",
+      "replace": "if !r.public() || intent == nil",
+      "why": "A swap closed complete holds its closing entry once: the period of the party's own lock runs from that entry's time, and a second entry would start it again."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-never-closes",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "case !unspentR && sR.Secret != nil && m.R.deep(tipR, sR.Height):",
+      "replace": "case false:",
+      "why": "A lock I that left the chain for good would leave a swap whose claim of lock R is at its depth open for ever, and its offer held."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-claims-over-a-spend-in-a-block",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
+      "find": "case err != nil || (!unspentR && sR.Secret == nil && sR.Height > 0):",
+      "replace": "case err != nil:",
+      "why": "A claim of an output a block already spends cannot confirm: each pass would send bytes every node refuses."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-claims-with-no-reading-of-chain-r",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicClaimWaitsForNodeR",
+      "find": "case err != nil || (!unspentR && sR.Secret == nil && sR.Height > 0):",
+      "replace": "case !unspentR && sR.Secret == nil && sR.Height > 0:",
+      "why": "A pass that read no tip and no spend of lock R knows nothing of it: a claim signed on it carries a height of zero into the record, and is raised on every pass after."
+    },
+    {
+      "id": "swap-machine-a-claim-a-node-took-not-noted-as-public",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAClaimANodeTookIsSentAgainPastTheMargin",
+      "find": "return m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID})",
+      "replace": "return nil",
+      "why": "A claim a node took has shown the secret to every node it reached. If the party's node drops it before a pass reads it, the record looks like one of a claim never sent, nothing goes past the margin, and the responder takes lock R back and lock I with the secret."
+    },
+    {
+      "id": "swap-machine-first-show-after-a-signed-refund-of-lock-i",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestNoFirstShowOnceARefundOfLockIIsSigned",
+      "find": "r.last(LockI, EntryRefund) == nil &&",
+      "replace": "true &&",
+      "why": "A refund of lock I that waits at other nodes confirms once the chain passes the lock height again. A first show after it gives the party lock R and its own lock back, and the responder nothing."
+    },
+    {
+      "id": "swap-machine-lost-closed-with-a-second-output-of-lock-i",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestLostIsNotClosedWhileASecondOutputOfLockIStands",
+      "find": "case takenI && len(own) == 1 && m.I.deep(tipI, sI.Height)",
+      "replace": "case takenI && m.I.deep(tipI, sI.Height)",
+      "why": "A closed swap is passed over by every later pass. Closed with a second output of the party's script on the chain, nobody is told that an output stands which the responder can take with the secret."
+    },
+    {
+      "id": "swap-machine-lost-closed-on-a-chain-r-that-was-not-read",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestLostIsNotClosedWhileChainRIsNotRead",
+      "find": "m.I.deep(tipI, sI.Height) && errR == nil && (lockR == nil || gone):",
+      "replace": "m.I.deep(tipI, sI.Height) && (lockR == nil || gone):",
+      "why": "A pass that read nothing of chain R cannot say that no lock R stands. Closed lost on it, a lock R the party could still claim with the public secret is left to the responder."
+    },
+    {
+      "id": "swap-machine-the-first-output-of-lock-r-in-place-of-the-noted-one",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheNotedOutputOfLockRIsTheOneClaimed",
+      "find": "\tif noted != nil {\n\t\tlockR = &Found{",
+      "replace": "\tif noted != nil && r.ID == (ID{}) {\n\t\tlockR = &Found{",
+      "why": "The intent names one output and the secret is possibly public for that one. A claim of another output the chain holds first leaves the noted one to the responder, with the party's lock."
+    },
+    {
+      "id": "swap-machine-a-public-claim-with-no-reading-of-chain-r",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicClaimWaitsForNodeR",
+      "find": "if lockR != nil && errR == nil && (unspentR || sR.Height == 0) {",
+      "replace": "if lockR != nil && (unspentR || sR.Height == 0) {",
+      "why": "A pass that read no tip and no spend of lock R knows nothing of it: a claim signed on it carries a height of zero into the record, and is raised on every pass after."
+    },
+    {
+      "id": "swap-machine-a-contract-prints-its-key",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestAContractPrintsNoKey",
+      "find": "_, _ = fmt.Fprintf(f, \"the contract of lock %d\", c.Lock)",
+      "replace": "_, _ = fmt.Fprintf(f, \"the contract of lock %d, %x\", c.Lock, c.Key)",
+      "why": "Every method of a leg receives the contract, and with it the private key that takes back the party's lock or claims the other on the chain that is not Soqucoin. Printed into an error or a log, the key is whoever reads it."
+    },
+    {
+      "id": "swap-store-a-file-over-the-limit-is-read",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestARecordTooLongIsNotRead",
+      "find": "|| openToOthers(info) || info.Size() > maxRecordBytes {",
+      "replace": "|| openToOthers(info) {",
+      "why": "A file of any length put where a record belongs is taken whole into memory on every pass before it is refused."
     }
   ]
 }
