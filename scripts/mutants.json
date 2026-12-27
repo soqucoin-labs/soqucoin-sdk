@@ -7945,8 +7945,8 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestNoPublicFieldHoldsTheSecret",
-      "find": "open = append(open, e.TxID, e.Block)",
-      "replace": "open = append(open, \"\", \"\")",
+      "find": "open = append(open, e.TxID, e.Spends, e.Block)",
+      "replace": "open = append(open, \"\", e.Spends, \"\")",
       "why": "A key written as an identifier or a block's hash would lie in the readable part of the file."
     },
     {
@@ -8062,8 +8062,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
-      "find": "intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index) {",
-      "replace": "intent != nil && noted == nil {",
+      "find": "if err := pinnedR(r); err != nil {\n\t\treturn \"\", err",
+      "replace": "if err := pinnedR(r); err != nil && r.ID == (ID{}) {\n\t\treturn \"\", err",
       "why": "A swap claims one output: a second claim under one secret takes what the responder may take back."
     },
     {
@@ -8665,8 +8665,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
-      "find": "(intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index)) ||",
-      "replace": "(intent != nil && noted == nil) ||",
+      "find": "if pinnedR(r) != nil || (!r.public()",
+      "replace": "if (!r.public()",
       "why": "A record whose intent names another output than the one noted last is refused by a full pass. Claimed on a pass that cannot read chain I, the noted output is taken with a secret whose claim was decided on the other."
     },
     {
@@ -8674,8 +8674,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretWithNoIntentClaimsLockRWithoutChainI",
-      "find": "if (intent != nil && (intent.TxID != noted.TxID",
-      "replace": "if intent == nil || (intent != nil && (intent.TxID != noted.TxID",
+      "find": "if pinnedR(r) != nil ||",
+      "replace": "if r.last(LockR, EntryClaimIntent) == nil || pinnedR(r) != nil ||",
       "why": "A stop between the note of lock R and the intent leaves a public secret with no intent. Held to the intent, a pass that cannot read chain I leaves lock R unclaimed while the responder holds the secret."
     },
     {
@@ -8684,7 +8684,7 @@
       "package": "./swap",
       "test": "TestAPublicSecretWithNoLockNotedClaimsWithoutChainI",
       "find": "if found == nil {\n\t\treturn \"\", errors.Join(errI, err)",
-      "replace": "if found == nil || noted == nil {\n\t\treturn \"\", errors.Join(errI, err)",
+      "replace": "if found == nil || r.last(LockR, EntryLockSeen) == nil {\n\t\treturn \"\", errors.Join(errI, err)",
       "why": "A public secret with no lock R noted took no step while node I gave no answer or held no output of lock I: lock R stood unclaimed while the responder held the secret."
     },
     {
@@ -8857,6 +8857,42 @@
       "find": "|| (e.Kind != EntryRefund && e.Spends != \"\") {",
       "replace": "|| false {",
       "why": "Only a refund spends an output of the party's own lock: the field on another entry is a record this version did not write."
+    },
+    {
+      "id": "swap-machine-a-closed-swap-reads-a-later-note-for-its-claim",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestALaterNoteOfAnotherOutputTakesNoRefundOfAClosedSwap",
+      "find": "if err := pinnedR(r); err != nil {\n\t\treturn false, err",
+      "replace": "if err := pinnedR(r); err != nil && r.ID == (ID{}) {\n\t\treturn false, err",
+      "why": "A swap closed lost or refunded reads lock R to decide the refund of lock I. Read at a later note of another output, another's spend of that output lets the refund go while the signed claim of the intent's output can still confirm, and the party ends with both."
+    },
+    {
+      "id": "swap-machine-an-intent-held-to-the-noted-output-by-its-index-alone",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestALaterNoteOfAnotherOutputTakesNoRefundOfAClosedSwap",
+      "find": "intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index) {",
+      "replace": "intent != nil && intent.Index != noted.Index {",
+      "why": "Two fundings can pay the lock at one index. Held by the index alone, a note of the other funding's output passes for the output the claim spends."
+    },
+    {
+      "id": "swap-machine-an-intent-held-to-the-noted-output-by-its-funding-alone",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestALaterNoteOfAnotherOutputTakesNoRefundOfAClosedSwap",
+      "find": "(intent.TxID != noted.TxID || intent.Index != noted.Index) {",
+      "replace": "(intent.TxID != noted.TxID) {",
+      "why": "Two outputs of one funding differ in their index alone. Without it a note of the other output passes for the output the claim spends."
+    },
+    {
+      "id": "swap-store-leaves-the-output-a-refund-spends-unsearched",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestNoPublicFieldHoldsTheSecret",
+      "find": "e.TxID, e.Spends, e.Block)",
+      "replace": "e.TxID, e.Block)",
+      "why": "The output a refund spends is a readable field the party fills. A key or an initiator's secret written there would lie in the open part of the file."
     }
   ]
 }

@@ -507,6 +507,15 @@ func TestNoPublicFieldHoldsTheSecret(t *testing.T) {
 		}
 	}
 
+	// The output a refund spends is a readable field the party fills as well.
+	for name, hidden := range map[string]string{"the key": key, "the secret": secret} {
+		r := claimed(t)
+		r.Entries = append(r.Entries, Entry{Kind: EntryRefund, Lock: LockI, TxID: txRefund, Spends: hidden, Raw: rawPublic})
+		if err := newStore(t).Create(r); !errors.Is(err, ErrRecord) {
+			t.Fatalf("%s as the output a refund spends: %v, want ErrRecord", name, err)
+		}
+	}
+
 	// The attack on a responder. The initiator chose the secret, and it can
 	// put it in the funding of its own lock, or choose it from bytes the
 	// responder will sign, such as the identifier of the coin the responder

@@ -230,9 +230,9 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 			shownI = s
 		}
 	}
-	cr, noted := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}, r.last(LockR, EntryLockSeen)
-	if intent := r.last(LockR, EntryClaimIntent); intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index) {
-		return "", fmt.Errorf("%w %s: the intent names another output of lock R than the one noted last", ErrRecord, r.ID)
+	cr := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
+	if err := pinnedR(r); err != nil {
+		return "", err
 	}
 	tipR, errR := m.R.Tip(ctx, r.Terms.Responder.Side)
 	lockR, errR := m.lockR(ctx, r, cr, errR)
@@ -324,6 +324,19 @@ func (m *InitiatorMachine) raise(ctx context.Context, r *Record, cr Contract, lo
 	})
 }
 
+// pinnedR refuses, with ErrRecord, a record whose intent names another output
+// of lock R than the one noted last. The intent pins one output for the whole
+// swap: a claim is signed for it, and lock R is read at the output noted last,
+// so nothing is decided on a record where the two differ. A record holds no
+// intent before a note of the output it names.
+func pinnedR(r *Record) error {
+	noted, intent := r.last(LockR, EntryLockSeen), r.last(LockR, EntryClaimIntent)
+	if intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index) {
+		return fmt.Errorf("%w %s: the intent names another output of lock R than the one noted last", ErrRecord, r.ID)
+	}
+	return nil
+}
+
 // lockR returns lock R: the one output the record noted, else the first the
 // chain holds, and nil when it holds none. errR is what the tip's reading gave.
 func (m *InitiatorMachine) lockR(ctx context.Context, r *Record, cr Contract, errR error) (*Found, error) {
@@ -342,8 +355,12 @@ func (m *InitiatorMachine) lockR(ctx context.Context, r *Record, cr Contract, er
 }
 
 // goneR reads lock R for a closed swap: another's spend took it at its depth,
-// so the signed claim of it can no longer confirm.
+// so the signed claim of it can no longer confirm. The spend of an output the
+// claim does not name says nothing of the claim (pinnedR).
 func (m *InitiatorMachine) goneR(ctx context.Context, r *Record) (bool, error) {
+	if err := pinnedR(r); err != nil {
+		return false, err
+	}
 	cr := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
 	tipR, err := m.R.Tip(ctx, r.Terms.Responder.Side)
 	lockR, err := m.lockR(ctx, r, cr, err)
@@ -365,8 +382,7 @@ func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, 
 	if closed != nil {
 		return State("closed-" + closed.Outcome), errI
 	}
-	noted, intent := r.last(LockR, EntryLockSeen), r.last(LockR, EntryClaimIntent)
-	if (intent != nil && (intent.TxID != noted.TxID || intent.Index != noted.Index)) || (!r.public() && r.last(LockR, EntryClaim) == nil) {
+	if pinnedR(r) != nil || (!r.public() && r.last(LockR, EntryClaim) == nil) {
 		return "", errI
 	}
 	cr := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}

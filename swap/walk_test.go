@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -24,9 +25,10 @@ import (
 )
 
 // The walk of the initiator's machine. It builds every shape of record the
-// machine writes, and the shapes only a stop or a lost entry leaves, and steps
-// each under every reading of the two nodes. After every pass it holds the
-// machine to its rules, which it works out from the scripted chains alone:
+// machine writes, the shapes only a stop or a lost entry leaves, and one that
+// no pass writes (a later note of another output of lock R), and steps each
+// under every reading of the two nodes. After every pass it holds the machine
+// to its rules, which it works out from the scripted chains alone:
 //
 //	1. the secret reaches a leg for the first time only on a pass that made
 //	   every check of the first show;
@@ -77,15 +79,16 @@ type readI struct {
 }
 
 // readR is what node R answers. outs are the outputs of lock R, L the one a
-// record notes and M another, L in the state l. other gives a spend that shows
-// the secret another identifier than the record's claim. late leaves less than
+// record notes and M another, L in the state l and M in the state m. twin
+// makes M the other output of L's funding. other gives a spend that shows the
+// secret another identifier than the record's claim. late leaves less than
 // the depth and the inclusion before the lock height, and shallow puts L below
 // the depth.
 type readR struct {
 	fail          string
 	outs          string
-	l             spent
-	other         bool
+	l, m          spent
+	other, twin   bool
 	late, shallow bool
 }
 
@@ -115,15 +118,18 @@ func readingsR() []readR {
 	for _, l := range []spent{unspent, claimWaits, refundDeep} {
 		all = append(all, readR{outs: "LM", l: l}, readR{outs: "ML", l: l})
 	}
-	return all
+	// Another's spend took M at its depth, and L stands or holds the party's claim.
+	return append(all, readR{outs: "LM", m: refundDeep}, readR{outs: "LM", m: refundDeep, twin: true},
+		readR{outs: "ML", l: claimWaits, m: refundDeep})
 }
 
 // shapes are the records, each a list of entries: fi the intent to fund, fu
 // the funding, ls lock R noted, ci the intent to claim, cl a signed claim, sR
 // and sI the secret seen on lock R and on lock I, ra a raise, rf and rB a
 // signed refund of output A and of output B, rH a refund of output A signed at
-// the height a reorganisation then gave its block, wd withdrawn, and xC, xD,
-// xF and xL closed clean, complete, refunded and lost.
+// the height a reorganisation then gave its block, lM a note of output M of
+// lock R, wd withdrawn, and xC, xD, xF and xL closed clean, complete, refunded
+// and lost.
 var shapes = []string{
 	"", "fi", "fi fu", "fi fu ls", "fi fu ls ci", "fi fu ls ci cl", "fi fu ls ci cl sR", "fi fu ls ci cl sR ra",
 	"fi fu rf", "fi fu rf rB", "fi fu rB", "fi fu rH", "fi fu ls ci cl rf xF",
@@ -131,6 +137,8 @@ var shapes = []string{
 	"fi fu sI", "fi fu sR", "fi fu ls sI", "fi fu ls ci sI", "fi fu ls ci rf", "fi fu ls ci cl rf", "fi fu rf sI", "fi fu rf sI ls ci cl",
 	// Closed.
 	"wd xC", "fi xC", "fi fu ls ci cl sR xD", "fi fu ls ci cl sR xD rf", "fi fu rf xF", "fi fu sI xL", "fi fu ls ci cl sI xL", "fi fu sI xL rB",
+	// A later note of another output of lock R than the claim's. No pass writes it.
+	"fi fu ls ci cl lM", "fi fu ls ci cl lM sI xL", "fi fu ls ci cl lM rf xF",
 }
 
 func walkID(n byte) string    { return hex.EncodeToString(fill(n, 32)) }
@@ -143,6 +151,7 @@ var (
 	walkTakenA, walkTakenB   = walkID(0xe1), walkID(0xe2)
 	walkClaim, walkOther     = walkID(0xf1), walkID(0xf2)
 	walkRefundR, walkRaise   = walkID(0xf3), walkID(0xf4)
+	walkTakenM               = walkID(0xf5)
 )
 
 // walk holds what every cell starts from: a record as Take stored it. files
@@ -197,8 +206,9 @@ func newWalk(t *testing.T, pair [2]lockpair.Chain) *walk {
 	return w
 }
 
-// entries builds the record of a shape around the funding a and the lock l.
-func (w *walk) entries(shape string, a, b, l Found) ([]Entry, map[string]string) {
+// entries builds the record of a shape around the outputs a and b of lock I
+// and l and m of lock R.
+func (w *walk) entries(shape string, a, b, l, m Found) ([]Entry, map[string]string) {
 	var entries []Entry
 	claims := map[string]string{}
 	closed := func(outcome string) Entry {
@@ -213,6 +223,8 @@ func (w *walk) entries(shape string, a, b, l Found) ([]Entry, map[string]string)
 			e = Entry{Kind: EntryFunded, Lock: LockI, TxID: a.TxID, Index: a.Index, Raw: a.Raw}
 		case "ls":
 			e = Entry{Kind: EntryLockSeen, Lock: LockR, TxID: l.TxID, Index: l.Index, Value: l.Value, Height: l.Height, Block: l.Block, Raw: l.Raw}
+		case "lM":
+			e = Entry{Kind: EntryLockSeen, Lock: LockR, TxID: m.TxID, Index: m.Index, Value: m.Value, Height: m.Height, Block: m.Block, Raw: m.Raw}
 		case "ci":
 			e = Entry{Kind: EntryClaimIntent, Lock: LockR, TxID: l.TxID, Index: l.Index}
 		case "cl":
@@ -395,7 +407,10 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		b.r.tip = lockR.LockHeight - 3
 	}
 	fl := Found{TxID: walkL, Index: 1, Value: lockR.Amount, Height: at, Block: blockHash(at), Raw: walkRaw("fund L")}
-	fm := Found{TxID: walkM, Index: 0, Value: lockR.Amount, Height: at, Block: blockHash(at), Raw: walkRaw("fund M")}
+	fm := Found{TxID: walkM, Index: 1, Value: lockR.Amount, Height: at, Block: blockHash(at), Raw: walkRaw("fund M")}
+	if rr.twin {
+		fm.TxID, fm.Index, fm.Raw = fl.TxID, 0, fl.Raw
+	}
 	var outsR []Found
 	for _, name := range rr.outs {
 		if name == 'L' {
@@ -407,6 +422,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 			b.r.put(fl, rr.l, walkRefundR, claim, secret)
 		} else {
 			outsR = append(outsR, fm)
+			b.r.put(fm, rr.m, walkTakenM, walkOther, secret)
 		}
 	}
 	b.r.outs[LockR] = slices.Clone(outsR)
@@ -419,7 +435,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 	silence(b.r, rr.fail)
 
 	rec := w.base
-	rec.Entries, rec.Claims = w.entries(shape, fa, fb, fl)
+	rec.Entries, rec.Claims = w.entries(shape, fa, fb, fl, fm)
 	// Sealed and written as Create does, without its reading of the directory.
 	data, err := store.seal(&rec)
 	if err == nil {
@@ -454,6 +470,16 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		}
 		shownR := spentR && sR.Secret != nil
 		gone := spentR && sR.Secret == nil && b.r.deep(sR.Height)
+		// A signed claim spends the output its intent names. Where a later note
+		// names another, the claim can land until another's spend took the
+		// intent's output at its depth, and the machine refuses the record
+		// wherever lock R decides (astray).
+		astray := false
+		if intent := r0.last(LockR, EntryClaimIntent); intent != nil && (intent.TxID != target.TxID || intent.Index != target.Index) {
+			named := Found{TxID: intent.TxID, Index: intent.Index}
+			s, taken := b.r.spends[outpoint(named)]
+			astray, gone = true, !b.r.silent("tip", "spend") && !b.r.missing(cr, named) && taken && s.Secret == nil && b.r.deep(s.Height)
+		}
 		first := answersI && answersR && !b.i.silent("audit") && !b.r.silent("audit") && funded && !refunded && len(own) == 1 && !spentR
 		if first {
 			_, taken := b.i.spends[outpoint(own[0])]
@@ -512,8 +538,8 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		}
 		// Asked of an open swap with a funding, on a pass that leaves it open (one
 		// that closes it refunded claims nothing), where node R answers every call
-		// and holds lock R unspent.
-		if closed == nil && funded && (public || shownI) && !r1.Closed() && len(b.r.fail) == 0 && answersR && !spentR {
+		// and holds lock R unspent. A record the machine refuses is not asked.
+		if closed == nil && funded && (public || shownI) && !astray && !r1.Closed() && len(b.r.fail) == 0 && answersR && !spentR {
 			if s := b.r.spends[outpoint(*target)]; s.Secret == nil {
 				broke("5: the secret is public and lock R was not claimed on a pass where node R answers (%s, state %q)", when, state)
 			}
@@ -563,12 +589,14 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 	// output of the script: it asks for attention, and the output is the
 	// operator's to take back. One that holds a signed claim of lock R, closed
 	// complete apart, keeps its refund until another's spend took lock R at its
-	// depth.
+	// depth, and for good where a later note names another output than the
+	// claim's: that record is refused, and is the operator's too.
 	gone := false
 	if noted := end.last(LockR, EntryLockSeen); noted != nil {
-		at := Found{TxID: noted.TxID, Index: noted.Index}
+		at, intent := Found{TxID: noted.TxID, Index: noted.Index}, end.last(LockR, EntryClaimIntent)
 		s, taken := b.r.spends[outpoint(at)]
-		gone = taken && s.Secret == nil && b.r.deep(s.Height) && !b.r.missing(cr, at)
+		gone = taken && s.Secret == nil && b.r.deep(s.Height) && !b.r.missing(cr, at) &&
+			(intent == nil || (intent.TxID == noted.TxID && intent.Index == noted.Index))
 	}
 	held := end.last(LockI, EntryFunded) == nil ||
 		(end.last(LockR, EntryClaim) != nil && !gone && (closed == nil || closed.Outcome != OutcomeComplete))
@@ -760,4 +788,50 @@ func TestAPublicSecretWithNoLockNotedClaimsWithoutChainI(t *testing.T) {
 	walkOne(t, "fi fu sI", readI{fail: "tip", outs: "A"}, readR{outs: "L"})
 	walkOne(t, "fi fu rf sI", readI{fail: "find", outs: "A"}, readR{outs: "LM"})
 	walkOne(t, "fi fu sR", readI{tip: 1}, readR{outs: "L"})
+}
+
+// A signed claim spends the output its intent names, and a later note of
+// another output says nothing of it. A swap closed lost or refunded whose
+// record holds such a note takes nothing of lock I back on the spend of the
+// noted output: the pass answers ErrRecord, as the pass of an open swap does.
+func TestALaterNoteOfAnotherOutputTakesNoRefundOfAClosedSwap(t *testing.T) {
+	for _, shape := range []string{"fi fu ls ci cl lM sI xL", "fi fu ls ci cl lM rf xF"} {
+		walkOne(t, shape, readI{outs: "A", tip: 1}, readR{outs: "LM", m: refundDeep})
+		walkOne(t, shape, readI{outs: "A", tip: 1}, readR{outs: "LM", m: refundDeep, twin: true})
+		walkOne(t, shape, readI{outs: "A", tip: 1}, readR{outs: "ML", l: claimWaits, m: refundDeep})
+	}
+
+	// Stepped on the bench. The later note is of an output of another funding,
+	// then of the other output of the claim's own; another's spend took it at its
+	// depth, and the output the claim spends stands.
+	for i := range 4 {
+		twin, outcome := i&1 != 0, []string{OutcomeLost, OutcomeRefunded}[i>>1]
+		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+		b.locked()
+		first := b.lockR(b.offer.Wants.Amount, b.r.depth)
+		second := first
+		if second.TxID = txLockR; twin {
+			second.TxID, second.Index = first.TxID, first.Index+1
+		}
+		b.r.outs[LockR] = append(b.r.outs[LockR], second)
+		seen := func(f Found) Entry {
+			return Entry{Kind: EntryLockSeen, Lock: LockR, TxID: f.TxID, Index: f.Index, Value: f.Value, Height: f.Height, Block: f.Block, Raw: f.Raw}
+		}
+		r := b.rec()
+		if err := errors.Join(
+			b.m.add(r, "", seen(first), Entry{Kind: EntryClaimIntent, Lock: LockR, TxID: first.TxID, Index: first.Index}),
+			b.m.add(r, rawClaim, Entry{Kind: EntryClaim, Lock: LockR, TxID: txClaim, Height: b.r.tip}),
+			b.m.add(r, "", seen(second), Entry{Kind: EntryClosed, Outcome: outcome, Height: 1, Block: blockHash(1)}),
+		); err != nil {
+			t.Fatal(err)
+		}
+		b.r.tip = b.terms.Responder.LockHeight + 1
+		b.r.spends[outpoint(second)] = Spent{TxID: txRefund, Height: b.r.tip, Block: blockHash(b.r.tip)}
+		b.r.mine(b.r.depth)
+		b.i.tip = b.terms.Initiator.LockHeight
+		state, err := b.m.Step(context.Background(), b.id)
+		if state != State("closed-"+outcome) || !errors.Is(err, ErrRecord) || b.i.calls["signed:refund"] != 0 {
+			t.Fatalf("closed %s, the other output of one funding: %v; state %q, %v; %d refunds signed", outcome, twin, state, err, b.i.calls["signed:refund"])
+		}
+	}
 }

@@ -229,7 +229,7 @@ func (s *Store) seal(r *Record) ([]byte, error) {
 		hidden = append(hidden, sec.Secret)
 	}
 	for _, e := range r.Entries {
-		if open = append(open, e.TxID, e.Block); e.Kind != EntryLockSeen {
+		if open = append(open, e.TxID, e.Spends, e.Block); e.Kind != EntryLockSeen {
 			open = append(open, e.Raw)
 		}
 	}
