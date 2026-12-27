@@ -8422,8 +8422,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestASecretAChainShowedStaysPublic",
-      "find": "case public: // a chain showed the secret: no margin applies",
-      "replace": "case takenI: // a chain showed the secret: no margin applies",
+      "find": "case public: // the record holds the secret as shown: no margin applies",
+      "replace": "case takenI: // the record holds the secret as shown: no margin applies",
       "why": "Once the secret is public the claim of lock R goes with no margin, whether or not the node still holds the spend that showed it."
     },
     {
@@ -8668,6 +8668,33 @@
       "find": "intent == nil || intent.TxID != noted.TxID || intent.Index != noted.Index ||",
       "replace": "intent == nil ||",
       "why": "A record whose intent names another output than the one noted last is refused by a full pass. Claimed on a pass that cannot read chain I, the noted output is taken with a secret whose claim was decided on the other."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-notes-a-spend-that-shows-no-secret",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPassWithoutChainINotesOnlyTheSwapsSecret",
+      "find": "if err == nil && !unspentR && sR.Secret != nil && !r.public() {",
+      "replace": "if err == nil && !unspentR && !r.public() {",
+      "why": "A refund of lock R that waits or is in a block shows no secret. Noted as public, a claim signed and never sent goes with no margin past lock R's height: the refund can confirm, and the secret takes lock I."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-notes-a-spend-with-another-secret",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPassWithoutChainINotesOnlyTheSwapsSecret",
+      "find": "if err == nil && !unspentR && sR.Secret != nil && !r.public() {",
+      "replace": "if !unspentR && sR.Secret != nil && !r.public() {",
+      "why": "A spend whose secret is not the swap's comes back with the leg's answer refused. Noted over that refusal, the swap closes complete on a lock R the party does not hold, and its own lock waits the period."
+    },
+    {
+      "id": "swap-machine-a-pass-without-chain-i-notes-a-claim-on-every-pass",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPassWithoutChainINotesOnlyTheSwapsSecret",
+      "find": "if err == nil && !unspentR && sR.Secret != nil && !r.public() {",
+      "replace": "if err == nil && !unspentR && sR.Secret != nil {",
+      "why": "A record only grows. An entry on every pass that reads the claim fills the file to its limit, and the write that fails then stops the pass before its step."
     }
   ]
 }

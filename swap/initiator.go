@@ -393,8 +393,8 @@ func (m *InitiatorMachine) fund(ctx context.Context, r *Record, c Contract, fund
 }
 
 // claim notes lock R and the intent to claim it, then claims. It is the one
-// place the secret leaves the record. public says that a chain shows the
-// secret already; otherwise the caller's pass made every check of the first
+// place the secret leaves the record. public says that the record holds the
+// secret as shown already; otherwise the caller's pass made every check of the first
 // show. A claim is signed once under an identifier, so one the record holds
 // is sent again as recorded, under the same condition as the first. Once a
 // node took the claim the secret is public: the record says so (sent), and

@@ -487,3 +487,57 @@ func TestAContractPrintsNoKey(t *testing.T) {
 		}
 	}
 }
+
+// A pass that cannot read chain I notes as public only a spend of lock R that
+// shows the swap's secret, and notes it once. The attack the first case stands
+// for: a claim signed and never sent, lock R's height passed, the responder's
+// refund of lock R at the node; noted as public, the claim would show the
+// secret with no margin while that refund can confirm.
+func TestAPassWithoutChainINotesOnlyTheSwapsSecret(t *testing.T) {
+	notedLock := func(b *bench) Found {
+		e := b.rec().last(LockR, EntryLockSeen)
+		return Found{TxID: e.TxID, Index: e.Index}
+	}
+	for _, inBlock := range []bool{false, true} {
+		b, _ := stoppedAtClaim(t)
+		b.r.tip = b.terms.Responder.LockHeight + 1
+		refund := Spent{TxID: txRefund}
+		if inBlock {
+			refund.Height, refund.Block = b.r.tip, blockHash(b.r.tip)
+		}
+		b.r.spends[outpoint(notedLock(b))] = refund
+		b.i.fail["tip"] = errScripted
+		for range 2 {
+			if state, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || state != "" {
+				t.Fatalf("a refund of lock R, in a block %v: state %q, %v", inBlock, state, err)
+			}
+		}
+		if b.rec().public() || len(b.r.sent)+len(b.r.events) != 0 {
+			t.Fatalf("a refund of lock R, in a block %v: the record holds %v; chain R was sent %v", inBlock, b.kinds(), b.r.events)
+		}
+	}
+	t.Run("a spend with another secret", func(t *testing.T) {
+		b, _ := stoppedAtClaim(t)
+		other := [32]byte{1}
+		b.r.spends[outpoint(notedLock(b))] = Spent{TxID: txClaim, Secret: &other, Height: b.r.tip, Block: blockHash(b.r.tip)}
+		b.r.mine(b.r.depth)
+		b.i.fail["tip"] = errScripted
+		if err := b.stepErr(); !errors.Is(err, ErrLeg) || b.rec().public() || b.rec().Closed() {
+			t.Fatalf("Step: %v; the record holds %v", err, b.kinds())
+		}
+	})
+	t.Run("the party's claim, read on four passes", func(t *testing.T) {
+		b, raw := stoppedAtClaim(t)
+		b.r.effects[raw]()
+		b.r.stuck = true
+		b.i.fail["tip"] = errScripted
+		for range 4 {
+			if state, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || state != StateClaimed {
+				t.Fatalf("state %q, %v", state, err)
+			}
+		}
+		if k := b.kinds(); len(k) != 6 || k[5] != EntrySecretSeen {
+			t.Fatalf("the claim node R shows is noted once: %v", k)
+		}
+	})
+}
