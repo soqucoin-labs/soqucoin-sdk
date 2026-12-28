@@ -8179,8 +8179,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestRow20StopAtEachWrite",
-      "find": "; err == nil || !public {",
-      "replace": "; err == nil {",
+      "find": "; err == nil || !public || signed.Height >= tipR.Height {",
+      "replace": "; err == nil || public && signed.Height >= tipR.Height {",
       "why": "While no chain shows the secret a node's refusal of the recorded claim ends the pass; only a public secret is signed for again."
     },
     {
