@@ -423,7 +423,9 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 			r.Entries = append(r.Entries, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: txRefund, Value: 50_000_000, Height: 311, Block: block, Raw: rawPublic},
 				Entry{Kind: EntryClaimIntent, Lock: LockR, TxID: txRefund})
 		},
-		"a refund of the other's lock":   add(Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Raw: rawPublic}),
+		"a refund of the other's lock":   add(Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Spends: txFunding, Raw: rawPublic}),
+		"a refund that names no output":  add(Entry{Kind: EntryRefund, Lock: LockI, TxID: txRefund, Raw: rawPublic}),
+		"a claim that spends an output":  entry(4, func(e *Entry) { e.Spends = "00" }),
 		"a withdrawal after the funding": add(Entry{Kind: EntryWithdrawn}),
 		"a withdrawal that names a lock": func(r *Record) { r.Entries = []Entry{{Kind: EntryWithdrawn, Lock: LockI}}; r.Claims = nil },
 		"a funding after a withdrawal": func(r *Record) {
@@ -431,7 +433,7 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 			r.Claims = nil
 		},
 		"a refund with no funding": func(r *Record) {
-			r.Entries = []Entry{{Kind: EntryFundIntent, Lock: LockI}, {Kind: EntryRefund, Lock: LockI, TxID: txRefund, Raw: rawPublic}}
+			r.Entries = []Entry{{Kind: EntryFundIntent, Lock: LockI}, {Kind: EntryRefund, Lock: LockI, TxID: txRefund, Spends: txFunding, Raw: rawPublic}}
 			r.Claims = nil
 		},
 		"closed with no outcome":         add(Entry{Kind: EntryClosed}),
@@ -502,6 +504,15 @@ func TestNoPublicFieldHoldsTheSecret(t *testing.T) {
 		change(r)
 		if err := newStore(t).Create(r); !errors.Is(err, ErrRecord) {
 			t.Fatalf("the key as %s: %v, want ErrRecord", name, err)
+		}
+	}
+
+	// The output a refund spends is a readable field the party fills as well.
+	for name, hidden := range map[string]string{"the key": key, "the secret": secret} {
+		r := claimed(t)
+		r.Entries = append(r.Entries, Entry{Kind: EntryRefund, Lock: LockI, TxID: txRefund, Spends: hidden, Raw: rawPublic})
+		if err := newStore(t).Create(r); !errors.Is(err, ErrRecord) {
+			t.Fatalf("%s as the output a refund spends: %v, want ErrRecord", name, err)
 		}
 	}
 
@@ -846,6 +857,18 @@ func TestARecordTooLongIsNotWritten(t *testing.T) {
 	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic})
 	if err := s.Put(got); err != nil {
 		t.Fatalf("the next write: %v", err)
+	}
+}
+
+// A file over the limit is refused by its size, before a read takes it into memory.
+func TestARecordTooLongIsNotRead(t *testing.T) {
+	s := newStore(t)
+	r := create(t, s, claimed(t))
+	if err := os.Truncate(s.path(r.ID), maxRecordBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(r.ID); !errors.Is(err, ErrRecord) || !strings.Contains(err.Error(), "16 MiB at most") {
+		t.Fatalf("Get of a file over the limit: %v, want the refusal of its size", err)
 	}
 }
 

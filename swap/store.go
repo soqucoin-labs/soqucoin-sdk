@@ -97,7 +97,8 @@ type sealed struct {
 // Store keeps a party's swaps, one file a swap, in one directory. The secret, the
 // key and every signed claim are sealed under a key Argon2id stretches from the
 // passphrase; the rest is readable and bound to the seal. A file is replaced whole
-// and synced. One program uses a directory: Put narrows two writers to one write.
+// and synced. One program uses a directory, through one Store: Put refuses the
+// later of two writers of one Store, and holds no two programs apart.
 type Store struct {
 	dir string
 	mu  sync.Mutex
@@ -228,7 +229,7 @@ func (s *Store) seal(r *Record) ([]byte, error) {
 		hidden = append(hidden, sec.Secret)
 	}
 	for _, e := range r.Entries {
-		if open = append(open, e.TxID, e.Block); e.Kind != EntryLockSeen {
+		if open = append(open, e.TxID, e.Spends, e.Block); e.Kind != EntryLockSeen {
 			open = append(open, e.Raw)
 		}
 	}
@@ -293,21 +294,22 @@ func (s *Store) path(id ID) string { return filepath.Join(s.dir, id.String()+".j
 
 // get reads one record. The caller holds the lock.
 func (s *Store) get(id ID) (*Record, error) {
-	info, err := os.Stat(s.path(id))
+	info, err := statFile(s.path(id))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %s", ErrNoRecord, id)
 	}
 	if err != nil || !info.Mode().IsRegular() || openToOthers(info) || info.Size() > maxRecordBytes {
 		return nil, fmt.Errorf("%w %s: want a regular file of mode 0600 and 16 MiB at most", ErrRecord, id)
 	}
-	data, _ := os.ReadFile(s.path(id)) // a file that is not read is no record
+	data, _ := readFile(s.path(id)) // a file that is not read is no record
 	return s.open(id, data)
 }
 
 // Get returns the record of id: ErrNoRecord when there is none, ErrRecord for a
 // file other users can read, one changed or cut, and another passphrase's. It
 // syncs the directory first: a write that failed after its rename left a file
-// a read finds, and a record Get returns is on disk (ErrStore when it is not).
+// a read finds, and a record Get returns is on disk where the system syncs a
+// directory (ErrStore when it is not).
 func (s *Store) Get(id ID) (*Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -332,9 +334,12 @@ func (s *Store) List() ([]ID, error) {
 	return ids, nil
 }
 
+// The file system as a store reads and writes a record. A test replaces it.
+var writeFile, statFile, readFile = atomicfile.WriteFile, os.Stat, os.ReadFile
+
 // write replaces the record's file. An error means: not known to be on disk.
 func (s *Store) write(r *Record, data []byte) error {
-	if err := atomicfile.WriteFile(s.path(r.ID), data, 0o600); err != nil {
+	if err := writeFile(s.path(r.ID), data, 0o600); err != nil {
 		return fmt.Errorf("swap: record %s is not known to be on disk: %w", r.ID, err)
 	}
 	r.read = len(r.Entries)
