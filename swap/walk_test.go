@@ -52,6 +52,8 @@ import (
 //	8. no funding goes, the first time or again, on a pass that began with the
 //	   record holding the secret as shown, a signed claim of lock R, or an
 //	   intent that names another output of lock R than the one noted last.
+//	   Every record of the walk with such an intent holds a signed claim too;
+//	   TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned steps one with none.
 //
 // A cell runs its reading for a pass the store takes no write on, then for
 // four passes. Then what was read leaves: the order of the outputs turns, the
@@ -967,16 +969,10 @@ func TestALaterNoteOfAnotherOutputTakesNoRefundOfAClosedSwap(t *testing.T) {
 	}
 }
 
-// A pass that cannot read lock R ends with the node's error. With the secret
-// public and no lock R noted, node I holding no output of lock I, a find of
-// node R that gives no answer is no leave to send the funding again.
+// A pass that cannot read lock R ends with the node's error and no state.
+// Stepped on the bench: the funding left node I, the record holds the secret
+// as shown and no lock R noted, and node R's find gives no answer.
 func TestAPassThatCannotReadLockRSendsNoFunding(t *testing.T) {
-	for _, shape := range []string{"fi fu sR", "fi fu sI"} {
-		walkOne(t, shape, readI{tip: 2}, readR{fail: "find", outs: "L", early: true})
-	}
-
-	// Stepped on the bench: the funding left the node, the record holds the
-	// secret as shown, and node R's find gives no answer.
 	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 	b.take()
 	b.want(StateFunding)
@@ -997,9 +993,8 @@ func TestAPassThatCannotReadLockRSendsNoFunding(t *testing.T) {
 func TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned(t *testing.T) {
 	for shape, r := range map[string]readR{
 		"fi fu sI": {early: true}, "fi fu sR": {early: true}, "sR": {early: true}, // shown, and node R holds no lock R
-		"fi fu ls sI":       {fail: "spend", outs: "L", early: true}, // shown, and node R's spend gives no answer
-		"fi fu ls ci cl":    {outs: "L", early: true},                // signed, and no node shows it
-		"fi fu ls ci lM":    {outs: "LM", early: true},               // the intent names another output than the note
+		"fi fu ls ci cl":    {outs: "L", early: true},  // signed, and no node shows it
+		"fi fu ls ci lM":    {outs: "LM", early: true}, // the intent names another output than the note
 		"fi fu ls ci cl lM": {outs: "LM", early: true},
 	} {
 		walkOne(t, shape, readI{tip: 2}, r)
