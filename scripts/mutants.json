@@ -9001,6 +9001,303 @@
       "find": "return errors.Join(err, m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID}))",
       "replace": "return m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID})",
       "why": "The pass that sent the claim answers the leg's error with the record written. Dropped, a send that failed reads as a pass that took its step."
+    },
+    {
+      "id": "swap-responder-accept-a-key-on-soqucoin-that-is-not-the-legs",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTermsTheResponderRefuses",
+      "find": "if !bytes.Equal(held, named) {",
+      "replace": "if !bytes.Equal(held, named) && false {",
+      "why": "Terms that name another key on Soqucoin than the leg's pay a lock the party cannot claim or take back."
+    },
+    {
+      "id": "swap-responder-accept-without-the-pair-of-lock-heights",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTermsTheResponderRefuses",
+      "find": "if _, err := m.holds(t, tipI, tipR); err != nil {",
+      "replace": "if _, err := m.holds(t, tipI, tipR); err != nil && false {",
+      "why": "Terms whose lock heights are behind the tips are stored, and the swap is open until a pass closes it."
+    },
+    {
+      "id": "swap-responder-the-room-before-lock-rs-height-one-block-short",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow03And19TheResponderSendsNoCoin",
+      "find": "left < m.R.Depth+m.R.Inclusion {",
+      "replace": "left < m.R.Depth+m.R.Inclusion-1 {",
+      "why": "Row 19: with less than the depth and the inclusion before lock R's height the coin is locked for a swap no claim can complete."
+    },
+    {
+      "id": "swap-responder-funding-without-the-check-of-the-pair",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow03And19TheResponderSendsNoCoin",
+      "find": "return li, lockpair.Check(li, lr, at)",
+      "replace": "return li, func() error { _ = lr; return nil }()",
+      "why": "A pair that no longer holds lets the initiator claim lock R late and still take lock I back."
+    },
+    {
+      "id": "swap-responder-funding-again-after-a-refund-was-signed",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestALockRTheRecordDidNotFundIsLeftToTheOperator",
+      "find": "if found || r.Secret != nil || r.last(LockR, EntryRefund) != nil {",
+      "replace": "if found || r.Secret != nil {",
+      "why": "A funding that left the chain after its refund was signed goes again: the coin is locked a second time."
+    },
+    {
+      "id": "swap-responder-funding-with-the-secret-in-the-record",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestNoFundingGoesAgainOnceTheSecretIsRead",
+      "find": "if found || r.Secret != nil || r.last(LockR, EntryRefund) != nil {",
+      "replace": "if found || r.last(LockR, EntryRefund) != nil {",
+      "why": "With the secret public a lock R that stands again is the initiator's to take at once."
+    },
+    {
+      "id": "swap-responder-funding-beside-a-lock-the-record-did-not-fund",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestALockRTheRecordDidNotFundIsLeftToTheOperator",
+      "find": "if found || r.Secret != nil || r.last(LockR, EntryRefund) != nil {",
+      "replace": "if r.Secret != nil || r.last(LockR, EntryRefund) != nil {",
+      "why": "A second output of lock R opens with the same secret: the party pays twice."
+    },
+    {
+      "id": "swap-responder-recorded-funding-sent-again-while-the-node-holds-it",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow03And19TheResponderSendsNoCoin",
+      "find": "err != nil || held {",
+      "replace": "err != nil || (held && false) {",
+      "why": "The recorded outpoint is read with the mempool counted before recorded bytes go again."
+    },
+    {
+      "id": "swap-responder-funding-at-the-legs-depth-below-the-partys",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestADepthAboveTheLegsOwnHoldsTheFunding",
+      "find": "if !m.I.deep(tipI, theirs[0].Height) || m.I.Audit(ctx, ci, theirs[0], m.I.Depth+m.I.Inclusion) != nil {",
+      "replace": "if m.I.Audit(ctx, ci, theirs[0], m.I.Depth+m.I.Inclusion) != nil {",
+      "why": "Row 2: the coin is sent against a lock I below the depth the party set."
+    },
+    {
+      "id": "swap-responder-funding-without-the-audit-of-lock-i",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow03And19TheResponderSendsNoCoin",
+      "find": "if !m.I.deep(tipI, theirs[0].Height) || m.I.Audit(ctx, ci, theirs[0], m.I.Depth+m.I.Inclusion) != nil {",
+      "replace": "if !m.I.deep(tipI, theirs[0].Height) {",
+      "why": "Row 3: the coin is sent against a lock I that is spent or that its package refuses."
+    },
+    {
+      "id": "swap-responder-a-pair-that-no-longer-holds-leaves-the-swap-open",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow03And19TheResponderSendsNoCoin",
+      "find": "if err != nil && funded == nil {",
+      "replace": "if err != nil && funded == nil && false {",
+      "why": "A swap with nothing signed whose pair can no longer hold stays on the list for ever."
+    },
+    {
+      "id": "swap-responder-a-refund-on-a-pass-that-could-not-read-chain-i",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheResponderClaimsLockIWhateverNodeRAnswers",
+      "find": "if state, err := m.take(ctx, r, ci); state != \"\" || err != nil {",
+      "replace": "if state, err := m.take(ctx, r, ci); state != \"\" && err == nil {",
+      "why": "A responder with the secret takes lock R back while its claim of lock I may confirm on a chain it did not read."
+    },
+    {
+      "id": "swap-responder-a-refund-beside-a-signed-claim-of-lock-i",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow10And18AClaimAndARefundOfLockR",
+      "find": "if !lost && r.last(LockI, EntryClaim) != nil {",
+      "replace": "if !lost && false {",
+      "why": "Row 10: the responder takes lock R back while its signed claim of lock I can land, and ends with both coins."
+    },
+    {
+      "id": "swap-responder-no-refund-after-a-swap-closed-lost",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow10And18AClaimAndARefundOfLockR",
+      "find": "lost := closed != nil && closed.Outcome == OutcomeLost",
+      "replace": "lost := closed != nil && closed.Outcome == OutcomeLost && false",
+      "why": "The initiator took lock I back at its depth; an unspent lock R is the party's and nobody sends its refund."
+    },
+    {
+      "id": "swap-responder-a-refund-one-block-below-the-lock-height",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow09TheResponderRefunds",
+      "find": "if !open || tipR.Height < r.Terms.Responder.LockHeight {",
+      "replace": "if !open || tipR.Height < r.Terms.Responder.LockHeight-1 {",
+      "why": "Row 9: a refund a node refuses is signed and recorded a block early."
+    },
+    {
+      "id": "swap-responder-a-refund-signed-on-every-pass",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow09TheResponderRefunds",
+      "find": "if last != nil && last.Height >= tipR.Height {",
+      "replace": "if last != nil && false {",
+      "why": "A refund a pass fills the record; it goes again once a block."
+    },
+    {
+      "id": "swap-responder-the-secret-of-lock-rs-spend-is-not-read",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow07BothMachines",
+      "find": "if s.Secret != nil && r.Secret == nil && closed == nil {",
+      "replace": "if s.Secret != nil && r.Secret == nil && closed == nil && false {",
+      "why": "The initiator's claim shows the secret and the responder never takes lock I."
+    },
+    {
+      "id": "swap-responder-a-record-put-back-does-not-read-lock-i",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestARespondersRecordPutBackReadsTheSecretFromLockI",
+      "find": "err == nil && s.Secret != nil {",
+      "replace": "err == nil && s.Secret != nil && false {",
+      "why": "A record without its secret refunds lock R while the party's own claim of lock I is out."
+    },
+    {
+      "id": "swap-responder-a-claimed-lock-r-closes-the-swap-refunded",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestASwapWhoseLockRIsClaimedIsNotClosedRefunded",
+      "find": "if closed != nil || r.Secret != nil {",
+      "replace": "if closed != nil {",
+      "why": "A swap the initiator claimed is reported refunded and its claim of lock I is never sent."
+    },
+    {
+      "id": "swap-responder-lost-before-the-depth",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow10And18AClaimAndARefundOfLockR",
+      "find": "case !unspentI && sI.Secret == nil && m.I.deep(tipI, sI.Height):",
+      "replace": "case !unspentI && sI.Secret == nil && sI.Height > 0:",
+      "why": "A refund of lock I one block deep can leave the chain again; closed lost, the claim is never sent again."
+    },
+    {
+      "id": "swap-responder-complete-before-the-depth",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow07BothMachines",
+      "find": "case !unspentI && sI.Secret != nil && m.I.deep(tipI, sI.Height):",
+      "replace": "case !unspentI && sI.Secret != nil && sI.Height > 0:",
+      "why": "A claim one block deep can leave the chain again; closed complete, the machine reads no node."
+    },
+    {
+      "id": "swap-responder-nothing-of-lock-i-holds-the-refund",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheResponderClaimsLockIWhateverNodeRAnswers",
+      "find": "if errors.Is(err, ErrNoLock) && r.last(LockI, EntryClaim) == nil {",
+      "replace": "if errors.Is(err, ErrNoLock) && r.last(LockI, EntryClaim) == nil && false {",
+      "why": "With no lock I on the chain and nothing signed, lock R stays locked with nothing that can land."
+    },
+    {
+      "id": "swap-responder-a-claim-signed-on-every-pass",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheRespondersClaimIsSignedAgainOnceABlock",
+      "find": "err == nil || signed.Height >= tipI.Height {",
+      "replace": "err == nil {",
+      "why": "A node that takes no send fills the record with claims up to the store's limit."
+    },
+    {
+      "id": "swap-responder-a-raise-on-every-pass",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheRespondersClaimIsRaisedOnceABlock",
+      "find": "if sI.Height > 0 || newest == nil || newest.Height >= tipI.Height {",
+      "replace": "if sI.Height > 0 || newest == nil {",
+      "why": "A raise a pass pays a fee each time; it goes once a block."
+    },
+    {
+      "id": "swap-responder-a-raise-of-a-transaction-never-sent",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheRespondersClaimIsRaisedOnceABlock",
+      "find": "if err := m.I.Send(ctx, newest.Raw+r.Claims[newest.TxID]); err != nil {",
+      "replace": "if err := error(nil); err != nil {",
+      "why": "A raise recorded and never sent is named by the next, which the node refuses."
+    },
+    {
+      "id": "swap-responder-a-raise-on-bitcoin-recorded-as-a-raise",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheRespondersClaimIsRaisedOnceABlock",
+      "find": "r.Terms.Initiator.Chain == lockpair.Bitcoin {",
+      "replace": "r.Terms.Initiator.Chain == lockpair.Dogecoin {",
+      "why": "On Bitcoin a raise is a claim signed again: its bytes belong in the sealed part, and the next raise names it."
+    },
+    {
+      "id": "swap-responder-lock-i-noted-on-every-pass",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow07BothMachines",
+      "find": "n != nil && n.TxID == at.TxID && n.Index == at.Index {",
+      "replace": "n != nil && n.TxID == at.TxID && n.Index == at.Index && false {",
+      "why": "A note a pass, each with the other party's bytes, fills the record."
+    },
+    {
+      "id": "swap-responder-a-record-of-the-other-role",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTermsTheResponderRefuses",
+      "find": "if err == nil && r.Role != Responder {",
+      "replace": "if err == nil && r.Role != Responder && false {",
+      "why": "A responder's machine steps an initiator's record, which holds a secret no chain shows."
+    },
+    {
+      "id": "swap-responder-figures-below-the-floors",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTermsTheResponderRefuses",
+      "find": "if err := lockpair.Room(li, lr, at); errors.Is(err, lockpair.ErrPair) {",
+      "replace": "if err := lockpair.Room(li, lr, at); errors.Is(err, lockpair.ErrPair) && false {",
+      "why": "A depth below lockpair's floor for the chain passes a lock the pair's rule was not made for."
+    },
+    {
+      "id": "swap-responder-a-completed-swap-is-read-again",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheWalkOfTheRespondersMachine",
+      "find": "if closed != nil && (closed.Outcome == OutcomeClean || closed.Outcome == OutcomeComplete) {",
+      "replace": "if closed != nil && (closed.Outcome == OutcomeClean) {",
+      "why": "A swap closed complete answers another state on a later pass."
+    },
+    {
+      "id": "swap-machine-a-public-claim-signed-on-every-pass",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAPublicClaimIsSignedAgainOnceABlock",
+      "find": "err == nil || !public || signed.Height >= tipR.Height {",
+      "replace": "err == nil || !public {",
+      "why": "A node that takes no send fills the record with public claims up to the store's limit, and no closing entry can follow."
+    },
+    {
+      "id": "swap-machine-first-show-on-a-note-of-lock-r-not-read-again",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheFirstShowReadsANotedLockRAgain",
+      "find": "r.last(LockI, EntryRefund) == nil && m.stands(ctx, r, cr, *lockR) &&",
+      "replace": "r.last(LockI, EntryRefund) == nil &&",
+      "why": "A funding of lock R that moved to a later block is counted at the noted height, and the secret is shown below the party's depth."
+    },
+    {
+      "id": "swap-machine-a-noted-lock-r-in-another-block-stands",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheFirstShowReadsANotedLockRAgain",
+      "find": "return err == nil && slices.Contains(found, at)",
+      "replace": "return err == nil && (len(found) > 0 || slices.Contains(found, at))",
+      "why": "The same."
     }
   ]
 }

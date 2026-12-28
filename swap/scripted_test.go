@@ -93,6 +93,8 @@ type scripted struct {
 	refunds map[string]string
 	misused []string
 	refused int
+	// pairs is lock I as each call of Fund was handed it, nil from an initiator.
+	pairs []*lockpair.Lock
 }
 
 // refuse returns the answer a case set for a call.
@@ -296,7 +298,8 @@ func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) 
 	return nil
 }
 
-func (l *scripted) Fund(_ context.Context, c Contract, _ *lockpair.Lock, note Note) error {
+func (l *scripted) Fund(_ context.Context, c Contract, pair *lockpair.Lock, note Note) error {
+	l.pairs = append(l.pairs, pair)
 	return l.sign("fund", 1, nil, note, func(txid, raw string) {
 		l.pool = append(l.pool, pending{c.Lock, Found{TxID: txid, Index: 1, Value: lockOf(c).Amount, Raw: raw}})
 	})

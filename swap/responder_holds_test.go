@@ -1,0 +1,327 @@
+// Copyright (c) 2026 Soqucoin Labs Inc.
+// Distributed under the MIT software license, see LICENSE.
+
+package swap
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
+)
+
+// atTheClaim brings a swap to the responder's claim of lock I, which waits: the
+// initiator's claim of lock R showed the secret from the mempool.
+func atTheClaim(t *testing.T, chains [2]lockpair.Chain) (b *rbench, lockI, lockR Found) {
+	t.Helper()
+	b = newResponder(t, chains[0], chains[1])
+	lockI, lockR = b.locked()
+	b.spend(b.r, lockR, txClaim, 0, true)
+	b.want(StateClaiming)
+	return b, lockI, lockR
+}
+
+// The secret rests on nothing of chain R once the record holds it: the claim
+// of lock I goes whatever node R answers, and a pass that read the secret
+// while node I gave no answer claims on the next that does.
+func TestTheResponderClaimsLockIWhateverNodeRAnswers(t *testing.T) {
+	ctx := context.Background()
+	for _, silent := range []string{"tip", "find", "spend"} {
+		b, lockI, _ := atTheClaim(t, soqForLitecoin)
+		b.i.evict(lockI) // the node dropped the claim
+		b.r.fail[silent] = errScripted
+		if state, err := b.m.Step(ctx, b.id); state != StateClaiming || !errors.Is(err, errScripted) || b.i.spends[outpoint(lockI)].Secret == nil {
+			t.Fatalf("node R silent on %s: state %q, %v; the recorded claim did not go again", silent, state, err)
+		}
+		if len(b.i.sent) != 1 || b.i.calls["secret"] != 1 {
+			t.Fatalf("node R silent on %s: %d sends and %d claims signed", silent, len(b.i.sent), b.i.calls["secret"])
+		}
+	}
+
+	t.Run("without the secret a silent node R ends the pass", func(t *testing.T) {
+		b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+		b.locked()
+		b.r.tip, b.r.fail["spend"] = b.terms.Responder.LockHeight, errScripted
+		if state, err := b.m.Step(ctx, b.id); state != "" || !errors.Is(err, errScripted) || len(b.r.events) != 1 {
+			t.Fatalf("state %q, %v; chain R was sent %v", state, err, b.r.events)
+		}
+	})
+
+	t.Run("the secret is read while node I gives no answer", func(t *testing.T) {
+		for _, silent := range []string{"tip", "find", "spend"} {
+			b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+			lockI, lockR := b.locked()
+			b.spend(b.r, lockR, txClaim, 0, true)
+			b.i.fail[silent] = errScripted
+			if state, err := b.m.Step(ctx, b.id); state != StateClaiming || !errors.Is(err, errScripted) || b.rec().Secret == nil || b.i.calls["secret"] != 0 {
+				t.Fatalf("node I silent on %s: state %q, %v", silent, state, err)
+			}
+			// The claim of lock R leaves its node and lock R passes its height. No refund
+			// goes while chain I is not read: the party's claim may confirm there.
+			b.r.evict(lockR)
+			b.r.tip = b.terms.Responder.LockHeight
+			if state, err := b.m.Step(ctx, b.id); state != StateClaiming || !errors.Is(err, errScripted) || len(b.r.events) != 1 {
+				t.Fatalf("node I silent on %s: state %q, %v; chain R was sent %v", silent, state, err, b.r.events)
+			}
+			b.i.fail = map[string]error{}
+			b.want(StateClaiming)
+			if b.i.spends[outpoint(lockI)].Secret == nil || len(b.r.events) != 1 {
+				t.Fatalf("node I answers again: lock I is not claimed, or chain R was sent %v", b.r.events)
+			}
+		}
+	})
+
+	t.Run("with nothing of lock I to claim and no claim signed, lock R is taken back", func(t *testing.T) {
+		b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+		_, lockR := b.locked()
+		b.spend(b.r, lockR, txClaim, 0, true)
+		b.i.outs[LockI] = nil // a reorganisation past the depth took lock I
+		b.want(StateClaiming)
+		b.r.evict(lockR)
+		b.r.tip = b.terms.Responder.LockHeight
+		b.want(StateRefunding)
+		if !slices.Equal(b.r.events, []string{"fund", "refund"}) || b.i.calls["secret"] != 0 {
+			t.Fatalf("chain R was sent %v", b.r.events)
+		}
+	})
+}
+
+// A claim the node refuses as recorded is signed again at most once a block
+// of chain I, so a node that takes nothing does not fill the record.
+func TestTheRespondersClaimIsSignedAgainOnceABlock(t *testing.T) {
+	b, lockI, _ := atTheClaim(t, [2]lockpair.Chain{lockpair.Soqucoin, lockpair.Bitcoin})
+	b.i.evict(lockI)
+	b.i.fail["send"] = errScripted
+	for range 3 {
+		if err := b.stepErr(); !errors.Is(err, errScripted) {
+			t.Fatalf("Step: %v, want the node's refusal", err)
+		}
+	}
+	if b.i.calls["signed:claim-public"] != 1 {
+		t.Fatalf("%d claims signed in one block", b.i.calls["signed:claim-public"])
+	}
+	b.i.mine(1)
+	b.want(StateClaiming)
+	b.i.evict(lockI)
+	for range 3 {
+		_ = b.stepErr()
+	}
+	if got := b.kinds(); b.i.calls["signed:claim-public"] != 2 || got[len(got)-1] != EntryClaim || len(b.rec().Claims) != 2 {
+		t.Fatalf("%d claims signed after one more block; the record holds %v", b.i.calls["signed:claim-public"], got)
+	}
+}
+
+// A claim that waits is raised once a block of chain I: a child elsewhere, and
+// on Bitcoin a claim signed again, which the record seals.
+func TestTheRespondersClaimIsRaisedOnceABlock(t *testing.T) {
+	for chain, kind := range map[lockpair.Chain]string{lockpair.Litecoin: EntryRaise, lockpair.Bitcoin: EntryClaim} {
+		b, _, _ := atTheClaim(t, [2]lockpair.Chain{chain, lockpair.Soqucoin})
+		b.i.stuck = true
+		b.want(StateClaimed)
+		if len(b.i.raised) != 0 {
+			t.Fatalf("%s: a raise in the block the claim was signed at", chain)
+		}
+		b.i.mine(1)
+		b.want(StateClaimed)
+		b.want(StateClaimed)
+		r := b.rec()
+		last := r.Entries[len(r.Entries)-1]
+		if len(b.i.raised) != 1 || last.Kind != kind || last.Lock != LockI || (kind == EntryClaim) != (r.Claims[last.TxID] != "") || (kind == EntryRaise) != (last.Raw != "") {
+			t.Fatalf("%s: %d raises; the last entry is %+v", chain, len(b.i.raised), last)
+		}
+		// A raise recorded and never sent goes before the next names it.
+		b.i.mine(1)
+		delete(b.i.held, last.TxID)
+		b.want(StateClaimed)
+		if len(b.i.raised) != 2 || b.i.raised[1] != last.TxID || !b.i.held[last.TxID] {
+			t.Fatalf("%s: the raises named %v, want %s sent first", chain, b.i.raised, last.TxID)
+		}
+		b.i.stuck = false
+		b.i.mine(1)
+		b.want(StateClaimed) // in a block: nothing is raised
+		if len(b.i.raised) != 2 {
+			t.Fatalf("%s: a claim in a block was raised", chain)
+		}
+	}
+}
+
+// A leg that reports other bytes as the secret of a spend teaches nothing:
+// the pass ends, the record holds no secret and nothing is sent or closed.
+func TestASpendWithAnotherSecretTeachesTheResponderNothing(t *testing.T) {
+	other := [32]byte{1}
+	b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+	lockI, lockR := b.locked()
+	b.r.spends[outpoint(lockR)] = Spent{TxID: txClaim, Secret: &other}
+	if err := b.stepErr(); !errors.Is(err, ErrLeg) || b.rec().Secret != nil || len(b.i.events) != 0 {
+		t.Fatalf("Step: %v, want ErrLeg and no secret; chain I was sent %v", err, b.i.events)
+	}
+	b.spend(b.r, lockR, txClaim, 0, true)
+	b.i.spends[outpoint(lockI)] = Spent{TxID: txRefund, Secret: &other, Height: b.i.tip - b.i.depth, Block: block}
+	if err := b.stepErr(); !errors.Is(err, ErrLeg) || b.rec().Closed() || len(b.i.events) != 0 {
+		t.Fatalf("Step: %v, want ErrLeg; the record holds %v", err, b.kinds())
+	}
+}
+
+// A record put back as it stood before the secret was read: the party's claim
+// of lock I shows the secret again, and no refund of lock R follows it.
+func TestARespondersRecordPutBackReadsTheSecretFromLockI(t *testing.T) {
+	b, lockI, lockR := atTheClaim(t, soqForLitecoin)
+	b.cut(3)
+	b.r.evict(lockR)
+	b.r.tip = b.terms.Responder.LockHeight + 1
+	b.want(StateClaimed)
+	r := b.rec()
+	if seen := r.Entries[len(r.Entries)-1]; r.Secret == nil || seen.Kind != EntrySecretSeen || seen.Lock != LockI || seen.TxID != b.i.spends[outpoint(lockI)].TxID {
+		t.Fatalf("the record holds %v, want the secret seen on lock I", b.kinds())
+	}
+	b.i.mine(b.i.depth)
+	b.want(ClosedComplete)
+	if len(b.r.events) != 1 || b.r.calls["signed:refund"] != 0 {
+		t.Fatalf("chain R was sent %v", b.r.events)
+	}
+}
+
+// An output of lock R that the record holds no funding of is the operator's,
+// and so is a funding that left the chain after its refund was signed.
+func TestALockRTheRecordDidNotFundIsLeftToTheOperator(t *testing.T) {
+	b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+	b.accept()
+	b.lockI(b.terms.Initiator.Amount, 30)
+	b.r.outs[LockR] = []Found{{TxID: txLockR, Index: 1, Value: b.terms.Responder.Amount, Height: b.r.tip, Block: blockHash(b.r.tip), Raw: rawPublic}}
+	b.want(StateAttention)
+	b.r.tip = b.terms.Responder.LockHeight
+	b.want(StateAttention)
+	if len(b.kinds()) != 0 || b.fundings() != 0 || len(b.r.events) != 0 {
+		t.Fatalf("the record holds %v; chain R was sent %v", b.kinds(), b.r.events)
+	}
+
+	b = newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+	b.locked()
+	b.r.tip = b.terms.Responder.LockHeight
+	b.want(StateRefunding)
+	b.r.outs[LockR], b.r.spends, b.r.tip = nil, map[string]Spent{}, b.r.tip-60 // a long reorganisation
+	b.want(StateAttention)
+	if b.fundings() != 1 || len(b.r.sent) != 0 {
+		t.Fatalf("a funding went again after its refund was signed: %v", b.r.sent)
+	}
+}
+
+// Every output of lock R is the party's to take back, each in turn, and the
+// swap closes refunded once a refund took the last at its depth.
+func TestASecondOutputOfLockRIsTakenBackToo(t *testing.T) {
+	b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+	_, lockR := b.locked()
+	second := Found{TxID: txLockR, Index: 0, Value: lockR.Value, Height: b.r.tip, Block: blockHash(b.r.tip), Raw: rawPublic}
+	b.r.outs[LockR] = append(b.r.outs[LockR], second)
+	b.r.tip = b.terms.Responder.LockHeight
+	b.want(StateRefunding)
+	b.r.mine(b.r.depth)
+	b.want(StateRefunding) // the first is back at its depth: the second goes
+	if _, spent := b.r.spends[outpoint(second)]; !spent || b.rec().Closed() || len(b.r.misused) != 0 {
+		t.Fatalf("the second output was not taken back: chain R was sent %v %v", b.r.events, b.r.misused)
+	}
+	b.r.mine(b.r.depth)
+	b.want(ClosedRefunded)
+	if !slices.Equal(b.r.events, []string{"fund", "refund", "refund"}) {
+		t.Fatalf("chain R was sent %v", b.r.events)
+	}
+
+	t.Run("the secret shown on the second output is the swap's", func(t *testing.T) {
+		b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+		lockI, lockR := b.locked()
+		second := Found{TxID: txLockR, Index: 0, Value: lockR.Value, Height: b.r.tip, Block: blockHash(b.r.tip), Raw: rawPublic}
+		b.r.outs[LockR] = append(b.r.outs[LockR], second)
+		b.spend(b.r, second, txClaim, 0, true)
+		b.want(StateClaiming)
+		if b.i.spends[outpoint(lockI)].Secret == nil {
+			t.Fatal("lock I is not claimed")
+		}
+	})
+}
+
+// A write the store does not take ends the pass before the step it was for,
+// and a swap is not reported closed before its closing entry is on disk.
+func TestAWriteTheStoreRefusesStopsTheRespondersStep(t *testing.T) {
+	for name, at := range map[string]func(b *rbench){
+		"the note of lock I": func(b *rbench) { b.accept(); b.lockI(b.terms.Initiator.Amount, 30) },
+		"the secret":         func(b *rbench) { _, lockR := b.locked(); b.spend(b.r, lockR, txClaim, 0, true) },
+		"the refund":         func(b *rbench) { b.locked(); b.r.tip = b.terms.Responder.LockHeight },
+		"the entry that closes": func(b *rbench) {
+			_, lockR := b.locked()
+			b.spend(b.r, lockR, txRefund, b.r.tip-b.r.depth, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+			at(b)
+			before, sentI, sentR := b.kinds(), len(b.i.events), len(b.r.events)
+			readOnly(t, b.dir)
+			state, err := b.m.Step(context.Background(), b.id)
+			if err == nil || strings.HasPrefix(string(state), "closed-") || len(b.i.events) != sentI || len(b.r.events) != sentR || b.i.calls["secret"] != 0 {
+				t.Fatalf("state %q, %v; chain I was sent %v and chain R %v", state, err, b.i.events, b.r.events)
+			}
+			if got := b.kinds(); !slices.Equal(got, before) {
+				t.Fatalf("the record holds %v, want %v", got, before)
+			}
+		})
+	}
+}
+
+// The party's own depth on chain I can be above the one its leg audits at:
+// the coin is sent only once lock I has the party's.
+func TestADepthAboveTheLegsOwnHoldsTheFunding(t *testing.T) {
+	b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+	b.m.I.Depth = 40
+	b.accept()
+	b.lockI(b.terms.Initiator.Amount, 39)
+	b.want(StateWatching)
+	if b.i.calls["audit"] != 0 || b.fundings() != 0 {
+		t.Fatalf("at 39 confirmations of 40 the leg was asked %d audits and %d fundings went", b.i.calls["audit"], b.fundings())
+	}
+	b.i.mine(1)
+	b.want(StateFunding)
+	if b.fundings() != 1 || b.r.pairs[0].Depth != 40 {
+		t.Fatalf("%d fundings; the leg was handed %+v", b.fundings(), b.r.pairs)
+	}
+}
+
+// With the secret read and every output of lock R spent at the depth, the
+// swap is not refunded: it waits for lock I.
+func TestASwapWhoseLockRIsClaimedIsNotClosedRefunded(t *testing.T) {
+	b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+	_, lockR := b.locked()
+	b.i.outs[LockI] = nil // a reorganisation past the depth took lock I
+	b.spend(b.r, lockR, txClaim, b.r.tip-b.r.depth, true)
+	for range 3 {
+		b.want(StateClaiming)
+	}
+	if b.rec().Closed() || len(b.r.events) != 1 || b.i.calls["secret"] != 0 {
+		t.Fatalf("the record holds %v; chain R was sent %v", b.kinds(), b.r.events)
+	}
+}
+
+// lax is a leg whose audit passes every output.
+type lax struct{ Leg }
+
+func (lax) Audit(context.Context, Contract, Found, int64) error { return nil }
+
+// With the secret in the record no funding goes again, whatever the leg's
+// audit answers: the initiator holds the secret, and a lock R that stood again
+// would be its to take.
+func TestNoFundingGoesAgainOnceTheSecretIsRead(t *testing.T) {
+	b, lockI, _ := atTheClaim(t, soqForLitecoin)
+	// A reorganisation: lock R and its claim are gone, and a block holds the
+	// initiator's refund of lock I in the place of the party's claim.
+	b.r.outs[LockR], b.r.spends = nil, map[string]Spent{}
+	b.spend(b.i, lockI, txRefund, b.i.tip, false)
+	b.m.I.Leg = lax{b.m.I.Leg}
+	for range 3 {
+		b.want(StateAttention)
+	}
+	if len(b.r.sent) != 0 || b.fundings() != 1 {
+		t.Fatalf("the recorded funding went again with the secret public: %d sends", len(b.r.sent))
+	}
+}

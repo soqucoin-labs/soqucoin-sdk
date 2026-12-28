@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
@@ -286,7 +287,7 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		case public: // the record holds the secret as shown: no margin applies
 			return StateClaiming, m.claim(ctx, r, cr, *lockR, tipR, true)
 		case !attention && unspentI && unspentR && m.I.deep(tipI, own[0].Height) && m.R.deep(tipR, lockR.Height) &&
-			r.last(LockI, EntryRefund) == nil &&
+			r.last(LockI, EntryRefund) == nil && m.stands(ctx, r, cr, *lockR) &&
 			m.I.Audit(ctx, ci, own[0], 1) == nil && m.R.Audit(ctx, cr, *lockR, m.R.Depth+m.R.Inclusion) == nil:
 			// The first show: both nodes answered, both locks are unspent, lock I
 			// is the one output of its script at its depth with no refund of it
@@ -356,6 +357,17 @@ func (m *InitiatorMachine) lockR(ctx context.Context, r *Record, cr Contract, er
 		return nil, err
 	}
 	return &found[0], nil
+}
+
+// stands holds a lock R the record noted on an earlier pass to the chain as
+// it is now: an output of its script in the block and at the height noted.
+// The first show counts the depth from that height.
+func (m *InitiatorMachine) stands(ctx context.Context, r *Record, cr Contract, at Found) bool {
+	if r.last(LockR, EntryLockSeen) == nil {
+		return true // found on this pass
+	}
+	found, err := m.R.Find(ctx, cr, r.TipR.Height-m.R.Depth)
+	return err == nil && slices.Contains(found, at)
 }
 
 // goneR reads lock R for a closed swap: another's spend took it at its depth,
@@ -501,7 +513,8 @@ func (m *InitiatorMachine) claim(ctx context.Context, r *Record, c Contract, at 
 		return err
 	}
 	if signed := r.last(LockR, EntryClaim); signed != nil {
-		if err := m.R.Send(ctx, r.Claims[signed.TxID]); err == nil || !public {
+		// Another is signed only for a public secret, and at most once a block.
+		if err := m.R.Send(ctx, r.Claims[signed.TxID]); err == nil || !public || signed.Height >= tipR.Height {
 			return sent(err)
 		}
 	}

@@ -36,6 +36,7 @@ var (
 type State string
 
 const (
+	StateWatching  State = "watching"  // a responder waits for lock I before it sends its coin
 	StateFunding   State = "funding"   // the funding of the party's lock is in no block yet
 	StateLocked    State = "locked"    // the party's lock is funded and it waits for the other side
 	StateClaiming  State = "claiming"  // a claim is intended or signed, and no node holds it
