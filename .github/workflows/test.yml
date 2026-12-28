@@ -42,17 +42,20 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # go test stops a package after ten minutes unless told otherwise. The
+      # three test steps here and the Makefile's test and race targets state
+      # one limit, twenty minutes a package.
       - name: Test
-        run: go test ./...
+        run: go test -timeout 20m ./...
 
       # The ElectrumX UTXO cache is shared between the polling goroutine and
       # caller threads, so a data race there is a correctness bug in the money
       # path rather than a stylistic concern.
       - name: Test with race detector
-        run: go test -race ./...
+        run: go test -timeout 20m -race ./...
 
       - name: Coverage
-        run: go test -cover ./...
+        run: go test -timeout 20m -cover ./...
 
       # No compiler reads a Markdown fence, so documentation can drift from the
       # code while every job above stays green. This compiles the snippets,

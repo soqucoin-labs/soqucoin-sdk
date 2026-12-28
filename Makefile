@@ -2,11 +2,13 @@
 
 .PHONY: test race fuzz integration docs lint mutants branch gates
 
+# The limit is the one the test steps of .github/workflows/test.yml state:
+# twenty minutes a package, where go test's own is ten.
 test:
-	go vet ./... && go test ./...
+	go vet ./... && go test -timeout 20m ./...
 
 race:
-	go test -race ./...
+	go test -timeout 20m -race ./...
 
 # Short fuzz campaigns; lengthen -fuzztime for a real run.
 fuzz:
