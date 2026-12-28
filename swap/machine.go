@@ -22,6 +22,9 @@ var (
 	// ErrNoSpend is a leg's answer when its node, synchronised, holds the output
 	// unspent and nothing in its mempool spends it.
 	ErrNoSpend = errors.New("swap: the output is unspent and no spend of it waits")
+	// ErrUnsent is a leg's answer when nothing of a signed transaction left the
+	// process. Every other error of a send leaves open whether a node took it.
+	ErrUnsent = errors.New("swap: nothing of the transaction left the process")
 	// ErrLeg reports an answer of a leg that cannot be true of the swap.
 	ErrLeg = errors.New("swap: a leg's answer is refused")
 	// ErrSettings reports a machine no swap can run under.
@@ -90,6 +93,8 @@ type Note func(txid string, index uint32, rawHex string) error
 // htlc and otherchain, whose functions make every check of one contract; a leg
 // adds none and skips none. Every error but ErrNoLock and ErrNoSpend says
 // nothing about the chain: the machine reads nothing of the chain from one.
+// After a note, an error of a method that sends says that the node may hold
+// the transaction, unless it is ErrUnsent.
 type Leg interface {
 	// Tip reads the node's tip, the hash as 32 bytes in lowercase hex. It refuses
 	// a node that is not of the side's chain and network, and one not synchronised.
@@ -215,7 +220,8 @@ func (p *Party) add(r *Record, claim string, entries ...Entry) error {
 	return nil
 }
 
-// public reports whether the record holds a spend that showed the secret.
+// public reports whether the record holds the secret as shown: in a spend a
+// chain showed, or in a claim of the party's own that may have reached a node.
 func (r *Record) public() bool {
 	return r.last(LockI, EntrySecretSeen) != nil || r.last(LockR, EntrySecretSeen) != nil
 }

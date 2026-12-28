@@ -536,16 +536,18 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 			t.Fatalf("chain I was sent %v and chain R %v", b.i.events, b.r.events)
 		}
 	})
-	t.Run("after the signed claim, when the node refuses the recorded bytes: no second claim is signed", func(t *testing.T) {
+	t.Run("after the signed claim, when the send of the recorded bytes answers an error: the claim counts as shown", func(t *testing.T) {
 		b, _ := stoppedAtClaim(t)
 		b.r.fail["send"] = errScripted
-		for range 3 {
-			if err := b.stepErr(); !errors.Is(err, errScripted) {
-				t.Fatalf("Step: %v, want the node's refusal", err)
-			}
+		if err := b.stepErr(); !errors.Is(err, errScripted) || !b.rec().public() || b.secrets() != 1 {
+			t.Fatalf("Step: %v, want the node's error and the secret held as shown; the record holds %v", err, b.kinds())
 		}
-		if b.secrets() != 1 || b.r.calls["signed:claim"] != 1 {
-			t.Fatalf("the secret was handed to %d calls and %d claims were signed", b.secrets(), b.r.calls["signed:claim"])
+		// Held as shown, the claim is pressed: the recorded bytes are refused
+		// again, and a public claim is signed in their place, once.
+		b.want(StateClaiming)
+		b.want(StateClaimed)
+		if b.secrets() != 2 || b.r.calls["signed:claim"] != 1 || b.r.calls["signed:claim-public"] != 1 {
+			t.Fatalf("the secret was handed to %d calls; %d claims and %d public claims were signed", b.secrets(), b.r.calls["signed:claim"], b.r.calls["signed:claim-public"])
 		}
 	})
 	t.Run("after a signed refund: another goes in the next block", func(t *testing.T) {
@@ -764,7 +766,8 @@ func TestAnotherWriterMovesTheRecord(t *testing.T) {
 		}
 		r, err := other.Get(b.id)
 		if err == nil {
-			r.Entries = append(r.Entries, Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: txClaim})
+			r.Entries = append(r.Entries, Entry{Kind: EntryLockSeen, Lock: LockR, TxID: txLockR, Index: 1, Value: b.offer.Wants.Amount,
+				Height: 1, Block: blockHash(1), Raw: rawPublic})
 			err = other.Put(r)
 		}
 		if err != nil {
@@ -775,7 +778,7 @@ func TestAnotherWriterMovesTheRecord(t *testing.T) {
 		t.Fatalf("Step: %v, want ErrMoved and nothing sent (%v)", err, b.i.events)
 	}
 	b.want(StateFunding)
-	if !slices.Equal(b.kinds(), []string{EntryFundIntent, EntrySecretSeen, EntryFunded}) || len(b.i.events) != 1 {
+	if !slices.Equal(b.kinds(), []string{EntryFundIntent, EntryLockSeen, EntryFunded}) || len(b.i.events) != 1 {
 		t.Fatalf("the record holds %v; chain I was sent %v", b.kinds(), b.i.events)
 	}
 }

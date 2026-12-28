@@ -381,12 +381,16 @@ func (m *InitiatorMachine) goneR(ctx context.Context, r *Record) (bool, error) {
 // of lock R is closed, raised or sent on node R's readings alone, its lock
 // noted and its intent written first where the record holds none. A signed
 // claim the record does not hold as public is public once node R shows it.
-// The state is empty when none applies.
+// The state is empty when none applies. A record pinnedR refuses is refused
+// here as in Step.
 func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, errI error) (State, error) {
 	if closed != nil {
 		return State("closed-" + closed.Outcome), errI
 	}
-	if pinnedR(r) != nil || (!r.public() && r.last(LockR, EntryClaim) == nil) {
+	if err := pinnedR(r); err != nil {
+		return "", errors.Join(errI, err)
+	}
+	if !r.public() && r.last(LockR, EntryClaim) == nil {
 		return "", errI
 	}
 	cr := Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
@@ -418,13 +422,20 @@ func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, 
 	return state, errors.Join(errI, err)
 }
 
-// fund takes lock I from the terms into a block. A funding is signed once. A
-// lock the chain already holds means nothing is signed and nothing is sent,
-// since two outputs of one script open with one secret; recorded bytes go
-// again only while the node holds no such output, its mempool counted. Before
-// either send the pair of lock heights is held to lockpair.Room and
-// lockpair.Check at the live tips, as the responder will hold it.
+// fund takes lock I from the terms into a block. It is the one place that
+// decides a funding, the first time or again: none for a record that holds
+// the secret as shown or a signed claim of lock R, whatever node R answers.
+// The responder may hold the secret then, and a lock I that stood again would
+// be theirs to take. A funding is signed once. A lock the chain already holds
+// means nothing is signed and nothing is sent, since two outputs of one script
+// open with one secret; recorded bytes go again only while the node holds no
+// such output, its mempool counted. Before either send the pair of lock
+// heights is held to lockpair.Room and lockpair.Check at the live tips, as the
+// responder will hold it.
 func (m *InitiatorMachine) fund(ctx context.Context, r *Record, c Contract, funded *Entry, found bool, tipI Tip, at time.Time) (State, error) {
+	if r.public() || r.last(LockR, EntryClaim) != nil {
+		return StateAttention, nil
+	}
 	if found {
 		return StateAttention, nil // a lock of the script, and no funding in the record
 	}
@@ -465,8 +476,9 @@ func (m *InitiatorMachine) fund(ctx context.Context, r *Record, c Contract, fund
 // secret as shown already; otherwise the caller's pass made every check of the first
 // show. A claim is signed once under an identifier, so one the record holds
 // is sent again as recorded, under the same condition as the first. Once a
-// node took the claim the secret is public: the record says so (sent), and
-// every later pass claims with no margin, whatever that node still holds.
+// send of the claim answered anything but ErrUnsent, an error too, a node may
+// hold the claim and the secret counts as public: the record says so (sent),
+// and every later pass claims with no margin, whatever that node still holds.
 func (m *InitiatorMachine) claim(ctx context.Context, r *Record, c Contract, at Found, tipR Tip, public bool) error {
 	if r.last(LockR, EntryLockSeen) == nil {
 		seen := Entry{Kind: EntryLockSeen, Lock: LockR, TxID: at.TxID, Index: at.Index, Value: at.Value, Height: at.Height, Block: at.Block, Raw: at.Raw}
@@ -483,8 +495,8 @@ func (m *InitiatorMachine) claim(ctx context.Context, r *Record, c Contract, at 
 		return m.add(r, raw, Entry{Kind: EntryClaim, Lock: LockR, TxID: txid, Height: tipR.Height})
 	}
 	sent := func(err error) error {
-		if e := r.last(LockR, EntryClaim); err == nil && !public && e != nil {
-			return m.add(r, "", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID})
+		if e := r.last(LockR, EntryClaim); !public && e != nil && !errors.Is(err, ErrUnsent) {
+			return errors.Join(err, m.add(r, "", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID}))
 		}
 		return err
 	}

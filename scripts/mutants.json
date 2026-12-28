@@ -8062,8 +8062,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
-      "find": "if err := pinnedR(r); err != nil {\n\t\treturn \"\", err",
-      "replace": "if err := pinnedR(r); err != nil && r.ID == (ID{}) {\n\t\treturn \"\", err",
+      "find": "if err := pinnedR(r); err != nil {\n\t\treturn \"\", err\n\t}",
+      "replace": "if err := pinnedR(r); err != nil && r.ID == (ID{}) {\n\t\treturn \"\", err\n\t}",
       "why": "A swap claims one output: a second claim under one secret takes what the responder may take back."
     },
     {
@@ -8566,8 +8566,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAClaimANodeTookIsSentAgainPastTheMargin",
-      "find": "return m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID})",
-      "replace": "return nil",
+      "find": "return errors.Join(err, m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID}))",
+      "replace": "return err",
       "why": "A claim a node took has shown the secret to every node it reached. If the party's node drops it before a pass reads it, the record looks like one of a claim never sent, nothing goes past the margin, and the responder takes lock R back and lock I with the secret."
     },
     {
@@ -8629,8 +8629,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAClaimNodeRShowsIsPressedWhileChainIIsSilent",
-      "find": "(!r.public() && r.last(LockR, EntryClaim) == nil)",
-      "replace": "!r.public()",
+      "find": "if !r.public() && r.last(LockR, EntryClaim) == nil {\n\t\treturn \"\", errI",
+      "replace": "if !r.public() {\n\t\treturn \"\", errI",
       "why": "A claim node R holds, that the record does not hold as taken, is the party's own and shows the secret. A pass that cannot read chain I and returns on the record alone does not raise it and does not close; once the node drops it nothing sends it again."
     },
     {
@@ -8656,8 +8656,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAClaimANodeTookIsSentAgainPastTheMargin",
-      "find": "err == nil && !public && e != nil",
-      "replace": "err == nil && e != nil",
+      "find": "!public && e != nil && !errors.Is(err, ErrUnsent)",
+      "replace": "e != nil && !errors.Is(err, ErrUnsent)",
       "why": "A record only grows. An entry on every pass that sends a public claim again fills the file to its limit, and the write that fails then stops the pass before its step."
     },
     {
@@ -8665,8 +8665,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAnIntentForAnotherOutputClaimsNothing",
-      "find": "if pinnedR(r) != nil || (!r.public()",
-      "replace": "if (!r.public()",
+      "find": "if err := pinnedR(r); err != nil {\n\t\treturn \"\", errors.Join(errI, err)",
+      "replace": "if err := pinnedR(r); err != nil && r.ID == (ID{}) {\n\t\treturn \"\", errors.Join(errI, err)",
       "why": "A record whose intent names another output than the one noted last is refused by a full pass. Claimed on a pass that cannot read chain I, the noted output is taken with a secret whose claim was decided on the other."
     },
     {
@@ -8674,8 +8674,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretWithNoIntentClaimsLockRWithoutChainI",
-      "find": "if pinnedR(r) != nil ||",
-      "replace": "if r.last(LockR, EntryClaimIntent) == nil || pinnedR(r) != nil ||",
+      "find": "if !r.public() && r.last(LockR, EntryClaim) == nil {\n\t\treturn \"\", errI",
+      "replace": "if r.last(LockR, EntryClaimIntent) == nil || (!r.public() && r.last(LockR, EntryClaim) == nil) {\n\t\treturn \"\", errI",
       "why": "A stop between the note of lock R and the intent leaves a public secret with no intent. Held to the intent, a pass that cannot read chain I leaves lock R unclaimed while the responder holds the secret."
     },
     {
@@ -8947,6 +8947,60 @@
       "find": "if err := m.add(r, \"\", seen); err != nil {\n\t\t\treturn \"\", err\n\t\t}",
       "replace": "_ = m.add(r, \"\", seen)",
       "why": "The record says the secret is public before the pass acts on it. Where the store did not take that write and the pass goes on, it answers a state with no error, and can send the recorded claim, on a record that holds nothing of what it read."
+    },
+    {
+      "id": "swap-machine-a-refused-record-funds-again",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned",
+      "find": "if err := pinnedR(r); err != nil {\n\t\treturn \"\", errors.Join(errI, err)",
+      "replace": "if err := pinnedR(r); err != nil {\n\t\treturn \"\", errI",
+      "why": "A record whose intent names another output of lock R than the one noted last is refused wherever lock R decides. Where the pass that cannot see lock I answers no state and no error for it, the pass goes on to the funding and the recorded bytes go again for a record the machine refuses."
+    },
+    {
+      "id": "swap-machine-a-funding-for-a-record-with-the-secret-shown",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned",
+      "find": "if r.public() || r.last(LockR, EntryClaim) != nil {\n\t\treturn StateAttention, nil",
+      "replace": "if r.last(LockR, EntryClaim) != nil {\n\t\treturn StateAttention, nil",
+      "why": "Once the record holds the secret as shown the responder can take any output of lock I. With no lock R noted and node R holding none, nothing can be claimed, and a funding sent again would put the amount of lock I where the responder takes it."
+    },
+    {
+      "id": "swap-machine-a-funding-for-a-record-with-a-signed-claim",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned",
+      "find": "if r.public() || r.last(LockR, EntryClaim) != nil {\n\t\treturn StateAttention, nil",
+      "replace": "if r.public() {\n\t\treturn StateAttention, nil",
+      "why": "A signed claim may have left the process: a stop between its send and the write that holds the secret as shown leaves a record with the claim alone. The funding stops for that record as for one with the secret shown."
+    },
+    {
+      "id": "swap-machine-a-claim-whose-send-answered-an-error-is-not-held-as-shown",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAClaimWhoseSendAnsweredAnErrorIsPressedWithNoMargin",
+      "find": "!public && e != nil && !errors.Is(err, ErrUnsent)",
+      "replace": "err == nil && !public && e != nil",
+      "why": "A send that answers an error may still have reached the node, and the responder may hold the secret. Held as never shown, the claim waits for the margin of the first show once the node drops it, and past that margin lock R is never claimed."
+    },
+    {
+      "id": "swap-machine-a-claim-that-did-not-leave-is-held-as-shown",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAClaimWhoseSendAnsweredAnErrorIsPressedWithNoMargin",
+      "find": "!public && e != nil && !errors.Is(err, ErrUnsent)",
+      "replace": "!public && e != nil",
+      "why": "ErrUnsent is the leg's word that nothing of the claim left the process. Counted as shown, a secret no one has seen is handed to a claim past the margin of the first show."
+    },
+    {
+      "id": "swap-machine-the-error-of-a-claims-send-is-dropped",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAClaimWhoseSendAnsweredAnErrorIsPressedWithNoMargin",
+      "find": "return errors.Join(err, m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID}))",
+      "replace": "return m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: e.TxID})",
+      "why": "The pass that sent the claim answers the leg's error with the record written. Dropped, a send that failed reads as a pass that took its step."
     }
   ]
 }

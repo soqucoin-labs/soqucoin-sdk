@@ -23,7 +23,7 @@ import (
 
 var (
 	errScripted  = errors.New("scripted: the node gives no answer")
-	errStopped   = errors.New("scripted: the process stopped before the send")
+	errStopped   = fmt.Errorf("scripted: the process stopped before the send: %w", ErrUnsent)
 	errNotFunded = errors.New("scripted: no unspent output at the outpoint")
 	errShallow   = errors.New("scripted: the funding is below the depth")
 	errTooNear   = errors.New("scripted: the lock height is too near the tip")
@@ -63,9 +63,12 @@ type scripted struct {
 	spends map[string]Spent
 	// fail is the answer of a method by its name, stop ends a signing method
 	// after its note and before its send, and stuck keeps waiting spends out
-	// of every block.
+	// of every block. lost ends a signing method with the node's error after
+	// its note: "reply" where the node took the transaction and its answer
+	// did not come back, "bytes" where the transaction did not arrive.
 	fail  map[string]error
 	stop  map[string]bool
+	lost  map[string]string
 	stuck bool
 	// effects is what sending a transaction's bytes does. calls counts by
 	// name: "secret" every call that was handed the secret, "signed:x" every
@@ -83,26 +86,83 @@ type scripted struct {
 	before func(method string)
 	// strict refuses an outpoint no block holds, as a node does. refunds names
 	// the output each signed refund spends, and misused each refund a machine
-	// handed to the refund of another output. refused counts the calls the node
-	// gave no answer to.
+	// handed to the refund of another output. refused counts the calls a
+	// machine made through counting that the chain answered with an error it
+	// reads nothing from.
 	strict  bool
 	refunds map[string]string
 	misused []string
 	refused int
 }
 
-// refuse returns the answer a case set for a call, and counts one that is set.
-func (l *scripted) refuse(call string) error {
-	err := l.fail[call]
-	if err != nil {
-		l.refused++
+// refuse returns the answer a case set for a call.
+func (l *scripted) refuse(call string) error { return l.fail[call] }
+
+// counting is a scripted chain as a machine calls it. It counts in refused
+// every call the chain answers with an error other than ErrNoLock and
+// ErrNoSpend, whatever the cause: a failure a case set, an output no block
+// holds, an audit's refusal. By the Leg contract a machine reads nothing of
+// the chain from any of them.
+type counting struct{ *scripted }
+
+func (c counting) count(err error) error {
+	if err != nil && !errors.Is(err, ErrNoLock) && !errors.Is(err, ErrNoSpend) {
+		c.refused++
 	}
 	return err
 }
 
+func (c counting) Tip(ctx context.Context, of Side) (Tip, error) {
+	tip, err := c.scripted.Tip(ctx, of)
+	return tip, c.count(err)
+}
+
+func (c counting) Find(ctx context.Context, k Contract, from int64) ([]Found, error) {
+	found, err := c.scripted.Find(ctx, k, from)
+	return found, c.count(err)
+}
+
+func (c counting) Holds(ctx context.Context, txid string, index uint32) (bool, error) {
+	held, err := c.scripted.Holds(ctx, txid, index)
+	return held, c.count(err)
+}
+
+func (c counting) Audit(ctx context.Context, k Contract, at Found, toLock int64) error {
+	return c.count(c.scripted.Audit(ctx, k, at, toLock))
+}
+
+func (c counting) Fund(ctx context.Context, k Contract, pair *lockpair.Lock, note Note) error {
+	return c.count(c.scripted.Fund(ctx, k, pair, note))
+}
+
+func (c counting) Send(ctx context.Context, raw string) error {
+	return c.count(c.scripted.Send(ctx, raw))
+}
+
+func (c counting) Claim(ctx context.Context, k Contract, at Found, secret [32]byte, inclusion int64, note Note) error {
+	return c.count(c.scripted.Claim(ctx, k, at, secret, inclusion, note))
+}
+
+func (c counting) ClaimPublic(ctx context.Context, k Contract, at Found, secret [32]byte, note Note) error {
+	return c.count(c.scripted.ClaimPublic(ctx, k, at, secret, note))
+}
+
+func (c counting) Raise(ctx context.Context, k Contract, at Found, waiting string, note Note) error {
+	return c.count(c.scripted.Raise(ctx, k, at, waiting, note))
+}
+
+func (c counting) Refund(ctx context.Context, k Contract, at Found, last string, note Note) error {
+	return c.count(c.scripted.Refund(ctx, k, at, last, note))
+}
+
+func (c counting) Spend(ctx context.Context, k Contract, at Found) (Spent, error) {
+	s, err := c.scripted.Spend(ctx, k, at)
+	return s, c.count(err)
+}
+
 func newScripted(chain lockpair.Chain, tip int64) *scripted {
 	return &scripted{chain: chain, tip: tip, depth: figures[chain][0], outs: map[Which][]Found{}, spends: map[string]Spent{},
-		fail: map[string]error{}, stop: map[string]bool{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{},
+		fail: map[string]error{}, stop: map[string]bool{}, lost: map[string]string{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{},
 		refunds: map[string]string{}}
 }
 
@@ -171,7 +231,12 @@ func (l *scripted) sign(what string, index uint32, extra []byte, note Note, effe
 	if l.stop[what] {
 		return errStopped
 	}
-	l.effects[raw]()
+	if l.lost[what] != "bytes" {
+		l.effects[raw]()
+	}
+	if l.lost[what] != "" {
+		return errScripted
+	}
 	return nil
 }
 

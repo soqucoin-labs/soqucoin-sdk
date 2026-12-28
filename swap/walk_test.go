@@ -47,7 +47,11 @@ import (
 //	6. one step a pass, in the record before it is taken, an error from a pass
 //	   whose write the store did not take, and no panic;
 //	7. the funding goes, the first time or again, only on a pass where node R
-//	   answered every call the pass made of it.
+//	   answered every call the pass made of it: none came back with an error
+//	   other than ErrNoLock and ErrNoSpend (counting);
+//	8. no funding goes, the first time or again, on a pass that began with the
+//	   record holding the secret as shown, a signed claim of lock R, or an
+//	   intent that names another output of lock R than the one noted last.
 //
 // A cell runs its reading for a pass the store takes no write on, then for
 // four passes. Then what was read leaves: the order of the outputs turns, the
@@ -131,7 +135,7 @@ func readingsR() []readR {
 		readR{outs: "ML", l: claimWaits, m: refundDeep})
 	// The tip as the terms were stored at: the funding can go.
 	return append(all, readR{early: true}, readR{outs: "L", early: true}, readR{fail: "find", outs: "L", early: true},
-		readR{fail: "tip", outs: "L", early: true})
+		readR{fail: "tip", outs: "L", early: true}, readR{fail: "spend", outs: "L", early: true})
 }
 
 // shapes are the records, each a list of entries: fi the intent to fund, fu
@@ -354,7 +358,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 	t.Helper()
 	b := &bench{t: t, clock: w.clock, i: newScripted(w.pair[0], 0), r: newScripted(w.pair[1], 0), id: w.base.ID, terms: w.base.Terms}
 	fi, fr := figures[w.pair[0]], figures[w.pair[1]]
-	b.m = &InitiatorMachine{Party: Party{I: Chain{b.i, fi[0], fi[1]}, R: Chain{b.r, fr[0], fr[1]}, Store: store,
+	b.m = &InitiatorMachine{Party: Party{I: Chain{b.i, fi[0], fi[1]}, R: Chain{counting{b.r}, fr[0], fr[1]}, Store: store,
 		Now: func() time.Time { return b.clock }}}
 	defer w.files.Delete(store.path(b.id))
 	broke := func(format string, a ...any) {
@@ -588,6 +592,9 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		}
 		if slices.Contains(newI, "fund") && b.r.refused > refusedR {
 			broke("7: the funding went on a pass where node R gave no answer to a call (%s, state %q)", when, state)
+		}
+		if slices.Contains(newI, "fund") && (public || signed || astray) {
+			broke("8: the funding went on a pass that began with the secret shown, a claim signed or a record the machine refuses (%s, state %q)", when, state)
 		}
 	}
 
@@ -969,8 +976,7 @@ func TestAPassThatCannotReadLockRSendsNoFunding(t *testing.T) {
 	}
 
 	// Stepped on the bench: the funding left the node, the record holds the
-	// secret as shown, and node R's find gives no answer. With an answer the
-	// funding goes again.
+	// secret as shown, and node R's find gives no answer.
 	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 	b.take()
 	b.want(StateFunding)
@@ -982,9 +988,114 @@ func TestAPassThatCannotReadLockRSendsNoFunding(t *testing.T) {
 	if state, err := b.m.Step(context.Background(), b.id); state != "" || !errors.Is(err, errScripted) || len(b.i.sent) != 0 {
 		t.Fatalf("node R's find gives no answer: state %q, %v; %d transactions sent to node I", state, err, len(b.i.sent))
 	}
-	b.r.fail["find"] = nil
-	if state, err := b.m.Step(context.Background(), b.id); state != StateFunding || err != nil || len(b.i.sent) != 1 {
-		t.Fatalf("node R answers: state %q, %v; %d transactions sent to node I", state, err, len(b.i.sent))
+}
+
+// The funding goes, the first time or again, only for a record that holds no
+// secret as shown, no signed claim of lock R, and an intent that names the
+// output noted last. In each cell node I holds no output of lock I and the
+// pair still has its room, so the record alone stops the funding.
+func TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned(t *testing.T) {
+	for shape, r := range map[string]readR{
+		"fi fu sI": {early: true}, "fi fu sR": {early: true}, "sR": {early: true}, // shown, and node R holds no lock R
+		"fi fu ls sI":       {fail: "spend", outs: "L", early: true}, // shown, and node R's spend gives no answer
+		"fi fu ls ci cl":    {outs: "L", early: true},                // signed, and no node shows it
+		"fi fu ls ci lM":    {outs: "LM", early: true},               // the intent names another output than the note
+		"fi fu ls ci cl lM": {outs: "LM", early: true},
+	} {
+		walkOne(t, shape, readI{tip: 2}, r)
+	}
+
+	// Stepped on the bench. The funding left node I, and node R answers every call.
+	lost := func(t *testing.T, more func(b *bench, l Found) error) *bench {
+		t.Helper()
+		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+		b.take()
+		b.want(StateFunding)
+		b.i.pool = nil
+		l := Found{TxID: txLockR, Index: 1, Value: b.offer.Wants.Amount, Height: b.r.tip, Block: blockHash(b.r.tip), Raw: rawPublic}
+		if err := more(b, l); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	seen := func(f Found) Entry {
+		return Entry{Kind: EntryLockSeen, Lock: LockR, TxID: f.TxID, Index: f.Index, Value: f.Value, Height: f.Height, Block: f.Block, Raw: f.Raw}
+	}
+	intent := func(f Found) Entry { return Entry{Kind: EntryClaimIntent, Lock: LockR, TxID: f.TxID, Index: f.Index} }
+	for name, more := range map[string]func(b *bench, l Found) error{
+		"the secret shown, and node R holds no lock R": func(b *bench, _ Found) error {
+			return b.m.add(b.rec(), "", Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: txClaim})
+		},
+		"a claim signed that no node shows, and lock R unspent": func(b *bench, l Found) error {
+			b.r.outs[LockR] = []Found{l}
+			r := b.rec()
+			return errors.Join(b.m.add(r, "", seen(l), intent(l)),
+				b.m.add(r, rawClaim, Entry{Kind: EntryClaim, Lock: LockR, TxID: txClaim, Height: b.r.tip}))
+		},
+	} {
+		b := lost(t, more)
+		for range 2 {
+			if state, err := b.m.Step(context.Background(), b.id); state != StateAttention || err != nil || len(b.i.sent) != 0 || b.secrets() != 0 {
+				t.Fatalf("%s: state %q, %v; %d transactions sent to node I, the secret handed to %d calls", name, state, err, len(b.i.sent), b.secrets())
+			}
+		}
+	}
+
+	// A record whose intent names another output than the one noted last is
+	// refused on this path as on every other, with a claim signed and with none.
+	for _, signed := range []bool{false, true} {
+		b := lost(t, func(b *bench, l Found) error {
+			m := l
+			m.TxID = txFunding
+			b.r.outs[LockR] = []Found{l, m}
+			r := b.rec()
+			err := b.m.add(r, "", seen(l), intent(l))
+			if signed {
+				err = errors.Join(err, b.m.add(r, rawClaim, Entry{Kind: EntryClaim, Lock: LockR, TxID: txClaim, Height: b.r.tip}))
+			}
+			return errors.Join(err, b.m.add(r, "", seen(m)))
+		})
+		if state, err := b.m.Step(context.Background(), b.id); state != "" || !errors.Is(err, ErrRecord) || len(b.i.sent) != 0 {
+			t.Fatalf("a later note of another output, a claim signed: %v; state %q, %v; %d transactions sent to node I", signed, state, err, len(b.i.sent))
+		}
+		// Node I gives no answer: the record is refused all the same.
+		b.i.fail["tip"] = errScripted
+		if _, err := b.m.Step(context.Background(), b.id); !errors.Is(err, ErrRecord) || !errors.Is(err, errScripted) {
+			t.Fatalf("a later note of another output and node I silent, a claim signed: %v; %v", signed, err)
+		}
+	}
+}
+
+// A claim whose send answered an error counts as shown: the bytes may have
+// reached the node, and the responder may hold the secret. The claim then
+// leaves the node and the tip passes the margin of the first show; the next
+// pass sends the claim again, with no margin. A leg that answers ErrUnsent
+// says that nothing left, and that claim waits for the checks of the first show.
+func TestAClaimWhoseSendAnsweredAnErrorIsPressedWithNoMargin(t *testing.T) {
+	for _, what := range []string{"reply", "bytes"} {
+		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
+		b.locked()
+		lock := b.lockR(b.offer.Wants.Amount, b.r.depth)
+		b.r.lost["claim"] = what
+		if state, err := b.m.Step(context.Background(), b.id); state != StateClaiming || !errors.Is(err, errScripted) || !b.rec().public() {
+			t.Fatalf("the send lost its %s: state %q, %v; the record holds %v", what, state, err, b.kinds())
+		}
+		b.r.lost = map[string]string{}
+		b.r.evict(lock)
+		b.r.tip = b.terms.Responder.LockHeight - 3
+		b.restart()
+		b.want(StateClaiming)
+		if s := b.r.spends[outpoint(lock)]; s.Secret == nil || b.r.calls["signed:claim"] != 1 {
+			t.Fatalf("the send lost its %s: past the margin node R holds %v of lock R after %d claims signed", what, s, b.r.calls["signed:claim"])
+		}
+	}
+
+	// Nothing left: the record holds the claim and no secret as shown, and past
+	// the margin nothing is sent.
+	b, _ := stoppedAtClaim(t)
+	b.r.tip = b.terms.Responder.LockHeight - 3
+	if state, err := b.m.Step(context.Background(), b.id); b.rec().public() || len(b.r.sent) != 0 || b.secrets() != 1 {
+		t.Fatalf("a claim that did not leave: state %q, %v; the record holds %v, %d transactions sent to node R", state, err, b.kinds(), len(b.r.sent))
 	}
 }
 
