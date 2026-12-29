@@ -696,6 +696,31 @@ func TestAWaitingClaimIsRaisedOnceABlock(t *testing.T) {
 	}
 }
 
+// Where a raise is a child, each spends the one before it. A node that lost
+// its mempool takes the newest only after the claim and the raises before it:
+// all the record holds go again, in order, before the next raise.
+func TestTheInitiatorsRaisesGoAgainInOrder(t *testing.T) {
+	b, lockR := atClaim(t, soqForLitecoin)
+	b.r.stuck = true
+	b.want(StateClaimed)
+	for range 2 {
+		b.r.mine(1)
+		b.want(StateClaimed)
+	}
+	if len(b.r.raised) != 2 {
+		t.Fatalf("%d raises in two blocks", len(b.r.raised))
+	}
+	b.r.evict(lockR) // the node lost the claim and both raises
+	clear(b.r.held)
+	b.want(StateClaiming) // the recorded claim goes again
+	b.r.mine(1)
+	b.want(StateClaimed)
+	r := b.rec()
+	if len(b.r.raised) != 3 || b.r.raised[2] != r.Entries[len(r.Entries)-2].TxID || len(b.r.held) != 4 {
+		t.Fatalf("the raises named %v, and the node holds %d transactions of 4", b.r.raised, len(b.r.held))
+	}
+}
+
 // A write that fails means the step that was to follow does not run.
 func TestAWriteThatFailsStopsTheStep(t *testing.T) {
 	// failAt makes the directory read-only as a leg signs a transaction.

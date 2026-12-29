@@ -29,8 +29,8 @@ import (
 //	2. a refund of lock R goes only from lock R's height, for an output that is
 //	   unspent or whose refund waits, and none for a record that holds a signed
 //	   claim of lock I unless it closed lost, none on a pass that could not
-//	   read chain I for a record with the secret, and none on a pass where
-//	   lock I's spend shows the secret;
+//	   read chain I for a record with the secret, and none on a pass that
+//	   read lock I's spend and found the secret in it;
 //	3. a swap closed clean or complete sends nothing, and one closed lost or
 //	   refunded nothing but a refund of lock R;
 //	4. with the secret in the record and lock I unspent on a node that answers,
@@ -120,7 +120,7 @@ func (w *rwalk) cell(t *testing.T, shape string, rd rread) (bad []string) {
 	r := newScripted(w.pair[1], w.base.TipR.Height+fi[0]*spacing[w.pair[0]]/spacing[w.pair[1]])
 	switch rd.tipR {
 	case 1:
-		r.tip = terms.Responder.LockHeight - (fr[0] + fr[1]) + 1
+		r.tip = terms.Responder.LockHeight - 2*(fr[0]+fr[1]) + 1
 	case 2:
 		r.tip = terms.Responder.LockHeight + 1
 	}

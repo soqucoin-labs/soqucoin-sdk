@@ -317,9 +317,12 @@ func (m *InitiatorMachine) raise(ctx context.Context, r *Record, cr Contract, lo
 	if sR.Height > 0 || newest == nil || newest.Height >= tipR.Height {
 		return StateClaimed, nil
 	}
-	// Recorded, and perhaps never sent: its bytes go before a raise names it.
-	if err := m.R.Send(ctx, newest.Raw+r.Claims[newest.TxID]); err != nil {
-		return StateClaimed, err
+	// Recorded, and perhaps never sent: the claim and each raise after it go,
+	// in order, before a raise names the newest.
+	for _, e := range r.claimOf(LockR) {
+		if err := m.R.Send(ctx, e.Raw+r.Claims[e.TxID]); err != nil {
+			return StateClaimed, err
+		}
 	}
 	return StateClaimed, m.R.Raise(ctx, cr, lockR, newest.TxID, func(txid string, _ uint32, raw string) error {
 		if e := (Entry{Kind: EntryClaim, Lock: LockR, TxID: txid, Height: tipR.Height}); r.Terms.Responder.Chain == lockpair.Bitcoin {

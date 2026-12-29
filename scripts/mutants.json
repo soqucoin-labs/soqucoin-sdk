@@ -8431,8 +8431,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestARaiseRecordedAndNeverSentGoesBeforeTheNext",
-      "find": "if err := m.R.Send(ctx, newest.Raw+r.Claims[newest.TxID]); err != nil {",
-      "replace": "if err := error(nil); err != nil {",
+      "find": "if err := m.R.Send(ctx, e.Raw+r.Claims[e.TxID]); err != nil {",
+      "replace": "if err := error(nil); err != nil && e.TxID != \"\" {",
       "why": "A raise that was recorded and never sent names a transaction no node holds, and every later raise of the claim is refused."
     },
     {
@@ -9025,9 +9025,9 @@
       "file": "swap/responder.go",
       "package": "./swap",
       "test": "TestRow03And19TheResponderSendsNoCoin",
-      "find": "left < m.R.Depth+m.R.Inclusion {",
-      "replace": "left < m.R.Depth+m.R.Inclusion-1 {",
-      "why": "Row 19: with less than the depth and the inclusion before lock R's height the coin is locked for a swap no claim can complete."
+      "find": "left < want {",
+      "replace": "left < want-1 {",
+      "why": "Row 19: with less than twice the depth and the inclusion before lock R's height the coin is locked for a swap no claim can complete."
     },
     {
       "id": "swap-responder-funding-without-the-check-of-the-pair",
@@ -9223,8 +9223,8 @@
       "file": "swap/responder.go",
       "package": "./swap",
       "test": "TestTheRespondersClaimIsRaisedOnceABlock",
-      "find": "if err := m.I.Send(ctx, newest.Raw+r.Claims[newest.TxID]); err != nil {",
-      "replace": "if err := error(nil); err != nil {",
+      "find": "if err := m.I.Send(ctx, e.Raw+r.Claims[e.TxID]); err != nil {",
+      "replace": "if err := error(nil); err != nil && e.TxID != \"\" {",
       "why": "A raise recorded and never sent is named by the next, which the node refuses."
     },
     {
@@ -9298,6 +9298,51 @@
       "find": "return err == nil && slices.Contains(found, at)",
       "replace": "return err == nil && (len(found) > 0 || slices.Contains(found, at))",
       "why": "The same."
+    },
+    {
+      "id": "swap-responder-the-room-is-once-the-depth-and-the-inclusion",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestRow19TheLastBlockAResponderFundsAt",
+      "find": "2*(m.R.Depth+m.R.Inclusion); left < want {",
+      "replace": "m.R.Depth+m.R.Inclusion; left < want {",
+      "why": "A funding sent with once the depth and the inclusion left is at its depth too late for the initiator's first show, and both sides wait for their refunds."
+    },
+    {
+      "id": "swap-responder-accept-with-a-figure-below-its-floor",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTermsTheResponderRefuses",
+      "find": "if err := m.floors(t, tipI, tipR); err != nil {",
+      "replace": "if err := m.floors(t, tipI, tipR); err != nil && false {",
+      "why": "Terms are stored under a depth or an inclusion below the chain's floor, and the first pass refuses the record."
+    },
+    {
+      "id": "swap-responder-only-the-newest-raise-goes-again",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheRespondersRaisesGoAgainInOrder",
+      "find": "for _, e := range r.claimOf(LockI) {",
+      "replace": "for _, e := range r.claimOf(LockI)[len(r.claimOf(LockI))-1:] {",
+      "why": "Where a raise is a child, a node that lost its mempool refuses the newest without the ones before it, and no later raise of the claim goes."
+    },
+    {
+      "id": "swap-machine-only-the-newest-raise-goes-again",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorsRaisesGoAgainInOrder",
+      "find": "for _, e := range r.claimOf(LockR) {",
+      "replace": "for _, e := range r.claimOf(LockR)[len(r.claimOf(LockR))-1:] {",
+      "why": "The same."
+    },
+    {
+      "id": "swap-machine-a-claim-signed-again-goes-with-the-ones-before-it",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestARaiseRecordedAndNeverSentGoesBeforeTheNext",
+      "find": "out = []Entry{e}",
+      "replace": "out = append(out, e)",
+      "why": "On Bitcoin a raise is the claim signed again: a claim it took the place of is sent before it, and a node refuses that one."
     }
   ]
 }

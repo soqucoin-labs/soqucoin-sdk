@@ -31,9 +31,10 @@ type ResponderMachine struct {
 // swap. key is the private key of the chain that is not Soqucoin, 32 bytes,
 // whose hash the request carried. It refuses terms that are not the offer's
 // and the request's (CheckTerms), terms that name another key on Soqucoin than
-// the leg's, and a pair of lock heights that does not hold at the tips of the
-// party's own nodes. The store refuses a key that is not the terms', a hash it
-// has held, and a second swap of an offer that has one open (ErrHeld).
+// the leg's, a depth or an inclusion below lockpair's floor for its chain
+// (ErrSettings), and a pair of lock heights that does not hold at the tips of
+// the party's own nodes. The store refuses a key that is not the terms', a
+// hash it has held, and a second swap of an offer that has one open (ErrHeld).
 func (m *ResponderMachine) Accept(ctx context.Context, o Offer, req Request, t Terms, key []byte) (ID, error) {
 	if err := errors.Join(m.check(), CheckTerms(o, req, t)); err != nil {
 		return ID{}, err
@@ -53,6 +54,9 @@ func (m *ResponderMachine) Accept(ctx context.Context, o Offer, req Request, t T
 	}
 	if !bytes.Equal(held, named) {
 		return ID{}, refuse("the terms name a key on Soqucoin that is not the party's")
+	}
+	if err := m.floors(t, tipI, tipR); err != nil {
+		return ID{}, err
 	}
 	if _, err := m.holds(t, tipI, tipR); err != nil {
 		return ID{}, err
@@ -92,15 +96,28 @@ func (m *ResponderMachine) own(id ID) (*Record, error) {
 	return r, err
 }
 
+// floors holds the party's depths and inclusions to lockpair's floors for the
+// chains of the terms: a machine with a figure below one runs no swap.
+func (m *ResponderMachine) floors(t Terms, tipI, tipR Tip) error {
+	at := m.now()
+	li, lr := m.pair(t.Initiator, t.Responder, tipI, tipR, at)
+	if err := lockpair.Room(li, lr, at); errors.Is(err, lockpair.ErrPair) {
+		return fmt.Errorf("%w: %v", ErrSettings, err)
+	}
+	return nil
+}
+
 // holds passes a pair of lock heights the party may send its coin under, at
-// the tips of a pass: lockpair.Check, and the depth and the inclusion left
-// before lock R's height, without which no initiator's claim can land before
-// the refund. It returns lock I as read, for the leg that funds.
+// the tips of a pass: lockpair.Check, and twice the depth and the inclusion
+// left before lock R's height, the second term of lockpair.Room. The funding
+// gets into a block and gains its depth, and the initiator's first show asks
+// the depth and the inclusion again: with less left no claim of it lands
+// before the refund. It returns lock I as read, for the leg that funds.
 func (m *ResponderMachine) holds(t Terms, tipI, tipR Tip) (lockpair.Lock, error) {
 	at := m.now()
 	li, lr := m.pair(t.Initiator, t.Responder, tipI, tipR, at)
-	if left := t.Responder.LockHeight - tipR.Height; left < m.R.Depth+m.R.Inclusion {
-		return li, fmt.Errorf("%w: %d blocks before lock R's height, want %d or more", lockpair.ErrPair, left, m.R.Depth+m.R.Inclusion)
+	if left, want := t.Responder.LockHeight-tipR.Height, 2*(m.R.Depth+m.R.Inclusion); left < want {
+		return li, fmt.Errorf("%w: %d blocks before lock R's height, want %d or more", lockpair.ErrPair, left, want)
 	}
 	return li, lockpair.Check(li, lr, at)
 }
@@ -121,11 +138,8 @@ func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 	if closed != nil && (closed.Outcome == OutcomeClean || closed.Outcome == OutcomeComplete) {
 		return State("closed-" + closed.Outcome), nil
 	}
-	// The depths and inclusions are held to lockpair's floors for the record's chains.
-	at := m.now()
-	li, lr := m.pair(r.Terms.Initiator, r.Terms.Responder, r.TipI, r.TipR, at)
-	if err := lockpair.Room(li, lr, at); errors.Is(err, lockpair.ErrPair) {
-		return "", fmt.Errorf("%w: %v", ErrSettings, err)
+	if err := m.floors(r.Terms, r.TipI, r.TipR); err != nil {
+		return "", err
 	}
 	ci, cr := Contract{Terms: r.Terms, Lock: LockI, Key: r.Key}, Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
 	funded := r.last(LockR, EntryFunded)
@@ -160,7 +174,8 @@ func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 		}
 	}
 	// A record put back as it stood before the secret was read holds none: the
-	// party's own claim of lock I shows it again.
+	// party's own claim of lock I shows it again. A node of chain I that does
+	// not answer holds nothing here: the refund of lock R rests on node R alone.
 	if n := r.last(LockI, EntryLockSeen); r.Secret == nil && funded != nil && closed == nil && n != nil {
 		if s, _, err := m.I.spend(ctx, ci, n.found()); err == nil && s.Secret != nil {
 			if err := m.learn(r, LockI, s); err != nil {
@@ -398,9 +413,12 @@ func (m *ResponderMachine) raise(ctx context.Context, r *Record, ci Contract, lo
 	if sI.Height > 0 || newest == nil || newest.Height >= tipI.Height {
 		return StateClaimed, nil
 	}
-	// Recorded, and perhaps never sent: its bytes go before a raise names it.
-	if err := m.I.Send(ctx, newest.Raw+r.Claims[newest.TxID]); err != nil {
-		return StateClaimed, err
+	// Recorded, and perhaps never sent: the claim and each raise after it go,
+	// in order, before a raise names the newest.
+	for _, e := range r.claimOf(LockI) {
+		if err := m.I.Send(ctx, e.Raw+r.Claims[e.TxID]); err != nil {
+			return StateClaimed, err
+		}
 	}
 	return StateClaimed, m.I.Raise(ctx, ci, lockI, newest.TxID, func(txid string, _ uint32, raw string) error {
 		if e := (Entry{Kind: EntryClaim, Lock: LockI, TxID: txid, Height: tipI.Height}); r.Terms.Initiator.Chain == lockpair.Bitcoin {

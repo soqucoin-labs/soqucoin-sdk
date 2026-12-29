@@ -237,6 +237,21 @@ func (r *Record) last(lock Which, kinds ...string) *Entry {
 	return nil
 }
 
+// claimOf returns the newest claim the record holds of a lock and the raises
+// after it, in order. Where a raise is a child it spends the one before, and
+// a node takes none whose parent it does not hold.
+func (r *Record) claimOf(lock Which) []Entry {
+	var out []Entry
+	for _, e := range r.Entries {
+		if e.Lock == lock && e.Kind == EntryClaim {
+			out = []Entry{e}
+		} else if e.Lock == lock && e.Kind == EntryRaise {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // refundOf returns the newest refund the record holds of an output, or nil.
 func (r *Record) refundOf(at Found) *Entry {
 	for i := len(r.Entries) - 1; i >= 0; i-- {

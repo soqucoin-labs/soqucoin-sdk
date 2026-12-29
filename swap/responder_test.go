@@ -229,9 +229,9 @@ var refusals = []struct {
 		b.lockI(b.terms.Initiator.Amount, 30)
 		b.r.fail["find"] = errScripted
 	}},
-	{"row 19: one block less than the depth and the inclusion before lock R's height", true, func(b *rbench) {
+	{"row 19: one block less than twice the depth and the inclusion before lock R's height", true, func(b *rbench) {
 		b.lockI(b.terms.Initiator.Amount, 30)
-		b.r.tip = b.terms.Responder.LockHeight - (12 + 6) + 1
+		b.r.tip = b.terms.Responder.LockHeight - 2*(12+6) + 1
 	}},
 	{"row 19: both lock heights are behind the tips", true, func(b *rbench) {
 		b.lockI(b.terms.Initiator.Amount, 30)
@@ -300,7 +300,7 @@ func TestRow03And19TheResponderSendsNoCoin(t *testing.T) {
 		b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
 		b.accept()
 		lock := b.lockI(b.terms.Initiator.Amount, 30)
-		b.r.tip = b.terms.Responder.LockHeight - (12 + 6) // the last block the pair holds at
+		b.r.tip = b.terms.Responder.LockHeight - 2*(12+6) // the last block the pair holds at
 		b.want(StateFunding)
 		b.want(StateFunding)
 		r := b.rec()

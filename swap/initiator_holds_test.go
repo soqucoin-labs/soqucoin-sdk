@@ -200,7 +200,10 @@ func TestARaiseRecordedAndNeverSentGoesBeforeTheNext(t *testing.T) {
 			b.want(StateClaimed) // the block the raise was signed in
 			b.r.mine(1)
 			b.want(StateClaimed)
-			if recorded := raise.Raw + r.Claims[raise.TxID]; len(b.r.sent) != 2 || b.r.sent[1] != recorded || len(b.r.raised) != 2 || b.r.raised[1] != raise.TxID {
+			// The claim goes before the first raise. Before the second go the claim and the
+			// child that spends it, and on Bitcoin the claim signed again alone.
+			sends := map[lockpair.Chain]int{lockpair.Litecoin: 3, lockpair.Bitcoin: 2}[chain]
+			if recorded := raise.Raw + r.Claims[raise.TxID]; len(b.r.sent) != sends || b.r.sent[sends-1] != recorded || len(b.r.raised) != 2 || b.r.raised[1] != raise.TxID {
 				t.Fatalf("chain R was sent %d recorded transactions and asked to raise %v, want the recorded raise sent and then named", len(b.r.sent), b.r.raised)
 			}
 		})

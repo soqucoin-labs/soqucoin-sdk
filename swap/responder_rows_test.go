@@ -152,9 +152,11 @@ func TestTermsTheResponderRefuses(t *testing.T) {
 		{"row 19: both lock heights behind the tips", func(b *rbench, t *Terms, _ *[]byte) {
 			b.i.tip, b.r.tip = t.Initiator.LockHeight+1, t.Responder.LockHeight+1
 		}, lockpair.ErrPair},
-		{"row 19: one block less than the depth and the inclusion before lock R's height", func(b *rbench, t *Terms, _ *[]byte) {
-			b.r.tip = t.Responder.LockHeight - (12 + 6) + 1
+		{"row 19: one block less than twice the depth and the inclusion before lock R's height", func(b *rbench, t *Terms, _ *[]byte) {
+			b.r.tip = t.Responder.LockHeight - 2*(12+6) + 1
 		}, lockpair.ErrPair},
+		{"a depth below the floor of lock R's chain", func(b *rbench, _ *Terms, _ *[]byte) { b.m.R.Depth = 11 }, ErrSettings},
+		{"an inclusion below the floor of lock I's chain", func(b *rbench, _ *Terms, _ *[]byte) { b.m.I.Inclusion = 9 }, ErrSettings},
 		{"a pair that does not hold at the tips", func(b *rbench, _ *Terms, _ *[]byte) { b.i.tip += 400 }, lockpair.ErrPair},
 		{"the node of chain I gives no tip", func(b *rbench, _ *Terms, _ *[]byte) { b.i.fail["tip"] = errScripted }, errScripted},
 		{"the node of chain R gives no tip", func(b *rbench, _ *Terms, _ *[]byte) { b.r.fail["tip"] = errScripted }, errScripted},
@@ -271,6 +273,49 @@ func TestRow07BothMachines(t *testing.T) {
 					t.Fatalf("the secret was handed to %d calls on chain I and %d on chain R", b.i.calls["secret"], b.r.calls["secret"])
 				}
 			})
+		}
+	}
+}
+
+// Row 19 at its boundary, with both machines. A funding sent at the last block
+// the responder sends its coin at, which then takes its whole inclusion to get
+// into a block, is still at its depth in time for the initiator's first show.
+// One block later the responder sends nothing and the swap closes clean.
+func TestRow19TheLastBlockAResponderFundsAt(t *testing.T) {
+	for _, chains := range [][2]lockpair.Chain{soqForLitecoin, {lockpair.Litecoin, lockpair.Soqucoin}} {
+		depth, incl := figures[chains[1]][0], figures[chains[1]][1]
+		locked := func(past int64) *rbench {
+			b := newResponder(t, chains[0], chains[1])
+			b.accept()
+			b.ini.want(StateFunding)
+			b.i.mine(b.i.depth)
+			b.ini.want(StateLocked)
+			b.r.tip = b.terms.Responder.LockHeight - 2*(depth+incl) + past
+			return b
+		}
+
+		b := locked(0)
+		b.want(StateFunding)
+		waiting := b.r.pool
+		b.r.pool = nil
+		b.r.mine(incl - 1)
+		b.r.pool = waiting
+		b.r.mine(depth)
+		b.want(StateLocked)
+		b.ini.want(StateClaiming) // the first show
+		if b.r.calls["secret"] != 1 || !slices.Equal(b.r.events, []string{"fund", "claim"}) {
+			t.Fatalf("%s for %s: the initiator did not claim the funding: chain R was sent %v", chains[0], chains[1], b.r.events)
+		}
+		b.want(StateClaiming) // the secret is read, and lock I claimed on the same pass
+		if b.i.spends[outpoint(b.i.outs[LockI][0])].Secret == nil {
+			t.Fatalf("%s for %s: lock I is not claimed", chains[0], chains[1])
+		}
+
+		b = locked(1)
+		b.want(ClosedClean)
+		b.ini.want(StateLocked)
+		if b.fundings() != 0 || len(b.r.events) != 0 || b.r.calls["secret"] != 0 {
+			t.Fatalf("%s for %s, one block later: %d fundings, chain R was sent %v", chains[0], chains[1], b.fundings(), b.r.events)
 		}
 	}
 }

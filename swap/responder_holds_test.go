@@ -182,6 +182,132 @@ func TestARespondersRecordPutBackReadsTheSecretFromLockI(t *testing.T) {
 	if len(b.r.events) != 1 || b.r.calls["signed:refund"] != 0 {
 		t.Fatalf("chain R was sent %v", b.r.events)
 	}
+
+	t.Run("both locks show the secret on one pass", func(t *testing.T) {
+		b, _, _ := atTheClaim(t, soqForLitecoin)
+		b.cut(3)
+		b.r.tip = b.terms.Responder.LockHeight + 1
+		b.want(StateClaimed)
+		r := b.rec()
+		if seen := r.Entries[len(r.Entries)-1]; r.Secret == nil || seen.Kind != EntrySecretSeen || seen.Lock != LockR || seen.TxID != txClaim {
+			t.Fatalf("the record holds %v, want the secret seen on lock R, which is read first", b.kinds())
+		}
+		// The claim that waits is the party's own: none is signed beside it, and no refund.
+		if b.i.calls["secret"] != 1 || len(b.i.sent) != 0 || len(b.r.events) != 1 {
+			t.Fatalf("the secret went to %d calls; chain I was sent %d recorded transactions and chain R %v", b.i.calls["secret"], len(b.i.sent), b.r.events)
+		}
+	})
+}
+
+// Where a raise is a child, each spends the one before it. A node that lost
+// its mempool takes the newest only after the claim and the raises before it:
+// all the record holds go again, in order, before the next raise.
+func TestTheRespondersRaisesGoAgainInOrder(t *testing.T) {
+	b, lockI, _ := atTheClaim(t, [2]lockpair.Chain{lockpair.Litecoin, lockpair.Soqucoin})
+	b.i.stuck = true
+	b.want(StateClaimed)
+	for range 2 {
+		b.i.mine(1)
+		b.want(StateClaimed)
+	}
+	if len(b.i.raised) != 2 {
+		t.Fatalf("%d raises in two blocks", len(b.i.raised))
+	}
+	b.i.evict(lockI) // the node lost the claim and both raises
+	clear(b.i.held)
+	b.want(StateClaiming) // the recorded claim goes again
+	b.i.mine(1)
+	b.want(StateClaimed)
+	r := b.rec()
+	if len(b.i.raised) != 3 || b.i.raised[2] != r.Entries[len(r.Entries)-2].TxID || len(b.i.held) != 4 {
+		t.Fatalf("the raises named %v, and the node holds %d transactions of 4", b.i.raised, len(b.i.held))
+	}
+}
+
+// Two passes over one swap that overlap, as two processes on one directory
+// make them: the second runs whole at the moment the first is about to sign.
+// The store refuses the first's note, and one transaction of the kind reaches
+// a node.
+func TestTwoPassesThatOverlapSendOneOfEach(t *testing.T) {
+	for what, at := range map[string]func(b *rbench) *scripted{
+		"fund": func(b *rbench) *scripted { b.accept(); b.lockI(b.terms.Initiator.Amount, 30); return b.r },
+		"claim-public": func(b *rbench) *scripted {
+			_, lockR := b.locked()
+			b.spend(b.r, lockR, txClaim, 0, true)
+			return b.i
+		},
+		"refund": func(b *rbench) *scripted { b.locked(); b.r.tip = b.terms.Responder.LockHeight; return b.r },
+	} {
+		t.Run(what, func(t *testing.T) {
+			b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+			l := at(b)
+			first, sent, second := b.m, len(l.events), false
+			l.before = func(method string) {
+				if method == what && !second {
+					second = true
+					b.restart()
+					b.step()
+				}
+			}
+			if _, err := first.Step(context.Background(), b.id); !errors.Is(err, ErrMoved) {
+				t.Fatalf("the pass that was passed: %v, want ErrMoved", err)
+			}
+			if got := l.events[sent:]; l.calls["signed:"+what] != 2 || !slices.Equal(got, []string{what}) {
+				t.Fatalf("%d were signed and the node was sent %v, want two signed and one sent", l.calls["signed:"+what], got)
+			}
+		})
+	}
+}
+
+// blind is a leg whose search finds no output of a lock.
+type blind struct{ Leg }
+
+func (blind) Find(context.Context, Contract, int64) ([]Found, error) { return nil, ErrNoLock }
+
+// A leg that answers ErrNoLock for a lock that stands costs time and no coin:
+// no second funding is signed, no refund goes beside the initiator's claim,
+// and the next pass that finds the lock takes the swap up where it stood.
+func TestALegThatFindsNoLockThatStands(t *testing.T) {
+	t.Run("lock R", func(t *testing.T) {
+		b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+		lockI, lockR := b.locked()
+		seeing := b.m.R.Leg
+		b.m.R.Leg = blind{seeing}
+		b.spend(b.r, lockR, txClaim, 0, true) // the initiator's claim, which the pass does not read
+		b.r.tip = b.terms.Responder.LockHeight
+		for range 3 {
+			b.want(StateFunding)
+			b.r.mine(1)
+		}
+		if b.r.calls["signed:fund"] != 1 || !slices.Equal(b.r.events, []string{"fund"}) || b.rec().Secret != nil {
+			t.Fatalf("%d fundings signed, chain R was sent %v", b.r.calls["signed:fund"], b.r.events)
+		}
+		b.m.R.Leg = seeing
+		b.want(StateClaiming)
+		if b.i.spends[outpoint(lockI)].Secret == nil {
+			t.Fatal("lock I is not claimed on the pass that finds lock R again")
+		}
+	})
+
+	t.Run("lock I", func(t *testing.T) {
+		b := newResponder(t, lockpair.Soqucoin, lockpair.Litecoin)
+		lockI, lockR := b.locked()
+		seeing := b.m.I.Leg
+		b.m.I.Leg = blind{seeing}
+		b.spend(b.r, lockR, txClaim, 0, true)
+		b.r.tip = b.terms.Responder.LockHeight
+		for range 3 {
+			b.want(StateClaiming)
+		}
+		if b.i.calls["secret"] != 0 || !slices.Equal(b.r.events, []string{"fund"}) {
+			t.Fatalf("the secret went to %d calls, chain R was sent %v", b.i.calls["secret"], b.r.events)
+		}
+		b.m.I.Leg = seeing
+		b.want(StateClaiming)
+		if b.i.spends[outpoint(lockI)].Secret == nil || len(b.r.events) != 1 {
+			t.Fatalf("lock I is not claimed, or chain R was sent %v", b.r.events)
+		}
+	})
 }
 
 // An output of lock R that the record holds no funding of is the operator's,

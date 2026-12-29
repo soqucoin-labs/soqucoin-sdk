@@ -95,6 +95,9 @@ type scripted struct {
 	refused int
 	// pairs is lock I as each call of Fund was handed it, nil from an initiator.
 	pairs []*lockpair.Lock
+	// parents names, for the bytes of each raise that is a child, the
+	// transaction it spends: a node takes no child whose parent it does not hold.
+	parents map[string]string
 }
 
 // refuse returns the answer a case set for a call.
@@ -165,7 +168,7 @@ func (c counting) Spend(ctx context.Context, k Contract, at Found) (Spent, error
 func newScripted(chain lockpair.Chain, tip int64) *scripted {
 	return &scripted{chain: chain, tip: tip, depth: figures[chain][0], outs: map[Which][]Found{}, spends: map[string]Spent{},
 		fail: map[string]error{}, stop: map[string]bool{}, lost: map[string]string{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{},
-		refunds: map[string]string{}}
+		refunds: map[string]string{}, parents: map[string]string{}}
 }
 
 func outpoint(f Found) string { return fmt.Sprintf("%s:%d", f.TxID, f.Index) }
@@ -309,6 +312,9 @@ func (l *scripted) Send(_ context.Context, raw string) error {
 	if err := l.refuse("send"); err != nil {
 		return err
 	}
+	if parent, child := l.parents[raw]; child && !l.held[parent] {
+		return errNotWaiting
+	}
 	l.sent = append(l.sent, raw)
 	if effect := l.effects[raw]; effect != nil {
 		effect()
@@ -350,7 +356,13 @@ func (l *scripted) Raise(_ context.Context, _ Contract, at Found, waiting string
 	if l.chain == lockpair.Bitcoin {
 		extra = was.Secret[:]
 	}
-	return l.sign("raise", 0, extra, note, func(txid, _ string) {
+	noted := func(txid string, index uint32, raw string) error {
+		if l.chain != lockpair.Bitcoin {
+			l.parents[raw] = waiting
+		}
+		return note(txid, index, raw)
+	}
+	return l.sign("raise", 0, extra, noted, func(txid, _ string) {
 		if l.chain == lockpair.Bitcoin {
 			was.TxID = txid
 			l.spends[outpoint(at)] = was
