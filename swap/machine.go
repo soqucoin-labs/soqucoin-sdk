@@ -237,15 +237,26 @@ func (r *Record) last(lock Which, kinds ...string) *Entry {
 	return nil
 }
 
-// claimOf returns the newest claim the record holds of a lock and the raises
-// after it, in order. Where a raise is a child it spends the one before, and
-// a node takes none whose parent it does not hold.
-func (r *Record) claimOf(lock Which) []Entry {
+// claimOf returns what a node is to hold before a raise: the claim of a lock
+// that the record holds under an identifier, with the raises recorded after
+// it, in order. On Litecoin and Dogecoin each raise spends the one before, and
+// a node takes none whose parent it does not hold. On Soqucoin each raise
+// spends the claim and takes the place of the raise before, so the newest
+// alone follows the claim. On Bitcoin a raise is a claim.
+func (r *Record) claimOf(lock Which, txid string) []Entry {
+	chain := r.Terms.Initiator.Chain
+	if lock == LockR {
+		chain = r.Terms.Responder.Chain
+	}
 	var out []Entry
 	for _, e := range r.Entries {
-		if e.Lock == lock && e.Kind == EntryClaim {
+		switch {
+		case e.Lock != lock:
+		case e.Kind == EntryClaim && e.TxID == txid:
 			out = []Entry{e}
-		} else if e.Lock == lock && e.Kind == EntryRaise {
+		case e.Kind == EntryRaise && len(out) > 1 && chain == lockpair.Soqucoin:
+			out[1] = e
+		case e.Kind == EntryRaise && out != nil:
 			out = append(out, e)
 		}
 	}

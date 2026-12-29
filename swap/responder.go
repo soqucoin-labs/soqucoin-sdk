@@ -122,10 +122,11 @@ func (m *ResponderMachine) holds(t Terms, tipI, tipR Tip) (lockpair.Lock, error)
 	return li, lockpair.Check(li, lr, at)
 }
 
-// Step makes one pass over a swap. It reads the record and both chains, takes
-// at most one step, writes the record before that step, and returns the state.
-// An error means the pass ended early: nothing is inferred from it, and the
-// next pass reads everything again (after ErrMoved too).
+// Step makes one pass over a swap. It reads the record and the chains, signs
+// at most one transaction, writes the record before that transaction is sent,
+// and returns the state. Bytes the record holds may go to a node again on the
+// pass. An error means the pass ended early: nothing is inferred from it, and
+// the next pass reads everything again (after ErrMoved too).
 func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 	r, err := m.own(id)
 	if err != nil {
@@ -143,6 +144,15 @@ func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 	}
 	ci, cr := Contract{Terms: r.Terms, Lock: LockI, Key: r.Key}, Contract{Terms: r.Terms, Lock: LockR, Key: r.Key}
 	funded := r.last(LockR, EntryFunded)
+	// With the secret the party takes lock I before it asks node R anything: a
+	// node R that gives no answer holds no claim back. A pass that could not
+	// read chain I sends no refund: its claim may confirm.
+	known := r.Secret != nil && funded != nil && closed == nil
+	if known {
+		if state, err := m.take(ctx, r, ci); state != "" || err != nil {
+			return state, err
+		}
+	}
 	// Chain R. The party's own lock is found by its script, and every output of
 	// it is read: a spend that shows the secret is the initiator's claim, since
 	// a refund needs the party's own key. lockR is the first output no spend
@@ -183,9 +193,8 @@ func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 			}
 		}
 	}
-	// With the secret the party takes lock I first, whatever node R answered.
-	// A pass that could not read chain I sends no refund: its claim may confirm.
-	if r.Secret != nil && funded != nil && closed == nil {
+	// A secret read on this pass takes lock I at once, whatever node R answered.
+	if !known && r.Secret != nil && funded != nil && closed == nil {
 		if state, err := m.take(ctx, r, ci); state != "" || err != nil {
 			return state, errors.Join(err, errR)
 		}
@@ -306,7 +315,7 @@ func (m *ResponderMachine) fund(ctx context.Context, r *Record, ci, cr Contract,
 	// its leg's audit with the depth and the inclusion left before its height.
 	// A refusal sends nothing.
 	theirs, err := m.I.Find(ctx, ci, r.TipI.Height-m.I.Depth)
-	if errors.Is(err, ErrNoLock) {
+	if errors.Is(err, ErrNoLock) || (err == nil && len(theirs) == 0) {
 		return state, nil
 	} else if err != nil {
 		return "", err
@@ -365,6 +374,9 @@ func (m *ResponderMachine) take(ctx context.Context, r *Record, ci Contract) (St
 	// No output of lock I and no claim signed: nothing of chain I can land.
 	lockI := pinned(r)
 	found, err := m.I.Find(ctx, ci, r.TipI.Height-m.I.Depth)
+	if err == nil && len(found) == 0 {
+		err = ErrNoLock // a search that answers no output and no error
+	}
 	if errors.Is(err, ErrNoLock) && r.last(LockI, EntryClaim) == nil {
 		return "", nil
 	} else if lockI == nil && err != nil {
@@ -407,20 +419,21 @@ func (m *ResponderMachine) take(ctx context.Context, r *Record, ci Contract) (St
 }
 
 // raise raises the fee of the party's claim of lock I that waits, once a block
-// of chain I. On Bitcoin a raise is a new claim.
+// of chain I: the claim the node holds, which is not always the newest the
+// record holds. On Bitcoin a raise is a new claim.
 func (m *ResponderMachine) raise(ctx context.Context, r *Record, ci Contract, lockI Found, tipI Tip, sI Spent) (State, error) {
-	newest := r.last(LockI, EntryClaim, EntryRaise)
-	if sI.Height > 0 || newest == nil || newest.Height >= tipI.Height {
+	newest, held := r.last(LockI, EntryClaim, EntryRaise), r.claimOf(LockI, sI.TxID)
+	if sI.Height > 0 || len(held) == 0 || newest.Height >= tipI.Height {
 		return StateClaimed, nil
 	}
-	// Recorded, and perhaps never sent: the claim and each raise after it go,
-	// in order, before a raise names the newest.
-	for _, e := range r.claimOf(LockI) {
+	// Recorded, and perhaps never sent: the claim the node holds and its raises
+	// go, in order, before a raise names the last of them.
+	for _, e := range held {
 		if err := m.I.Send(ctx, e.Raw+r.Claims[e.TxID]); err != nil {
 			return StateClaimed, err
 		}
 	}
-	return StateClaimed, m.I.Raise(ctx, ci, lockI, newest.TxID, func(txid string, _ uint32, raw string) error {
+	return StateClaimed, m.I.Raise(ctx, ci, lockI, held[len(held)-1].TxID, func(txid string, _ uint32, raw string) error {
 		if e := (Entry{Kind: EntryClaim, Lock: LockI, TxID: txid, Height: tipI.Height}); r.Terms.Initiator.Chain == lockpair.Bitcoin {
 			return m.add(r, raw, e)
 		}

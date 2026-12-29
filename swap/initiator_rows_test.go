@@ -696,28 +696,33 @@ func TestAWaitingClaimIsRaisedOnceABlock(t *testing.T) {
 	}
 }
 
-// Where a raise is a child, each spends the one before it. A node that lost
-// its mempool takes the newest only after the claim and the raises before it:
-// all the record holds go again, in order, before the next raise.
+// A node that lost its mempool gets the claim and its raises again before the
+// next raise: on Litecoin all of them, in order, and on Soqucoin the claim and
+// the newest, which took the place of the ones before.
 func TestTheInitiatorsRaisesGoAgainInOrder(t *testing.T) {
-	b, lockR := atClaim(t, soqForLitecoin)
-	b.r.stuck = true
-	b.want(StateClaimed)
-	for range 2 {
-		b.r.mine(1)
-		b.want(StateClaimed)
-	}
-	if len(b.r.raised) != 2 {
-		t.Fatalf("%d raises in two blocks", len(b.r.raised))
-	}
-	b.r.evict(lockR) // the node lost the claim and both raises
-	clear(b.r.held)
-	b.want(StateClaiming) // the recorded claim goes again
-	b.r.mine(1)
-	b.want(StateClaimed)
-	r := b.rec()
-	if len(b.r.raised) != 3 || b.r.raised[2] != r.Entries[len(r.Entries)-2].TxID || len(b.r.held) != 4 {
-		t.Fatalf("the raises named %v, and the node holds %d transactions of 4", b.r.raised, len(b.r.held))
+	for chain, holds := range map[lockpair.Chain]int{lockpair.Litecoin: 5, lockpair.Soqucoin: 2} {
+		t.Run(string(chain), func(t *testing.T) {
+			other := map[lockpair.Chain]lockpair.Chain{lockpair.Litecoin: lockpair.Soqucoin, lockpair.Soqucoin: lockpair.Litecoin}[chain]
+			b, lockR := atClaim(t, [2]lockpair.Chain{other, chain})
+			b.r.stuck = true
+			b.want(StateClaimed)
+			for range 3 {
+				b.r.mine(1)
+				b.want(StateClaimed)
+			}
+			if len(b.r.raised) != 3 {
+				t.Fatalf("%d raises in three blocks", len(b.r.raised))
+			}
+			b.r.evict(lockR) // the node lost the claim and its raises
+			clear(b.r.held)
+			b.want(StateClaiming) // the recorded claim goes again
+			b.r.mine(1)
+			b.want(StateClaimed)
+			r := b.rec()
+			if len(b.r.raised) != 4 || b.r.raised[3] != r.Entries[len(r.Entries)-2].TxID || len(b.r.held) != holds {
+				t.Fatalf("the raises named %v, and the node holds %d transactions of %d", b.r.raised, len(b.r.held), holds)
+			}
+		})
 	}
 }
 

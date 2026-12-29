@@ -8224,8 +8224,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAWaitingClaimIsRaisedOnceABlock",
-      "find": "|| newest == nil || newest.Height >= tipR.Height {",
-      "replace": "|| newest == nil {",
+      "find": "|| len(held) == 0 || newest.Height >= tipR.Height {",
+      "replace": "|| len(held) == 0 || newest == nil {",
       "why": "A raise a pass spends the claim's value on fees before a block could have taken it."
     },
     {
@@ -9106,9 +9106,45 @@
       "file": "swap/responder.go",
       "package": "./swap",
       "test": "TestTheResponderClaimsLockIWhateverNodeRAnswers",
-      "find": "if state, err := m.take(ctx, r, ci); state != \"\" || err != nil {",
-      "replace": "if state, err := m.take(ctx, r, ci); state != \"\" && err == nil {",
+      "find": "if !known && r.Secret != nil && funded != nil && closed == nil {\n\t\tif state, err := m.take(ctx, r, ci); state != \"\" || err != nil {",
+      "replace": "if !known && r.Secret != nil && funded != nil && closed == nil {\n\t\tif state, err := m.take(ctx, r, ci); state != \"\" && err == nil {",
       "why": "A responder with the secret takes lock R back while its claim of lock I may confirm on a chain it did not read."
+    },
+    {
+      "id": "swap-responder-a-refund-for-a-record-with-the-secret-while-chain-i-is-not-read",
+      "file": "swap/responder.go",
+      "test": "TestTheWalkOfTheRespondersMachine",
+      "find": "if known {\n\t\tif state, err := m.take(ctx, r, ci); state != \"\" || err != nil {",
+      "replace": "if known {\n\t\tif state, err := m.take(ctx, r, ci); state != \"\" && err == nil {",
+      "why": "The same for a record that held the secret before the pass: its claim of lock I may confirm on the chain the pass could not read.",
+      "package": "./swap"
+    },
+    {
+      "id": "swap-responder-node-r-is-asked-before-lock-i-is-taken",
+      "file": "swap/responder.go",
+      "test": "TestANodeRThatAnswersNothingHoldsNoClaimBack",
+      "find": "known := r.Secret != nil && funded != nil && closed == nil",
+      "replace": "known := false",
+      "why": "A node R that answers nothing until the time of a pass is over leaves none for the claim of lock I, pass after pass, until lock I can be taken back.",
+      "package": "./swap"
+    },
+    {
+      "id": "swap-responder-a-search-that-answers-no-output-before-a-funding",
+      "file": "swap/responder.go",
+      "test": "TestASearchThatAnswersNoOutputIsNoLock",
+      "find": "if errors.Is(err, ErrNoLock) || (err == nil && len(theirs) == 0) {",
+      "replace": "if errors.Is(err, ErrNoLock) {",
+      "why": "A search of chain I that answers no output and no error stops the process where it reads the first output.",
+      "package": "./swap"
+    },
+    {
+      "id": "swap-responder-a-search-that-answers-no-output-before-a-claim",
+      "file": "swap/responder.go",
+      "test": "TestASearchThatAnswersNoOutputIsNoLock",
+      "find": "if err == nil && len(found) == 0 {",
+      "replace": "if err == nil && len(found) == 0 && lockI != nil {",
+      "why": "The same, with the secret in the record and no intent.",
+      "package": "./swap"
     },
     {
       "id": "swap-responder-a-refund-beside-a-signed-claim-of-lock-i",
@@ -9214,8 +9250,8 @@
       "file": "swap/responder.go",
       "package": "./swap",
       "test": "TestTheRespondersClaimIsRaisedOnceABlock",
-      "find": "if sI.Height > 0 || newest == nil || newest.Height >= tipI.Height {",
-      "replace": "if sI.Height > 0 || newest == nil {",
+      "find": "if sI.Height > 0 || len(held) == 0 || newest.Height >= tipI.Height {",
+      "replace": "if sI.Height > 0 || len(held) == 0 || newest == nil {",
       "why": "A raise a pass pays a fee each time; it goes once a block."
     },
     {
@@ -9322,27 +9358,63 @@
       "file": "swap/responder.go",
       "package": "./swap",
       "test": "TestTheRespondersRaisesGoAgainInOrder",
-      "find": "for _, e := range r.claimOf(LockI) {",
-      "replace": "for _, e := range r.claimOf(LockI)[len(r.claimOf(LockI))-1:] {",
+      "find": "for _, e := range held {",
+      "replace": "for _, e := range held[len(held)-1:] {",
       "why": "Where a raise is a child, a node that lost its mempool refuses the newest without the ones before it, and no later raise of the claim goes."
+    },
+    {
+      "id": "swap-responder-a-raise-names-the-claim-and-not-its-newest-child",
+      "file": "swap/responder.go",
+      "test": "TestTheRespondersRaisesGoAgainInOrder",
+      "find": "lockI, held[len(held)-1].TxID, func",
+      "replace": "lockI, held[0].TxID, func",
+      "why": "A raise names the newest transaction of the claim: a child of the claim beside a child it already has is refused, and the fee stays where it was.",
+      "package": "./swap"
     },
     {
       "id": "swap-machine-only-the-newest-raise-goes-again",
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestTheInitiatorsRaisesGoAgainInOrder",
-      "find": "for _, e := range r.claimOf(LockR) {",
-      "replace": "for _, e := range r.claimOf(LockR)[len(r.claimOf(LockR))-1:] {",
+      "find": "for _, e := range held {",
+      "replace": "for _, e := range held[len(held)-1:] {",
       "why": "The same."
     },
     {
-      "id": "swap-machine-a-claim-signed-again-goes-with-the-ones-before-it",
+      "id": "swap-machine-a-raise-names-the-claim-and-not-its-newest-child",
+      "file": "swap/initiator.go",
+      "test": "TestTheInitiatorsRaisesGoAgainInOrder",
+      "find": "lockR, held[len(held)-1].TxID, func",
+      "replace": "lockR, held[0].TxID, func",
+      "why": "The same.",
+      "package": "./swap"
+    },
+    {
+      "id": "swap-machine-a-raise-of-the-newest-claim-and-not-the-one-a-node-holds",
       "file": "swap/machine.go",
       "package": "./swap",
-      "test": "TestARaiseRecordedAndNeverSentGoesBeforeTheNext",
-      "find": "out = []Entry{e}",
-      "replace": "out = append(out, e)",
-      "why": "On Bitcoin a raise is the claim signed again: a claim it took the place of is sent before it, and a node refuses that one."
+      "test": "TestTheClaimTheNodeHoldsIsTheOneRaised",
+      "find": "case e.Kind == EntryClaim && e.TxID == txid:",
+      "replace": "case e.Kind == EntryClaim:",
+      "why": "A second claim signed after a send whose answer was lost conflicts with the first, which the node holds: sent again it is refused, and the claim that waits is never raised."
+    },
+    {
+      "id": "swap-machine-every-raise-goes-again-on-soqucoin",
+      "file": "swap/machine.go",
+      "test": "TestTheRespondersRaisesGoAgainInOrder",
+      "find": "case e.Kind == EntryRaise && len(out) > 1 && chain == lockpair.Soqucoin:",
+      "replace": "case e.Kind == EntryRaise && len(out) > 1 && chain == lockpair.Bitcoin:",
+      "why": "On Soqucoin a raise takes the place of the one before: a node that holds the newest refuses an earlier one, and no later raise of the claim goes.",
+      "package": "./swap"
+    },
+    {
+      "id": "swap-machine-the-chain-of-lock-r-read-as-lock-is",
+      "file": "swap/machine.go",
+      "test": "TestTheInitiatorsRaisesGoAgainInOrder",
+      "find": "chain = r.Terms.Responder.Chain",
+      "replace": "chain = r.Terms.Initiator.Chain",
+      "why": "The raises of a claim of lock R go again by the rule of the other chain: all of them where the newest alone is taken, or the newest alone where it needs the ones before.",
+      "package": "./swap"
     }
   ]
 }

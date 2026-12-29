@@ -451,7 +451,8 @@ func TestRow10And18AClaimAndARefundOfLockR(t *testing.T) {
 
 // Row 20: the process is stopped after each write of a responder's record,
 // before the step that write is for. Every case ends in the claim of lock I,
-// with one funding of lock R on the chain and one claim signed.
+// with one funding of lock R on the chain and one claim sent. A funding or a
+// claim whose entry the stop dropped is signed again.
 func TestRow20TheResponderStopsAtEachWrite(t *testing.T) {
 	full := []string{EntryLockSeen, EntryFundIntent, EntryFunded, EntrySecretSeen, EntryClaimIntent, EntryClaim}
 	for n := 1; n <= len(full); n++ {

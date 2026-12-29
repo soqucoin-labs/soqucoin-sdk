@@ -147,10 +147,11 @@ func (m *InitiatorMachine) mayRefund(r *Record, tipI Tip, closed *Entry, gone bo
 	return gone || r.last(LockR, EntryClaim) == nil
 }
 
-// Step makes one pass over a swap. It reads the record and both chains, takes
-// at most one step, writes the record before that step, and returns the state.
-// An error means the pass ended early: nothing is inferred from it, and the
-// next pass reads everything again (after ErrMoved too).
+// Step makes one pass over a swap. It reads the record and the chains, signs
+// at most one transaction, writes the record before that transaction is sent,
+// and returns the state. Bytes the record holds may go to a node again on the
+// pass. An error means the pass ended early: nothing is inferred from it, and
+// the next pass reads everything again (after ErrMoved too).
 func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	r, err := m.own(id)
 	if err != nil {
@@ -313,18 +314,18 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 // raise raises the fee of the party's claim that waits, once a block of chain
 // R. On Bitcoin a raise is a new claim.
 func (m *InitiatorMachine) raise(ctx context.Context, r *Record, cr Contract, lockR Found, tipR Tip, sR Spent) (State, error) {
-	newest := r.last(LockR, EntryClaim, EntryRaise)
-	if sR.Height > 0 || newest == nil || newest.Height >= tipR.Height {
+	newest, held := r.last(LockR, EntryClaim, EntryRaise), r.claimOf(LockR, sR.TxID)
+	if sR.Height > 0 || len(held) == 0 || newest.Height >= tipR.Height {
 		return StateClaimed, nil
 	}
-	// Recorded, and perhaps never sent: the claim and each raise after it go,
-	// in order, before a raise names the newest.
-	for _, e := range r.claimOf(LockR) {
+	// Recorded, and perhaps never sent: the claim the node holds and its raises
+	// go, in order, before a raise names the last of them.
+	for _, e := range held {
 		if err := m.R.Send(ctx, e.Raw+r.Claims[e.TxID]); err != nil {
 			return StateClaimed, err
 		}
 	}
-	return StateClaimed, m.R.Raise(ctx, cr, lockR, newest.TxID, func(txid string, _ uint32, raw string) error {
+	return StateClaimed, m.R.Raise(ctx, cr, lockR, held[len(held)-1].TxID, func(txid string, _ uint32, raw string) error {
 		if e := (Entry{Kind: EntryClaim, Lock: LockR, TxID: txid, Height: tipR.Height}); r.Terms.Responder.Chain == lockpair.Bitcoin {
 			return m.add(r, raw, e)
 		}

@@ -30,8 +30,8 @@ func TestAPublicClaimIsSignedAgainOnceABlock(t *testing.T) {
 }
 
 // A note of lock R holds the block the output stood in on the pass that wrote
-// it. When the funding left that block and a later one holds it, the first
-// show counts the depth from the block the node holds now.
+// it. When the funding left that block and a later one holds it, no show
+// goes: the output must stand in the block noted.
 func TestTheFirstShowReadsANotedLockRAgain(t *testing.T) {
 	b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 	b.locked()

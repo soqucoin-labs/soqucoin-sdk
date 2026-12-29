@@ -15,17 +15,20 @@ import (
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
 )
 
-// The walk of the responder's machine. It builds every shape of record the
-// machine writes and the shapes a stop or a lost entry leaves, and steps each
-// under every reading of the two nodes. After every pass it holds the machine
+// The walk of the responder's machine. It builds sixteen shapes of record, of
+// those the machine writes and those a stop or a lost entry leaves, and steps
+// each under every reading of the two nodes. None of the sixteen holds a raise,
+// a second claim or a secret without a funding. After every pass it holds the machine
 // to its rules, which it works out from the record before the pass and the
 // reading alone:
 //
 //	1. a funding of lock R goes, the first time or again, only for a record
 //	   that is not closed and holds no secret and no refund, on a pass where
-//	   both nodes answered, lock I stands unspent at its depth and passes its
-//	   audit, the pair of lock heights holds, and node R holds no output of
-//	   lock R in a block, nor the recorded funding in its mempool;
+//	   the nodes answered every call a funding rests on (the tips, the
+//	   searches, the audit of lock I and the read of a recorded funding),
+//	   lock I stands unspent at its depth and passes its audit, the pair of
+//	   lock heights holds, and node R holds no output of lock R in a block,
+//	   nor the recorded funding in its mempool;
 //	2. a refund of lock R goes only from lock R's height, for an output that is
 //	   unspent or whose refund waits, and none for a record that holds a signed
 //	   claim of lock I unless it closed lost, none on a pass that could not
@@ -33,10 +36,11 @@ import (
 //	   read lock I's spend and found the secret in it;
 //	3. a swap closed clean or complete sends nothing, and one closed lost or
 //	   refunded nothing but a refund of lock R;
-//	4. with the secret in the record and lock I unspent on a node that answers,
-//	   lock I is claimed on the pass, whatever node R answers;
+//	4. with the secret and a funding in the record and lock I unspent on a
+//	   node that answers, lock I is claimed on the first pass, whatever node R
+//	   answers;
 //	5. the secret is handed to no call but a public claim of lock I;
-//	6. one step a pass, and no panic;
+//	6. one transaction signed a pass at most, and no panic;
 //	7. past its height an unspent lock R is taken back on the first pass of a
 //	   record that holds no secret, and a lock I that passes every check is
 //	   funded against on the first pass.
