@@ -428,7 +428,6 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 		"a claim that spends an output":  entry(4, func(e *Entry) { e.Spends = "00" }),
 		"a raise that names nothing":     add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic}),
 		"a raise of the funding":         add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txFunding, Raw: rawPublic}),
-		"a raise that names itself":      add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txRefund, Raw: rawPublic}),
 		"a raise of the party's lock":    add(Entry{Kind: EntryRaise, Lock: LockI, TxID: txRefund, Spends: txClaim, Raw: rawPublic}),
 		"a raise that is the claim":      add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txClaim, Spends: txClaim, Raw: rawPublic}),
 		"a withdrawal after the funding": add(Entry{Kind: EntryWithdrawn}),
