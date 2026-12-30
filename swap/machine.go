@@ -96,6 +96,11 @@ type Note func(txid string, index uint32, rawHex string) error
 // nothing about the chain: the machine reads nothing of the chain from one.
 // After a note, an error of a method that sends says that the node may hold
 // the transaction, unless it is ErrUnsent.
+//
+// A leg ends every call in its own time, with an error when its node has not
+// answered by then, and early enough that the pass has time left to send its
+// claim or its refund. The machines set no limit on a call, and a send to one
+// node can stand behind a call to the other.
 type Leg interface {
 	// Tip reads the node's tip, the hash as 32 bytes in lowercase hex. It refuses
 	// a node that is not of the side's chain and network, and one not synchronised.

@@ -395,7 +395,10 @@ func (m *InitiatorMachine) goneR(ctx context.Context, r *Record) (bool, error) {
 // holds no output of the script. A closed swap answers its closed state. A
 // secret the record holds as public rests on nothing of chain I, so the claim
 // of lock R is closed, raised or sent on node R's readings alone, its lock
-// noted and its intent written first where the record holds none. A signed
+// noted and its intent written first where the record holds none. Step asks
+// node I before it calls press, so that claim stands behind those calls: by
+// the contract of Leg a call that gets no answer ends in the leg's own time
+// with an error, early enough to leave the pass time for the claim. A signed
 // claim the record does not hold as public is public once node R shows it.
 // The state is empty when none applies. A record pinnedR refuses is refused
 // here as in Step.
