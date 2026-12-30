@@ -1089,6 +1089,17 @@ func TestFindSpendNamesTheBlockOfTheSpend(t *testing.T) {
 	if s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5); !errors.Is(err, ErrNoSpend) || s != (Spent{}) {
 		t.Fatalf("no spend: %+v, %v", s, err)
 	}
+	// A claim the node prints with no witness is named beside ErrNoWitness, with its block.
+	b.node.blocks[6] = block([3]any{claim.TxID(), b.funded, [][]byte{}})
+	s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5)
+	if want := (Spent{TxID: claim.TxID(), Height: 6, Block: hash6}); !errors.Is(err, ErrNoWitness) || s != want {
+		t.Fatalf("a claim printed with no witness: %+v, %v", s, err)
+	}
+	// A spend with a witness item that is no hex could not be read, and is not named.
+	b.node.blocks[6] = strings.Replace(block([3]any{claim.TxID(), b.funded, claim.Inputs[0].WitnessData}), hex.EncodeToString(b.preimage[:]), "no hex", 1)
+	if s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5); err == nil || errors.Is(err, ErrNoSecret) || errors.Is(err, ErrNoWitness) || s != (Spent{}) {
+		t.Fatalf("a spend with a witness item that is no hex: %+v, %v", s, err)
+	}
 }
 
 func TestFindSecretReadsTheMinedSpendOfTheOutpoint(t *testing.T) {

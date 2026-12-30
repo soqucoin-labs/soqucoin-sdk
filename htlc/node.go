@@ -884,7 +884,7 @@ type Spent struct {
 func FindSpend(ctx context.Context, node Node, p Params, txid string, vout uint32, fromHeight int64) (Spent, error) {
 	var s Spent
 	secret, spender, err := findSecret(ctx, node, p, txid, vout, fromHeight, &s)
-	if spender == "" {
+	if err != nil && !errors.Is(err, ErrNoSecret) && !errors.Is(err, ErrNoWitness) {
 		return Spent{}, err
 	}
 	s.TxID, s.Secret = spender, secret

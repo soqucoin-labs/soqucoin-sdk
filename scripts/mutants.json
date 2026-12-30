@@ -9547,8 +9547,8 @@
       "file": "htlc/node.go",
       "package": "./htlc",
       "test": "TestFindSpendNamesTheBlockOfTheSpend",
-      "find": "if spender == \"\" {",
-      "replace": "if spender == \"-\" {",
+      "find": "if err != nil && !errors.Is(err, ErrNoSecret) && !errors.Is(err, ErrNoWitness) {",
+      "replace": "if err != nil && spender != \"\" && !errors.Is(err, ErrNoSecret) && !errors.Is(err, ErrNoWitness) {",
       "why": "A refund read in a block the node has replaced since is answered with ErrTipMoved and no spend. With the block of that read left in the answer, a caller holds a height and a hash of a spend the chain does not have."
     },
     {
@@ -9802,6 +9802,33 @@
       "find": "if !shown && !errors.Is(err, htlc.ErrNoSecret) {",
       "replace": "if !shown && !errors.Is(err, htlc.ErrNoSecret) && !errors.Is(err, htlc.ErrNoWitness) {",
       "why": "A node that prunes witnesses prints a claim below its limit as it prints a refund. Answered as a spend with no secret, it would have the party that funded the lock close on a refund while the other party holds the coin the secret opens."
+    },
+    {
+      "id": "htlc-find-spend-names-no-spend-it-could-not-read",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSpendNamesTheBlockOfTheSpend",
+      "find": "if err != nil && !errors.Is(err, ErrNoSecret) &&",
+      "replace": "if spender == \"\" && !errors.Is(err, ErrNoSecret) &&",
+      "why": "A spend whose witness the node prints with an item that is no hex could not be read. Named beside that error, it hands a caller a transaction, a height and a block for a spend of which nothing is known."
+    },
+    {
+      "id": "htlc-find-spend-names-the-refund-beside-no-secret",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSpendNamesTheBlockOfTheSpend",
+      "find": "!errors.Is(err, ErrNoSecret) && !errors.Is(err, ErrNoWitness) {",
+      "replace": "!errors.Is(err, ErrNoWitness) {",
+      "why": "A refund is a spend that shows no secret, and FindSpend names it with its block beside ErrNoSecret. With none named, the party that waits for the secret cannot tell a refund in a block from no spend."
+    },
+    {
+      "id": "htlc-find-spend-names-the-spend-beside-no-witness",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSpendNamesTheBlockOfTheSpend",
+      "find": " && !errors.Is(err, ErrNoWitness) {",
+      "replace": " {",
+      "why": "A spend the node prints with no witness is named beside ErrNoWitness, so a caller can say which transaction to ask a node that keeps witnesses for."
     }
   ]
 }
