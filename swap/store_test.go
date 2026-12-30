@@ -244,13 +244,13 @@ func TestARecordOnlyGrows(t *testing.T) {
 		"an entry dropped": func(r *Record) { r.Entries = r.Entries[:len(r.Entries)-1]; r.Claims = nil },
 		"an entry changed": func(r *Record) { r.Entries[1].Raw = rawPublic + "00" },
 		"an entry put before": func(r *Record) {
-			r.Entries = slices.Insert(r.Entries, 1, Entry{Kind: EntryRaise, Lock: LockI, TxID: txRefund, Raw: rawPublic})
+			r.Entries = slices.Insert(r.Entries, 1, Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: txRefund})
 		},
 		"a claim's bytes": func(r *Record) { r.Claims = map[string]string{txClaim: rawClaim + "00"} },
 		"a tip":           func(r *Record) { r.TipR.Height++ },
 		"the offer":       func(r *Record) { r.OfferID = ID{} },
 		"an entry in its place": func(r *Record) {
-			r.Entries[4] = Entry{Kind: EntryRaise, Lock: LockI, TxID: txClaim, Raw: rawPublic}
+			r.Entries[4] = Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: txClaim}
 			r.Claims = nil
 		},
 	}
@@ -265,7 +265,7 @@ func TestARecordOnlyGrows(t *testing.T) {
 			change(grown)
 			// A further entry, so the copy is no shorter than the disk's
 			// where the case did not cut it.
-			grown.Entries = append(grown.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic})
+			grown.Entries = append(grown.Entries, Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: txRefund})
 			if name == "an entry dropped" {
 				grown.Entries = grown.Entries[:len(grown.Entries)-1]
 			}
@@ -292,7 +292,7 @@ func TestARecordOnlyGrows(t *testing.T) {
 	// What grows is written, and the next write of the same copy as well.
 	s = newStore(t)
 	r = create(t, s, claimed(t))
-	for i, e := range []Entry{{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic}, {Kind: EntryClosed, Outcome: OutcomeComplete, Height: 330, Block: block}} {
+	for i, e := range []Entry{{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txClaim, Raw: rawPublic}, {Kind: EntryClosed, Outcome: OutcomeComplete, Height: 330, Block: block}} {
 		r.Entries = append(r.Entries, e)
 		if err := s.Put(r); err != nil {
 			t.Fatalf("Put %d: %v", i, err)
@@ -426,6 +426,10 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 		"a refund of the other's lock":   add(Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Spends: txFunding, Raw: rawPublic}),
 		"a refund that names no output":  add(Entry{Kind: EntryRefund, Lock: LockI, TxID: txRefund, Raw: rawPublic}),
 		"a claim that spends an output":  entry(4, func(e *Entry) { e.Spends = "00" }),
+		"a raise that names nothing":     add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic}),
+		"a raise of the funding":         add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txFunding, Raw: rawPublic}),
+		"a raise that names itself":      add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txRefund, Raw: rawPublic}),
+		"a raise of the party's lock":    add(Entry{Kind: EntryRaise, Lock: LockI, TxID: txRefund, Spends: txClaim, Raw: rawPublic}),
 		"a withdrawal after the funding": add(Entry{Kind: EntryWithdrawn}),
 		"a withdrawal that names a lock": func(r *Record) { r.Entries = []Entry{{Kind: EntryWithdrawn, Lock: LockI}}; r.Claims = nil },
 		"a funding after a withdrawal": func(r *Record) {
@@ -487,7 +491,7 @@ func TestNoPublicFieldHoldsTheSecret(t *testing.T) {
 		"a claim's own bytes":             rawClaim,
 	} {
 		r := claimed(t)
-		r.Entries = append(r.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: raw})
+		r.Entries = append(r.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txClaim, Raw: raw})
 		if err := newStore(t).Create(r); !errors.Is(err, ErrRecord) {
 			t.Fatalf("%s in a readable field: %v, want ErrRecord", name, err)
 		}
@@ -730,7 +734,7 @@ func TestCreateRefusesAHashHeldAndAnOpenOffer(t *testing.T) {
 	}
 	// An entry after the close, as a refund sent later is, does not open the
 	// swap again: its offer is free, and stays free.
-	first.Entries = append(first.Entries, Entry{Kind: EntryRaise, Lock: LockI, TxID: txRefund, Raw: rawPublic})
+	first.Entries = append(first.Entries, Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: txRefund})
 	if err := s.Put(first); err != nil || !first.Closed() {
 		t.Fatalf("an entry after the close: %v, closed %v", err, first.Closed())
 	}
@@ -776,7 +780,7 @@ func TestASecondRunAndAnotherPassphrase(t *testing.T) {
 	if err != nil || !sameRecord(got, r) {
 		t.Fatalf("the second run: %v, %v", got, err)
 	}
-	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic})
+	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txClaim, Raw: rawPublic})
 	if err := again.Put(got); err != nil {
 		t.Fatalf("the second run's write: %v", err)
 	}
@@ -796,7 +800,7 @@ func TestASecondRunAndAnotherPassphrase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txClaim, Raw: rawPublic})
+	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txFunding, Spends: txRefund, Raw: rawPublic})
 	if err := third.Put(got); err != nil || !bytes.Equal(saltOf(t, third.path(r.ID)), s.salt) || len(third.keys) != 1 {
 		t.Fatalf("a third run's first write: %v, or another salt, or %d keys derived", err, len(third.keys))
 	}
@@ -854,7 +858,7 @@ func TestARecordTooLongIsNotWritten(t *testing.T) {
 	if err != nil || !sameRecord(got, r) {
 		t.Fatalf("the record after the refused write: %v, %v", got, err)
 	}
-	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Raw: rawPublic})
+	got.Entries = append(got.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txClaim, Raw: rawPublic})
 	if err := s.Put(got); err != nil {
 		t.Fatalf("the next write: %v", err)
 	}

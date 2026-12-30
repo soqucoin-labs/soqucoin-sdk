@@ -131,7 +131,9 @@ type Leg interface {
 	// margin and sends while no block spends the output.
 	ClaimPublic(ctx context.Context, c Contract, at Found, secret [32]byte, note Note) error
 	// Raise raises the fee of the party's claim that waits, named by its newest
-	// transaction. On Bitcoin it signs the claim again; elsewhere it sends a child.
+	// transaction. On Bitcoin it signs the claim again. Elsewhere it sends a
+	// child: on Litecoin and Dogecoin one that spends waiting, and on Soqucoin
+	// one that spends the claim and takes the place of the child before.
 	Raise(ctx context.Context, c Contract, at Found, waiting string, note Note) error
 	// Refund takes the party's own lock back from its height on. last is the
 	// refund sent before, or empty; a later one takes its place.
@@ -243,31 +245,44 @@ func (r *Record) last(lock Which, kinds ...string) *Entry {
 }
 
 // claimOf returns what a node is to hold before a raise: the claim of a lock
-// that the record holds under an identifier, with the raises recorded after
-// it, in order. On Litecoin and Dogecoin each raise spends the one before, and
-// a node takes none whose parent it does not hold. On Soqucoin each raise
-// spends the claim and takes the place of the raise before, so the newest
-// alone follows the claim. On Bitcoin a raise is a claim. An entry does not
-// name the transaction its raise spends: where the record holds a later claim
-// with raises of its own, they are returned too, and a node refuses them.
+// that the record holds under an identifier, with the raises of it, in order.
+// A raise names the transaction it spends, so the raises of another claim of
+// the lock, recorded before or after, are none of this one's. A raise that
+// spends the newest follows it: on Litecoin and Dogecoin each raise spends the
+// one before, and a node takes none whose parent it does not hold. A raise
+// that spends what the newest spends takes its place: on Soqucoin each raise
+// spends the claim, so the newest alone follows the claim. On Bitcoin a raise
+// is a claim. An identifier the record holds twice is one claim: the raises
+// recorded before its second entry stay its own.
 func (r *Record) claimOf(lock Which, txid string) []Entry {
-	chain := r.Terms.Initiator.Chain
-	if lock == LockR {
-		chain = r.Terms.Responder.Chain
-	}
 	var out []Entry
 	for _, e := range r.Entries {
 		switch {
 		case e.Lock != lock:
-		case e.Kind == EntryClaim && e.TxID == txid:
+		case e.Kind == EntryClaim && e.TxID == txid && out == nil:
 			out = []Entry{e}
-		case e.Kind == EntryRaise && len(out) > 1 && chain == lockpair.Soqucoin:
-			out[1] = e
-		case e.Kind == EntryRaise && out != nil:
+		case e.Kind != EntryRaise || out == nil:
+		case e.Spends == out[len(out)-1].TxID:
 			out = append(out, e)
+		case e.Spends == out[len(out)-1].Spends:
+			out[len(out)-1] = e
 		}
 	}
 	return out
+}
+
+// raiseOf returns the transaction a raise of held spends, held being a claim
+// with its raises as claimOf returns them: the claim on Soqucoin, and on
+// Litecoin and Dogecoin the newest of held, by the contract of Leg.
+func (r *Record) raiseOf(lock Which, held []Entry) string {
+	chain := r.Terms.Initiator.Chain
+	if lock == LockR {
+		chain = r.Terms.Responder.Chain
+	}
+	if chain == lockpair.Soqucoin {
+		return held[0].TxID
+	}
+	return held[len(held)-1].TxID
 }
 
 // refundOf returns the newest refund the record holds of an output, or nil.
