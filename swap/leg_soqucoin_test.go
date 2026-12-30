@@ -453,6 +453,10 @@ func TestTheLegRefundsAndRefundsAgain(t *testing.T) {
 	if s, err := w.payee.Spend(bg, w.contract, lock); err != nil || s != (Spent{TxID: first}) {
 		t.Fatalf("Spend of a refund that waits: %+v, %v", s, err)
 	}
+	// A raise is of a claim. The refund that waits is none, and nothing is signed.
+	if err := w.payer.Raise(bg, w.contract, lock, first, w.note); !errors.Is(err, htlc.ErrNotWaiting) || !errors.Is(err, ErrUnsent) || len(w.notes) != 2 {
+		t.Fatalf("Raise of a refund that waits: %v; noted %v", err, w.notes)
+	}
 	w.node.mine(1)
 	for name, last := range map[string]string{"bytes that are no transaction": "00", "the funding": lock.Raw} {
 		if err := w.payer.Refund(bg, w.contract, lock, last, w.note); err == nil || !errors.Is(err, ErrUnsent) || len(w.notes) != 2 {

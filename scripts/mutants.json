@@ -9838,6 +9838,15 @@
       "find": "First: c.Lock == LockI, Initiator: pair,",
       "replace": "First: pair == nil, Initiator: pair,",
       "why": "A funding of lock R that is handed no lock I would be signed as a first funding, with neither check of the pair of lock heights. The responder's coin then stands under a lock that may outlast lock I."
+    },
+    {
+      "id": "swap-leg-soqucoin-raise-of-a-refund",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegRefundsAndRefundsAgain",
+      "find": "return t != nil && t.LockTime == 0 && len(t.Inputs) == 1",
+      "replace": "return t != nil && len(t.Inputs) == 1",
+      "why": "A raise is of a claim. A refund that waits, handed to Raise, would reach the refund branch of htlc.Raise and be signed again as a raise, and the record would hold a raise that spends no claim."
     }
   ]
 }

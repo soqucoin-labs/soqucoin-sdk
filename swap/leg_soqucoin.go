@@ -335,15 +335,15 @@ func (l *soqucoin) ClaimPublic(ctx context.Context, c Contract, at Found, secret
 // reads from the node. On Soqucoin a raise is a child of the claim that takes
 // the place of the child before, so the claim is what is raised whichever of
 // the two waiting names. A waiting that the node does not serve, or that is
-// neither the one spend of the output nor spends it with its first input, is
-// refused: the raise would be of another transaction than the caller named.
+// neither the output's one spend with no lock time, which is its claim, nor
+// spends that claim with its first input, is refused, a refund among them.
 func (l *soqucoin) Raise(ctx context.Context, c Contract, at Found, waiting string, note Note) error {
 	terms, err := l.terms(c)
 	if err != nil {
 		return nothingSent(err)
 	}
 	claims := func(t *tx.Transaction) bool {
-		return t != nil && len(t.Inputs) == 1 && prevID(t.Inputs[0]) == at.TxID && t.Inputs[0].Vout == at.Index
+		return t != nil && t.LockTime == 0 && len(t.Inputs) == 1 && prevID(t.Inputs[0]) == at.TxID && t.Inputs[0].Vout == at.Index
 	}
 	claim, err := l.own(ctx, waiting)
 	if err == nil && claim != nil && !claims(claim) && len(claim.Inputs) > 0 {
