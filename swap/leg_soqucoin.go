@@ -283,7 +283,7 @@ func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, no
 	if err != nil {
 		return nothingSent(err)
 	}
-	f := htlc.Funding{Inputs: inputs, ChangeAddress: l.Party.Address, First: pair == nil, Initiator: pair,
+	f := htlc.Funding{Inputs: inputs, ChangeAddress: l.Party.Address, First: c.Lock == LockI, Initiator: pair,
 		LockMargin: htlc.MinDepth(terms.Amount, l.Line30, l.Line120) + 1}
 	node := &sender{SoqucoinNode: l.Node}
 	_, _, err = htlc.Fund(ctx, node, l.Party, terms, f, record(note))

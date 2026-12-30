@@ -299,6 +299,16 @@ func TestTheLegFundsSecondOnlyUnderAPairThatStillHolds(t *testing.T) {
 	if err := w.payer.Fund(bg, w.contract, pair, w.note); !errors.Is(err, lockpair.ErrPair) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
 		t.Fatalf("Fund under a pair that does not hold: %v; noted %d", err, len(w.notes))
 	}
+	// The role is the contract's. Lock R with no lock I, and lock I with one, sign nothing.
+	w = newSoqWorld(t)
+	w.asLockR()
+	if err := w.payer.Fund(bg, w.contract, nil, w.note); !errors.Is(err, htlc.ErrRole) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
+		t.Fatalf("Fund of lock R with no lock I: %v; noted %d, sent %d", err, len(w.notes), len(w.node.sent))
+	}
+	w = newSoqWorld(t)
+	if err := w.payer.Fund(bg, w.contract, newSoqWorld(t).asLockR(), w.note); !errors.Is(err, htlc.ErrRole) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
+		t.Fatalf("Fund of lock I with a lock I beside it: %v; noted %d, sent %d", err, len(w.notes), len(w.node.sent))
+	}
 }
 
 func TestTheLegFundsNoLockNearerItsHeightThanTheDepthAndABlock(t *testing.T) {

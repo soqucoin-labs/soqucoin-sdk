@@ -9829,6 +9829,15 @@
       "find": " && !errors.Is(err, ErrNoWitness) {",
       "replace": " {",
       "why": "A spend the node prints with no witness is named beside ErrNoWitness, so a caller can say which transaction to ask a node that keeps witnesses for."
+    },
+    {
+      "id": "swap-leg-soqucoin-role-of-a-funding-from-the-lock",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsSecondOnlyUnderAPairThatStillHolds",
+      "find": "First: c.Lock == LockI, Initiator: pair,",
+      "replace": "First: pair == nil, Initiator: pair,",
+      "why": "A funding of lock R that is handed no lock I would be signed as a first funding, with neither check of the pair of lock heights. The responder's coin then stands under a lock that may outlast lock I."
     }
   ]
 }
