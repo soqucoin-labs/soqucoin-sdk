@@ -229,6 +229,7 @@ func reversed(txid string) []byte {
 
 func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 	w := newSoqWorld(t)
+	w.payer = w.legWithin(w.payerAddress, time.Minute) // the scripted node is slow with a full mempool
 	w.onNote = func() {
 		if len(w.node.sent) != 0 {
 			t.Error("the funding reached the node before the note")

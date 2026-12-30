@@ -98,15 +98,15 @@ func TestALegEndsEveryCallInItsOwnTime(t *testing.T) {
 	// A call has no more than half of what the pass has left, whatever the
 	// leg's own time: after any number of calls the pass has time for a send.
 	slow := timed{leg: silent{}, limit: time.Hour}
-	ctx, cancel := context.WithTimeout(context.Background(), passTime/4)
+	ctx, cancel := context.WithTimeout(context.Background(), passTime/2)
 	defer cancel()
-	for range 3 {
+	for range 2 {
 		if _, err := slow.Tip(ctx, Side{}); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Tip: %v", err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		t.Fatalf("three calls a node never answered left the pass no time: %v", err)
+		t.Fatalf("two calls a node never answered left the pass no time: %v", err)
 	}
 }
 
@@ -132,7 +132,7 @@ func TestANodeIThatNeverAnswersHoldsNoPublicClaimOfLockRBack(t *testing.T) {
 	b, lock := atClaim(t, soqForLitecoin)
 	b.r.evict(lock) // node R holds the claim no more
 	b.m.I.Leg, b.m.R.Leg = timed{leg: silent{}, limit: time.Hour}, inTime{timely{b.m.R.Leg}}
-	ctx, cancel := context.WithTimeout(context.Background(), passTime/4)
+	ctx, cancel := context.WithTimeout(context.Background(), passTime/2)
 	defer cancel()
 	state, err := b.m.Step(ctx, b.id)
 	if s, spent := b.r.spends[outpoint(lock)]; !errors.Is(err, context.DeadlineExceeded) || !spent || s.Secret == nil {

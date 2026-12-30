@@ -72,10 +72,19 @@ type soqNode struct {
 	sent  []string
 	calls int
 	read  func(height int64)
+	ids   map[*tx.Transaction]string
+}
+
+// id is a transaction's identifier, computed once.
+func (n *soqNode) id(t *tx.Transaction) string {
+	if _, ok := n.ids[t]; !ok {
+		n.ids[t] = t.TxID()
+	}
+	return n.ids[t]
 }
 
 func newSoqNode() *soqNode {
-	n := &soqNode{chain: types.Regtest.ChainID, fail: map[string]error{}, hook: map[string]func(){}, blocks: []soqBlock{{hash: types.Regtest.GenesisHash}}}
+	n := &soqNode{chain: types.Regtest.ChainID, fail: map[string]error{}, hook: map[string]func(){}, ids: map[*tx.Transaction]string{}, blocks: []soqBlock{{hash: types.Regtest.GenesisHash}}}
 	n.mine(soqTip)
 	return n
 }
@@ -120,13 +129,13 @@ func (n *soqNode) ask(ctx context.Context, call string) error {
 func (n *soqNode) transaction(txid string) (*tx.Transaction, int64) {
 	for h, b := range n.blocks {
 		for _, t := range b.txs {
-			if t.TxID() == txid {
+			if n.id(t) == txid {
 				return t, int64(h)
 			}
 		}
 	}
 	for _, t := range n.pool {
-		if t.TxID() == txid {
+		if n.id(t) == txid {
 			return t, 0
 		}
 	}
@@ -350,12 +359,12 @@ func (n *soqNode) Call(ctx context.Context, method string, params ...interface{}
 	case "getrawtransaction":
 		txid, _ := params[0].(string)
 		t, height := n.transaction(txid)
-		unspent := false
-		for i := 0; t != nil && i < len(t.Outputs); i++ {
+		served := t != nil && (height == 0 || n.index)
+		for i := 0; t != nil && !served && i < len(t.Outputs); i++ {
 			_, spentAt := n.spender(txid, uint32(i))
-			unspent = unspent || spentAt < 1
+			served = spentAt < 1
 		}
-		if t != nil && (height == 0 || n.index || unspent) {
+		if served {
 			if n.bytes != nil {
 				return json.Marshal(n.bytes(t))
 			}
