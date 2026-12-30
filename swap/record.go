@@ -72,7 +72,8 @@ const (
 // an outpoint, Value an output's value, Height and Block the block of it. For
 // a claim, a raise or a refund the party signed, Height is the tip it was signed
 // at. A refund names the output it spends: Spends is that output's funding
-// transaction and Index its index.
+// transaction and Index its index. A raise names the transaction it spends:
+// Spends is the claim's identifier, or that of the raise before it.
 type Entry struct {
 	Kind   string `json:"kind"`
 	Lock   Which  `json:"lock,omitempty"`
@@ -132,7 +133,7 @@ var kinds = map[string]struct {
 	EntryClaimIntent: {"their", true, false},
 	EntryClaim:       {"their", true, false},
 	EntrySecretSeen:  {"either", true, false},
-	EntryRaise:       {"either", true, true},
+	EntryRaise:       {"their", true, true},
 	EntryWithdrawn:   {"", false, false},
 	EntryClosed:      {"", false, false},
 }
@@ -179,7 +180,7 @@ func (r *Record) check() error {
 	}
 
 	var fundIntent, funded, withdrawn, secretSeen, closed bool
-	seen, claimed, claimAt := map[string]bool{}, map[string]bool{}, ""
+	seen, claimed, raised, claimAt := map[string]bool{}, map[string]bool{}, map[string]bool{}, ""
 	for i, e := range r.Entries {
 		k, known := kinds[e.Kind]
 		if !known {
@@ -190,9 +191,10 @@ func (r *Record) check() error {
 		if !named[k.lock] {
 			return bad("entry %d, %s, names the wrong lock", i, e.Kind)
 		}
+		spends := e.Kind == EntryRefund || e.Kind == EntryRaise // the kinds that name what they spend
 		if k.txid != (e.TxID != "") || k.raw != (e.Raw != "") || (k.txid && !isHex(e.TxID, 32)) ||
 			!isHex(e.Raw, 0) || !isHex(e.Block, 0) || (e.Kind == EntryClosed) != (e.Outcome != "") ||
-			(e.Kind == EntryRefund) != isHex(e.Spends, 32) || (e.Kind != EntryRefund && e.Spends != "") {
+			spends != isHex(e.Spends, 32) || (!spends && e.Spends != "") {
 			return bad("entry %d, %s, holds a field it does not carry, lacks one, or one is not lowercase hex", i, e.Kind)
 		}
 		at, follows := fmt.Sprintf("%s:%d", e.TxID, e.Index), true
@@ -219,6 +221,9 @@ func (r *Record) check() error {
 		case EntryClaim:
 			follows = claimAt != "" && r.Claims[e.TxID] != "" && isHex(r.Claims[e.TxID], 0)
 			claimed[e.TxID] = true
+		case EntryRaise:
+			// It spends a claim the record holds, or a raise before it, and never itself.
+			follows, raised[e.TxID] = e.Spends != e.TxID && (claimed[e.Spends] || raised[e.Spends]), true
 		case EntrySecretSeen:
 			follows, secretSeen = r.Secret != nil, true
 		case EntryWithdrawn:

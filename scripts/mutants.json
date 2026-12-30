@@ -8845,7 +8845,7 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "(e.Kind == EntryRefund) != isHex(e.Spends, 32) ||",
+      "find": "spends != isHex(e.Spends, 32) ||",
       "replace": "false ||",
       "why": "A refund the record cannot tie to an output is read for whichever output a pass is on."
     },
@@ -8854,7 +8854,7 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "|| (e.Kind != EntryRefund && e.Spends != \"\") {",
+      "find": "|| (!spends && e.Spends != \"\") {",
       "replace": "|| false {",
       "why": "Only a refund spends an output of the party's own lock: the field on another entry is a record this version did not write."
     },
@@ -9394,7 +9394,7 @@
       "file": "swap/machine.go",
       "package": "./swap",
       "test": "TestTheClaimTheNodeHoldsIsTheOneRaised",
-      "find": "case e.Kind == EntryClaim && e.TxID == txid:",
+      "find": "case e.Kind == EntryClaim && e.TxID == txid && out == nil:",
       "replace": "case e.Kind == EntryClaim:",
       "why": "A second claim signed after a send whose answer was lost conflicts with the first, which the node holds: sent again it is refused, and the claim that waits is never raised."
     },
@@ -9402,9 +9402,9 @@
       "id": "swap-machine-every-raise-goes-again-on-soqucoin",
       "file": "swap/machine.go",
       "test": "TestTheRespondersRaisesGoAgainInOrder",
-      "find": "case e.Kind == EntryRaise && len(out) > 1 && chain == lockpair.Soqucoin:",
-      "replace": "case e.Kind == EntryRaise && len(out) > 1 && chain == lockpair.Bitcoin:",
-      "why": "On Soqucoin a raise takes the place of the one before: a node that holds the newest refuses an earlier one, and no later raise of the claim goes.",
+      "find": "if chain == lockpair.Soqucoin {",
+      "replace": "if chain == lockpair.Bitcoin {",
+      "why": "On Soqucoin a raise spends the claim and takes the place of the one before. Recorded as a child of the raise before, every raise goes again: a node that holds the newest refuses an earlier one, and no later raise of the claim goes.",
       "package": "./swap"
     },
     {
@@ -9413,8 +9413,125 @@
       "test": "TestTheInitiatorsRaisesGoAgainInOrder",
       "find": "chain = r.Terms.Responder.Chain",
       "replace": "chain = r.Terms.Initiator.Chain",
-      "why": "The raises of a claim of lock R go again by the rule of the other chain: all of them where the newest alone is taken, or the newest alone where it needs the ones before.",
+      "why": "A raise of a claim of lock R is recorded by the rule of the other chain: as a child of the claim where it spends the raise before, or of the raise before where it spends the claim. The raises then go again in an order the node refuses.",
       "package": "./swap"
+    },
+    {
+      "id": "swap-machine-a-raise-follows-a-claim-it-does-not-spend",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheRaisesOfAnotherClaimStayBehind",
+      "find": "case e.Spends == out[len(out)-1].TxID:",
+      "replace": "case e.Spends != \"\":",
+      "why": "The record can hold two claims of one lock, each with raises. A raise of the other claim sent behind the claim a node holds is refused for its missing parent, the pass ends on that refusal every time, and the claim that waits is never raised."
+    },
+    {
+      "id": "swap-machine-a-claim-recorded-twice-drops-its-raises",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheRaisesOfAnotherClaimStayBehind",
+      "find": "&& e.TxID == txid && out == nil:",
+      "replace": "&& e.TxID == txid:",
+      "why": "A leg that signs the same bytes again leaves one identifier in the record twice. Read from its second entry, the claim loses the raises recorded before it, and the leg is asked to raise a claim whose child the node holds."
+    },
+    {
+      "id": "swap-machine-a-raise-in-the-place-of-the-one-before-is-dropped",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheRespondersRaisesGoAgainInOrder",
+      "find": "case e.Spends == out[len(out)-1].Spends:",
+      "replace": "case false:",
+      "why": "On Soqucoin each raise spends the claim and takes the place of the raise before. Without it the first raise of a claim is the one that goes again: a node that holds a later one refuses it, and no later raise goes."
+    },
+    {
+      "id": "swap-machine-a-later-claim-takes-the-place-of-the-one-a-node-holds",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheRaisesOfAnotherClaimStayBehind",
+      "find": "case e.Kind != EntryRaise || out == nil:",
+      "replace": "case out == nil:",
+      "why": "Only a raise follows a claim or takes the place of a raise. A later claim of the lock names nothing it spends, as the claim before it names nothing, so with its kind unread it would take the place of the claim a node holds, and the bytes of a claim the node does not hold would go to it."
+    },
+    {
+      "id": "swap-machine-a-raise-recorded-before-the-claim-is-read-as-its-own",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheRaisesOfAnotherClaimStayBehind",
+      "find": "|| out == nil:",
+      "replace": ":",
+      "why": "A raise recorded before the entry of the claim a node holds is the raise of an earlier claim, and no claim is found yet for it to follow. Read as a raise of this claim it is compared with a claim that is not there, and the pass ends before the claim that waits is raised."
+    },
+    {
+      "id": "swap-machine-a-raise-on-litecoin-recorded-as-a-child-of-the-claim",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorsRaisesGoAgainInOrder",
+      "find": "return held[len(held)-1].TxID",
+      "replace": "return held[0].TxID",
+      "why": "On Litecoin and Dogecoin each raise spends the one before. Recorded as a child of the claim, a raise is read as taking the place of the one before, the newest alone goes again, and a node that lost its parent refuses it."
+    },
+    {
+      "id": "swap-machine-a-raise-of-lock-r-recorded-by-the-rule-of-lock-is-chain",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorsRaisesGoAgainInOrder",
+      "find": "Spends: r.raiseOf(LockR, held)",
+      "replace": "Spends: r.raiseOf(LockI, held)",
+      "why": "The entry of a raise names the transaction the raise spends, by the rule of the chain of the lock it claims. By the other chain's rule the entry is false, and the raises go again in an order the node refuses."
+    },
+    {
+      "id": "swap-responder-a-raise-of-lock-i-recorded-by-the-rule-of-lock-rs-chain",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheRespondersRaisesGoAgainInOrder",
+      "find": "Spends: r.raiseOf(LockI, held)",
+      "replace": "Spends: r.raiseOf(LockR, held)",
+      "why": "The entry of a raise names the transaction the raise spends, by the rule of the chain of the lock it claims. By the other chain's rule the entry is false, and the raises go again in an order the node refuses."
+    },
+    {
+      "id": "swap-record-refuses-a-raise-that-names-what-it-spends",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestAWaitingClaimIsRaisedOnceABlock",
+      "find": "spends := e.Kind == EntryRefund || e.Kind == EntryRaise",
+      "replace": "spends := e.Kind == EntryRefund",
+      "why": "A raise entry names the transaction it spends. Refused with that field, no raise is recorded, a leg sends nothing its note refused, and a claim that waits is never raised."
+    },
+    {
+      "id": "swap-record-takes-a-raise-that-names-nothing-the-record-holds",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "follows, raised[e.TxID] = e.Spends != e.TxID && (claimed[e.Spends] || raised[e.Spends]), true",
+      "replace": "follows, raised[e.TxID] = e.Spends != e.TxID, true",
+      "why": "A raise that names no claim of the record and no raise before it is one no claim is given: its bytes never go again, and no pass wrote it."
+    },
+    {
+      "id": "swap-record-refuses-a-raise-of-a-raise",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestAWaitingClaimIsRaisedOnceABlock",
+      "find": "(claimed[e.Spends] || raised[e.Spends]), true",
+      "replace": "claimed[e.Spends], true",
+      "why": "On Litecoin and Dogecoin each raise spends the one before. Refused, a claim is raised once and never again."
+    },
+    {
+      "id": "swap-record-takes-a-raise-of-the-partys-own-lock",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "EntryRaise:       {\"their\", true, true},",
+      "replace": "EntryRaise:       {\"either\", true, true},",
+      "why": "A raise spends a claim, and a claim is of the other party's lock. A raise entry under the party's own lock names a transaction of another lock, and no pass reads it."
+    },
+    {
+      "id": "swap-record-takes-a-raise-that-spends-itself",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "e.Spends != e.TxID && (claimed",
+      "replace": "(claimed",
+      "why": "No transaction spends itself. A raise entry under an identifier the record already holds, a claim's or a raise's, that names that identifier would be read as a raise of it, and its bytes would go behind it on every pass."
     }
   ]
 }

@@ -441,6 +441,6 @@ func (m *ResponderMachine) raise(ctx context.Context, r *Record, ci Contract, lo
 		if e := (Entry{Kind: EntryClaim, Lock: LockI, TxID: txid, Height: tipI.Height}); r.Terms.Initiator.Chain == lockpair.Bitcoin {
 			return m.add(r, raw, e)
 		}
-		return m.add(r, "", Entry{Kind: EntryRaise, Lock: LockI, TxID: txid, Height: tipI.Height, Raw: raw})
+		return m.add(r, "", Entry{Kind: EntryRaise, Lock: LockI, TxID: txid, Spends: r.raiseOf(LockI, held), Height: tipI.Height, Raw: raw})
 	})
 }

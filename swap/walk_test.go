@@ -263,7 +263,7 @@ func (w *walk) entries(shape string, a, b, l, m Found) ([]Entry, map[string]stri
 		case "sI":
 			e = Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: walkTakenA}
 		case "ra":
-			e = Entry{Kind: EntryRaise, Lock: LockR, TxID: walkRaise, Height: 2, Raw: walkRaw("raise")}
+			e = Entry{Kind: EntryRaise, Lock: LockR, TxID: walkRaise, Spends: walkClaim, Height: 2, Raw: walkRaw("raise")}
 		case "rf":
 			e = Entry{Kind: EntryRefund, Lock: LockI, TxID: walkRefundA, Spends: a.TxID, Index: a.Index, Height: 1, Raw: walkRaw("refund A")}
 		case "rH":
