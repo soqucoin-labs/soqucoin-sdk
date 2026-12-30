@@ -9532,6 +9532,267 @@
       "find": "e.Spends != e.TxID && (claimed",
       "replace": "(claimed",
       "why": "No transaction spends itself. A raise entry under an identifier the record already holds, a claim's or a raise's, that names that identifier would be read as a raise of it, and its bytes would go behind it on every pass."
+    },
+    {
+      "id": "htlc-find-spend-names-the-block-read",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSpendNamesTheBlockOfTheSpend",
+      "find": "where.Height, where.Block = height, hash",
+      "replace": "where.Height, where.Block = height-1, hash",
+      "why": "FindSpend names the block a spend was read in. A caller asks the node whether it still holds that block at that height, so a height one below names another block."
+    },
+    {
+      "id": "htlc-find-spend-names-no-spend-beside-another-error",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSpendNamesTheBlockOfTheSpend",
+      "find": "if spender == \"\" {",
+      "replace": "if spender == \"-\" {",
+      "why": "A refund read in a block the node has replaced since is answered with ErrTipMoved and no spend. With the block of that read left in the answer, a caller holds a height and a hash of a spend the chain does not have."
+    },
+    {
+      "id": "swap-leg-soqucoin-lock-of-another-network",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestALegRefusesATipAndALockOfAnotherNetwork",
+      "find": "lock.Chain != lockpair.Soqucoin || lock.Network != l.Party.Network.GenesisHash {",
+      "replace": "lock.Chain != lockpair.Soqucoin {",
+      "why": "The script of a lock holds no network. A contract of Soqucoin's main network handed to a leg of regtest has the same script there, and the leg would find, fund or claim an output of a chain the terms do not name."
+    },
+    {
+      "id": "swap-leg-soqucoin-lock-of-another-chain",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestALegRefusesATipAndALockOfAnotherNetwork",
+      "find": "lock.Chain != lockpair.Soqucoin || lock.Network != l.Party.Network.GenesisHash {",
+      "replace": "lock.Network != l.Party.Network.GenesisHash {",
+      "why": "A leg reads a lock by its chain's name before anything else of it. A lock named as another chain's is another contract, whatever its other fields hold."
+    },
+    {
+      "id": "swap-leg-soqucoin-tip-of-another-network",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestALegRefusesATipAndALockOfAnotherNetwork",
+      "find": "of.Chain != lockpair.Soqucoin || of.Network != l.Party.Network.GenesisHash {",
+      "replace": "of.Chain != lockpair.Soqucoin {",
+      "why": "A machine asks a leg for the tip of one side of the terms. A leg of regtest that answers for the main network gives a height the lock heights are then measured against."
+    },
+    {
+      "id": "swap-leg-soqucoin-tip-of-another-chain",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestALegRefusesATipAndALockOfAnotherNetwork",
+      "find": "of.Chain != lockpair.Soqucoin || of.Network != l.Party.Network.GenesisHash {",
+      "replace": "of.Network != l.Party.Network.GenesisHash {",
+      "why": "The two legs of a party can be set the wrong way round. A leg of Soqucoin asked for Litecoin's tip refuses, and the machine reads no height of the wrong chain."
+    },
+    {
+      "id": "swap-leg-soqucoin-node-of-another-chain-name",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestALegRefusesATipAndALockOfAnotherNetwork",
+      "find": "info.Chain != network.ChainID || genesis != network.GenesisHash {",
+      "replace": "genesis != network.GenesisHash {",
+      "why": "The node's own name for its chain is held to the leg's network, as package htlc holds it in every call that reads a contract. Tip is the leg's own read and has no other check."
+    },
+    {
+      "id": "swap-leg-soqucoin-node-of-another-genesis",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestALegRefusesATipAndALockOfAnotherNetwork",
+      "find": "info.Chain != network.ChainID || genesis != network.GenesisHash {",
+      "replace": "info.Chain != network.ChainID {",
+      "why": "Every coin of this code base names its regtest the same. The genesis block tells a node of Soqucoin from one of another coin."
+    },
+    {
+      "id": "swap-leg-soqucoin-node-behind-its-headers",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestANodeThatIsBehindNamesNoBlockAndGivesNoNegativeAnswer",
+      "find": "info.InitialSync || info.Headers > info.Blocks {",
+      "replace": "info.InitialSync {",
+      "why": "A node behind its headers has not read the blocks that may spend an output. Its tip is below the chain's, and a lock height measured from it looks further away than it is."
+    },
+    {
+      "id": "swap-leg-soqucoin-node-in-its-first-download",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestANodeThatIsBehindNamesNoBlockAndGivesNoNegativeAnswer",
+      "find": "info.InitialSync || info.Headers > info.Blocks {",
+      "replace": "info.Headers > info.Blocks {",
+      "why": "A node in its first download can hold every header it knows and still be far below the chain. The node says so itself, and the leg takes its word."
+    },
+    {
+      "id": "swap-leg-soqucoin-block-of-a-spend-from-a-node-behind",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestANodeThatIsBehindNamesNoBlockAndGivesNoNegativeAnswer",
+      "find": "if _, err = l.synced(ctx); err == nil {",
+      "replace": "if err = nil; err == nil {",
+      "why": "The block of a spend closes a swap at its depth, and a refund in a block is the answer that the other party took its coin back. A node that is behind holds blocks the chain may have left, so neither is taken from it."
+    },
+    {
+      "id": "swap-leg-soqucoin-waiting-refund-from-a-node-behind",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestANodeThatIsBehindNamesNoBlockAndGivesNoNegativeAnswer",
+      "find": "case syncErr != nil:",
+      "replace": "case syncErr != nil && errors.Is(err, htlc.ErrNoSpend):",
+      "why": "A spend with no secret that waits in a mempool is read as a refund. A node that is behind can hold in its mempool a spend that a block it has not read already settled otherwise."
+    },
+    {
+      "id": "swap-leg-soqucoin-block-of-a-spend-not-held",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestASpendWithTheSecretNamesNoBlockThatLeftTheChain",
+      "find": "err == nil && hash != s.Block {",
+      "replace": "err == nil && hash == \"\" {",
+      "why": "FindSpend returns a claim from a block that left the chain while it was read, for the secret's sake. The machine counts the depth of a spend from its height, so the leg names the block only while the node holds it there."
+    },
+    {
+      "id": "swap-leg-soqucoin-no-spend-at-another-tip",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegClaimsRaisesAndReadsTheSpend",
+      "find": "case info.BestBlockHash != out.BestBlock:",
+      "replace": "case info.BestBlockHash == \"\":",
+      "why": "The output is read as unspent at one tip and the mempool after it. A block between the two can take a spend out of the mempool, and the two reads together would then say that nothing spends the output."
+    },
+    {
+      "id": "swap-leg-soqucoin-unsent-after-a-broadcast",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestASendThatReachedANodeIsNeverReportedUnsent",
+      "find": "if err != nil && !n.asked {",
+      "replace": "if err != nil {",
+      "why": "After ErrUnsent a machine treats the secret as not shown and keeps the margin of the first show. An error of a broadcast the node took is no such answer: the transaction may be at the node."
+    },
+    {
+      "id": "swap-leg-soqucoin-broadcast-after-the-time-is-over",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegAnswersUnsentOnlyWhileNothingLeftTheProcess",
+      "find": "if err := ctx.Err(); err != nil {",
+      "replace": "if err := ctx.Err(); err != nil && n.asked {",
+      "why": "The signer and the record are not bounded in time. When the time of the call ends in them, the leg hands the node nothing and says so with ErrUnsent."
+    },
+    {
+      "id": "swap-leg-soqucoin-find-an-output-below-the-amount",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFindsTheLockThenTheLaterOutputsOfTheAmount",
+      "find": "if f.Output.Value < terms.Amount {",
+      "replace": "if f.Output.Value < 0 {",
+      "why": "Anyone who knows the script can pay it. Find returns the outputs of the amount or more, and a machine counts them: a small payment of a stranger would read as a second output of the lock."
+    },
+    {
+      "id": "swap-leg-soqucoin-bytes-of-another-transaction",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegClaimsRaisesAndReadsTheSpend",
+      "find": "if err != nil || t.TxID() != txid {",
+      "replace": "if err != nil {",
+      "why": "A raise is of the transaction the caller named. Bytes the node serves under an identifier they do not hash to are another transaction, and the leg raises none on them."
+    },
+    {
+      "id": "swap-leg-soqucoin-transaction-not-served",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFindsTheLockThenTheLaterOutputsOfTheAmount",
+      "find": "refusal.Code == rpc.CodeInvalidAddressOrKey {",
+      "replace": "refusal.Code == rpc.CodeInvalidParameter {",
+      "why": "A node without a transaction index serves no transaction whose outputs are all spent. Find still names such an output, with no bytes: a spent output of the party's own lock is how a pass reads its refund."
+    },
+    {
+      "id": "swap-leg-soqucoin-mempool-larger-than-read",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
+      "find": "if len(ids) > mempoolRead {",
+      "replace": "if len(ids) > 2*mempoolRead {",
+      "why": "Fund reads a bounded number of mempool entries in the time of one call. With more it cannot say that none pays the script, and it refuses."
+    },
+    {
+      "id": "swap-leg-soqucoin-funding-that-waits",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
+      "find": "if strings.Contains(strings.ToLower(raw), hex.EncodeToString(script)) {",
+      "replace": "if strings.HasPrefix(strings.ToLower(raw), hex.EncodeToString(script)) {",
+      "why": "A record put back to before its funding holds no outpoint, and the read of the blocks does not see a funding that waits. Any waiting entry that holds the script refuses a second funding, whatever its form."
+    },
+    {
+      "id": "swap-leg-soqucoin-mempool-entry-served-no-more",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
+      "find": "return fmt.Errorf(\"the mempool entry %s is served no more\", id)",
+      "replace": "continue",
+      "why": "An entry that left the mempool between the two reads may be in a block by now, where the read of the blocks made before does not show it. Fund refuses, and the next pass reads the blocks again."
+    },
+    {
+      "id": "swap-leg-soqucoin-lock-margin-of-the-depth",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNoLockNearerItsHeightThanTheDepthAndABlock",
+      "find": "LockMargin: htlc.MinDepth(terms.Amount, l.Line30, l.Line120) + 1}",
+      "replace": "LockMargin: htlc.MinDepth(terms.Amount, l.Line30, l.Line120)}",
+      "why": "An audit at the depth needs one block left before the lock height. A funding sent with the depth alone left can pass no audit, and its coin waits for the refund."
+    },
+    {
+      "id": "swap-leg-soqucoin-raise-of-another-transaction",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegClaimsRaisesAndReadsTheSpend",
+      "find": "prevID(t.Inputs[0]) == at.TxID && t.Inputs[0].Vout == at.Index",
+      "replace": "t.Inputs[0].Vout == at.Index",
+      "why": "The record names the claim a raise spends from the name the machine handed the leg. The leg raises only the one spend of the output, or the record would name a transaction the raise does not spend."
+    },
+    {
+      "id": "swap-leg-soqucoin-refund-before-of-another-output",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegRefundsAgainOnlyTheOutputOfTheRefundBefore",
+      "find": "prevID(before.Inputs[0]) != at.TxID || before.Inputs[0].Vout != at.Index {",
+      "replace": "before.Inputs[0].Vout != at.Index {",
+      "why": "RefundAgain takes the output from the refund sent before. With two outputs of one lock, the refund of the first handed over as the one before of the second would send the first again and leave the second."
+    },
+    {
+      "id": "swap-leg-soqucoin-lock-height-above-the-scripts-range",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegOfSoqucoinWantsItsSettingsAndGivesTheKeyHash",
+      "find": "lock.LockHeight > int64(htlc.MaxLockHeight) ||",
+      "replace": "lock.LockHeight > 2*int64(htlc.MaxLockHeight) ||",
+      "why": "The terms hold a lock height in 64 bits and the script in fewer. The leg refuses a height the script cannot hold before it converts it, so no contract of another height is built from the terms."
+    },
+    {
+      "id": "swap-leg-soqucoin-leg-with-no-time-of-its-own",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegOfSoqucoinWantsItsSettingsAndGivesTheKeyHash",
+      "find": "return timed{leg: &soqucoin{s}, limit: s.Limit}, nil",
+      "replace": "return &soqucoin{s}, nil",
+      "why": "The machines set no limit on a call, and a send to one node stands behind a call to the other. A leg handed out without its own time waits on its node as long as the pass does."
+    },
+    {
+      "id": "swap-leg-time-of-a-call-half-of-the-pass",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestANodeIThatNeverAnswersHoldsNoPublicClaimOfLockRBack",
+      "find": "limit = min(limit, time.Until(deadline)/2)",
+      "replace": "limit = min(limit, time.Until(deadline))",
+      "why": "The initiator's public claim of lock R stands behind node I's tip. A call that may take all the pass has left leaves the claim no time when node I never answers."
+    },
+    {
+      "id": "swap-leg-time-of-a-call-the-legs-own",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestALegEndsEveryCallInItsOwnTime",
+      "find": "return context.WithTimeout(ctx, limit)",
+      "replace": "return context.WithTimeout(ctx, 10*limit+time.Second)",
+      "why": "A pass without a deadline of its own is bounded by the leg's time alone. A call that outlasts it keeps a refund waiting behind a node that never answers."
     }
   ]
 }
