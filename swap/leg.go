@@ -25,9 +25,9 @@ var (
 const DefaultLimit = time.Minute
 
 // timed is a leg that ends every call in its own time, as the contract of Leg
-// asks. A call has limit, and no more than half of what the context of the
-// pass has left: after any number of calls that a node did not answer, the
-// pass still has time for a send to the other node.
+// asks: limit, and no more than half of what the pass has left, so that after
+// calls a node did not answer the pass can still send to the other node. The
+// time bounds the node's answers; a signer and a note run to their own end.
 type timed struct {
 	leg   Leg
 	limit time.Duration
