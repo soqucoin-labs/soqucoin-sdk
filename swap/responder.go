@@ -184,8 +184,10 @@ func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 		}
 	}
 	// A record put back as it stood before the secret was read holds none: the
-	// party's own claim of lock I shows it again. A node of chain I that does
-	// not answer holds nothing here: the refund of lock R rests on node R alone.
+	// party's own claim of lock I shows it again. An error from node I holds
+	// nothing here, and the refund of lock R goes on node R's readings alone. A
+	// node I that answers only when the time of the pass is over leaves none
+	// for that refund.
 	if n := r.last(LockI, EntryLockSeen); r.Secret == nil && funded != nil && closed == nil && n != nil {
 		if s, _, err := m.I.spend(ctx, ci, n.found()); err == nil && s.Secret != nil {
 			if err := m.learn(r, LockI, s); err != nil {
