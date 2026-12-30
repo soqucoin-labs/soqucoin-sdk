@@ -397,7 +397,8 @@ func prevID(in tx.TxInput) string {
 // the leg's network: the block of a spend while the node still holds that
 // block at that height, a spend that shows no secret, and ErrNoSpend at the
 // tip the output was read at. A spend that shows the secret is read as a
-// claim: the branch it took is not told here.
+// claim: the branch it took is not told here. A spend the node prints with no
+// witness is an error, htlc.ErrNoWitness, and no refund: it may be a claim.
 func (l *soqucoin) Spend(ctx context.Context, c Contract, at Found) (Spent, error) {
 	terms, err := l.terms(c)
 	if err != nil {

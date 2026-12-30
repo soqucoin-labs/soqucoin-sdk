@@ -55,6 +55,8 @@ type soqNode struct {
 	// and hook runs once when a call of its name is asked.
 	ghosts []string
 	hook   map[string]func()
+	// pruned says the node prints the spends of its blocks without their witnesses.
+	pruned bool
 	// fail is the answer of a call by its name. taken is the answer of a
 	// broadcast the node took all the same. stall makes every call wait for
 	// its context to end.
@@ -284,7 +286,9 @@ func (n *soqNode) GetBlock(ctx context.Context, hash string, verbosity int) (jso
 			for _, in := range t.Inputs {
 				v := vin{TxID: prevID(in), Vout: in.Vout}
 				for _, item := range in.WitnessData {
-					v.Witness = append(v.Witness, hex.EncodeToString(item))
+					if !n.pruned {
+						v.Witness = append(v.Witness, hex.EncodeToString(item))
+					}
 				}
 				e.Vin = append(e.Vin, v)
 			}

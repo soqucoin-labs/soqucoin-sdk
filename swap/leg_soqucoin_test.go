@@ -406,6 +406,12 @@ func TestTheLegClaimsRaisesAndReadsTheSpend(t *testing.T) {
 	if s, err := w.payer.Spend(bg, w.contract, lock); err != nil || s.TxID != claim || s.Height != w.node.tip()-soqDepth+1 || s.Secret == nil {
 		t.Fatalf("Spend of a claim at its depth: %+v, %v", s, err)
 	}
+	// A node that prunes witnesses prints a claim as it prints a refund: the leg answers neither.
+	w.node.pruned = true
+	if s, err := w.payer.Spend(bg, w.contract, lock); !errors.Is(err, htlc.ErrNoWitness) || errors.Is(err, ErrNoSpend) || s != (Spent{}) {
+		t.Fatalf("Spend of a claim the node prints without its witness: %+v, %v", s, err)
+	}
+	w.node.pruned = false
 	if err := w.payee.ClaimPublic(bg, w.contract, lock, w.secret, w.note); err == nil || !errors.Is(err, ErrUnsent) {
 		t.Fatalf("ClaimPublic of an output a block spends: %v", err)
 	}

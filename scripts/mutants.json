@@ -9793,6 +9793,15 @@
       "find": "return context.WithTimeout(ctx, limit)",
       "replace": "return context.WithTimeout(ctx, 10*limit+time.Second)",
       "why": "A pass without a deadline of its own is bounded by the leg's time alone. A call that outlasts it keeps a refund waiting behind a node that never answers."
+    },
+    {
+      "id": "swap-leg-soqucoin-spend-printed-without-its-witness",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegClaimsRaisesAndReadsTheSpend",
+      "find": "if !shown && !errors.Is(err, htlc.ErrNoSecret) {",
+      "replace": "if !shown && !errors.Is(err, htlc.ErrNoSecret) && !errors.Is(err, htlc.ErrNoWitness) {",
+      "why": "A node that prunes witnesses prints a claim below its limit as it prints a refund. Answered as a spend with no secret, it would have the party that funded the lock close on a refund while the other party holds the coin the secret opens."
     }
   ]
 }
