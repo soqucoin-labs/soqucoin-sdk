@@ -9484,8 +9484,8 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestARecordThatDoesNotFitIsRefused",
-      "find": "follows, raised[e.TxID] = claimed[e.Spends] || raised[e.Spends], true",
-      "replace": "follows, raised[e.TxID] = true, true",
+      "find": "follows, raised[e.TxID] = e.Spends != e.TxID && (claimed[e.Spends] || raised[e.Spends]), true",
+      "replace": "follows, raised[e.TxID] = e.Spends != e.TxID, true",
       "why": "A raise that names no claim of the record and no raise before it is one no claim is given: its bytes never go again, and no pass wrote it."
     },
     {
@@ -9493,7 +9493,7 @@
       "file": "swap/record.go",
       "package": "./swap",
       "test": "TestAWaitingClaimIsRaisedOnceABlock",
-      "find": "claimed[e.Spends] || raised[e.Spends], true",
+      "find": "(claimed[e.Spends] || raised[e.Spends]), true",
       "replace": "claimed[e.Spends], true",
       "why": "On Litecoin and Dogecoin each raise spends the one before. Refused, a claim is raised once and never again."
     },
@@ -9505,6 +9505,15 @@
       "find": "EntryRaise:       {\"their\", true, true},",
       "replace": "EntryRaise:       {\"either\", true, true},",
       "why": "A raise spends a claim, and a claim is of the other party's lock. A raise entry under the party's own lock names a transaction of another lock, and no pass reads it."
+    },
+    {
+      "id": "swap-record-takes-a-raise-that-spends-itself",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestARecordThatDoesNotFitIsRefused",
+      "find": "e.Spends != e.TxID && (claimed",
+      "replace": "(claimed",
+      "why": "No transaction spends itself. A raise entry under an identifier the record already holds, a claim's or a raise's, that names that identifier would be read as a raise of it, and its bytes would go behind it on every pass."
     }
   ]
 }

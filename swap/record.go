@@ -222,8 +222,8 @@ func (r *Record) check() error {
 			follows = claimAt != "" && r.Claims[e.TxID] != "" && isHex(r.Claims[e.TxID], 0)
 			claimed[e.TxID] = true
 		case EntryRaise:
-			// It spends a claim the record holds, or a raise before it.
-			follows, raised[e.TxID] = claimed[e.Spends] || raised[e.Spends], true
+			// It spends a claim the record holds, or a raise before it, and never itself.
+			follows, raised[e.TxID] = e.Spends != e.TxID && (claimed[e.Spends] || raised[e.Spends]), true
 		case EntrySecretSeen:
 			follows, secretSeen = r.Secret != nil, true
 		case EntryWithdrawn:

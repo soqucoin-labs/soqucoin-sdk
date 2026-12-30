@@ -430,6 +430,7 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 		"a raise of the funding":         add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txFunding, Raw: rawPublic}),
 		"a raise that names itself":      add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txRefund, Raw: rawPublic}),
 		"a raise of the party's lock":    add(Entry{Kind: EntryRaise, Lock: LockI, TxID: txRefund, Spends: txClaim, Raw: rawPublic}),
+		"a raise that is the claim":      add(Entry{Kind: EntryRaise, Lock: LockR, TxID: txClaim, Spends: txClaim, Raw: rawPublic}),
 		"a withdrawal after the funding": add(Entry{Kind: EntryWithdrawn}),
 		"a withdrawal that names a lock": func(r *Record) { r.Entries = []Entry{{Kind: EntryWithdrawn, Lock: LockI}}; r.Claims = nil },
 		"a funding after a withdrawal": func(r *Record) {
@@ -439,6 +440,10 @@ func TestARecordThatDoesNotFitIsRefused(t *testing.T) {
 		"a refund with no funding": func(r *Record) {
 			r.Entries = []Entry{{Kind: EntryFundIntent, Lock: LockI}, {Kind: EntryRefund, Lock: LockI, TxID: txRefund, Spends: txFunding, Raw: rawPublic}}
 			r.Claims = nil
+		},
+		"a raise that is a raise before": func(r *Record) {
+			r.Entries = append(r.Entries, Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txClaim, Raw: rawPublic},
+				Entry{Kind: EntryRaise, Lock: LockR, TxID: txRefund, Spends: txRefund, Raw: rawPublic})
 		},
 		"closed with no outcome":         add(Entry{Kind: EntryClosed}),
 		"closed with an outcome unknown": add(Entry{Kind: EntryClosed, Outcome: "won"}),
