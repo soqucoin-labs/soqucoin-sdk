@@ -33,9 +33,9 @@ type SoqucoinNode interface {
 // pay it. Line30 and Line120 are the party's value lines (htlc.Terms). The
 // leg audits an amount at htlc.MinDepth of it under those lines, and the
 // Chain it is run in takes that depth or more. Inputs returns payment outputs
-// of Party.Address to fund from. Limit is the time of one call, DefaultLimit
-// at zero. The leg sets no fee rate: every transaction pays what package htlc
-// reads from the node.
+// of Party.Address to fund from, and a leg with none funds nothing. Limit is
+// the time of one call, DefaultLimit at zero. The leg sets no fee rate: every
+// transaction pays what package htlc reads from the node.
 type Soqucoin struct {
 	Node            SoqucoinNode
 	Party           htlc.Party
@@ -63,10 +63,9 @@ const mempoolRead = 5_000
 // soqucoin is the leg. Every check of a contract is package htlc's.
 type soqucoin struct{ Soqucoin }
 
-// sender is the node as a method that sends uses it. It counts the broadcasts
-// asked of the node, so the leg can say when nothing of a transaction left
-// the process: no broadcast was asked, or the time of the call was over
-// before one was.
+// sender is the node as a method that sends uses it. It notes that a
+// broadcast was asked, so the leg can say when nothing of a transaction left
+// the process: none was asked, or the time of the call was over before one.
 type sender struct {
 	SoqucoinNode
 	asked bool
@@ -157,8 +156,7 @@ func (l *soqucoin) KeyHash(context.Context) ([]byte, error) {
 // raw returns the bytes of a transaction as the node serves them, in hex, and
 // none for one it serves no more: one whose outputs are all spent, on a node
 // without a transaction index, and one that left the mempool. The bytes are
-// not read here. Anyone can pay a script, with a transaction of any form, and
-// one this SDK does not read holds no search and no funding back.
+// not parsed: anyone can pay a script with a transaction of any form.
 func (l *soqucoin) raw(ctx context.Context, txid string) (string, error) {
 	reply, err := l.Node.Call(ctx, "getrawtransaction", txid)
 	if refusal := (*rpc.Error)(nil); errors.As(err, &refusal) && refusal.Code == rpc.CodeInvalidAddressOrKey {
@@ -230,12 +228,10 @@ func (l *soqucoin) Audit(ctx context.Context, c Contract, at Found, toLock int64
 	return err
 }
 
-// pooled refuses while a transaction of the node's mempool pays script. A
-// record that was put back to before its funding holds no outpoint to ask
+// pooled refuses while an entry of the node's mempool holds the script's
+// bytes: a record put back to before its funding holds no outpoint to ask
 // for, and the read of the blocks sees no funding that waits. An entry the
-// node no longer gives may be in a block by now, so it is an error too. An
-// entry is read for the script's bytes and not as a transaction: one that
-// holds them and pays the script nothing refuses as well.
+// node no longer gives may be in a block by now, so it is an error too.
 func (l *soqucoin) pooled(ctx context.Context, script []byte) error {
 	reply, err := l.Node.Call(ctx, "getrawmempool")
 	if err != nil {
@@ -273,6 +269,9 @@ func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, no
 	if err != nil {
 		return nothingSent(err)
 	}
+	if l.Inputs == nil {
+		return nothingSent(fmt.Errorf("%w: the leg of Soqucoin was given no inputs to fund from", ErrSettings))
+	}
 	script, err := terms.Params.OutputScript()
 	if err != nil {
 		return nothingSent(err)
@@ -287,8 +286,7 @@ func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, no
 	f := htlc.Funding{Inputs: inputs, ChangeAddress: l.Party.Address, First: pair == nil, Initiator: pair,
 		LockMargin: htlc.MinDepth(terms.Amount, l.Line30, l.Line120) + 1}
 	node := &sender{SoqucoinNode: l.Node}
-	// The contract is output 0 of a funding of package htlc (BuildFunding).
-	_, _, err = htlc.Fund(ctx, node, l.Party, terms, f, func(txid, raw string) error { return note(txid, 0, raw) })
+	_, _, err = htlc.Fund(ctx, node, l.Party, terms, f, record(note))
 	return node.unsent(err)
 }
 
@@ -307,6 +305,8 @@ func (l *soqucoin) Send(ctx context.Context, rawHex string) error {
 // spend is the destination of a claim and of a refund: the party's address.
 func (l *soqucoin) spend() htlc.Spend { return htlc.Spend{PayToAddress: l.Party.Address} }
 
+// record hands a transaction to a note under index 0: the contract is output
+// 0 of a funding of package htlc (BuildFunding), and a spend has no index.
 func record(note Note) htlc.Record {
 	return func(txid, raw string) error { return note(txid, 0, raw) }
 }

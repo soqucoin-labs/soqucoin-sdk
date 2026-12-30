@@ -563,6 +563,10 @@ func TestTheLegOfSoqucoinWantsItsSettingsAndGivesTheKeyHash(t *testing.T) {
 	if within, ok := leg.(timed); err != nil || !ok || within.limit != DefaultLimit {
 		t.Fatalf("settings with no limit: %v, a leg of %T", err, leg)
 	}
+	// A leg of a party that only claims on this chain is given no inputs, and funds nothing.
+	if err := leg.Fund(bg, w.contract, nil, w.note); !errors.Is(err, ErrSettings) || !errors.Is(err, ErrUnsent) || w.node.calls != 0 {
+		t.Fatalf("Fund of a leg with no inputs: %v; the node was asked %d times", err, w.node.calls)
+	}
 	bad := w.contract
 	bad.Terms.Initiator.LockHeight = int64(htlc.MaxLockHeight) + 1
 	if _, err := w.payee.Find(bg, bad, 0); !errors.Is(err, ErrLeg) || w.node.calls != 0 {
