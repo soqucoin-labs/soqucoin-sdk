@@ -139,6 +139,29 @@ func TestTheRaisesOfAnotherClaimStayBehind(t *testing.T) {
 				c.raised(t, second)
 			})
 
+			// The record holds the claim A, a raise of it, and the claim B, and the node
+			// holds B. A was raised; then A and its raise left the node, which refused
+			// A's bytes, and B was signed and taken. The raise recorded before B is A's.
+			t.Run(name+", a raise recorded before the claim the node holds", func(t *testing.T) {
+				c := at(t, chain)
+				n := c.node
+				n.stuck = true
+				n.mine(1)
+				c.want(StateClaimed)
+				first := c.newest(EntryClaim)
+				n.evict(c.at)
+				delete(n.held, c.newest(EntryRaise).TxID)
+				n.mine(1)
+				n.fail["send"] = errScripted
+				c.want(StateClaiming)
+				n.fail = map[string]error{}
+				second := c.newest(EntryClaim)
+				if second.TxID == first.TxID || !n.held[second.TxID] {
+					t.Fatalf("the newest claim is %.8s and the node holds it: %v, want a second claim that the node holds", second.TxID, n.held[second.TxID])
+				}
+				c.raised(t, second)
+			})
+
 			// The record holds the claim A, a raise of it, and A once more: a leg signed
 			// the same bytes again. The raise before the second entry is still A's.
 			t.Run(name+", a claim recorded twice", func(t *testing.T) {

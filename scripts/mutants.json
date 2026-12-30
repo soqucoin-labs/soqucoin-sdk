@@ -9444,6 +9444,24 @@
       "why": "On Soqucoin each raise spends the claim and takes the place of the raise before. Without it the first raise of a claim is the one that goes again: a node that holds a later one refuses it, and no later raise goes."
     },
     {
+      "id": "swap-machine-a-later-claim-takes-the-place-of-the-one-a-node-holds",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheRaisesOfAnotherClaimStayBehind",
+      "find": "case e.Kind != EntryRaise || out == nil:",
+      "replace": "case out == nil:",
+      "why": "Only a raise follows a claim or takes the place of a raise. A later claim of the lock names nothing it spends, as the claim before it names nothing, so with its kind unread it would take the place of the claim a node holds, and the bytes of a claim the node does not hold would go to it."
+    },
+    {
+      "id": "swap-machine-a-raise-recorded-before-the-claim-is-read-as-its-own",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestTheRaisesOfAnotherClaimStayBehind",
+      "find": "|| out == nil:",
+      "replace": ":",
+      "why": "A raise recorded before the entry of the claim a node holds is the raise of an earlier claim, and no claim is found yet for it to follow. Read as a raise of this claim it is compared with a claim that is not there, and the pass ends before the claim that waits is raised."
+    },
+    {
       "id": "swap-machine-a-raise-on-litecoin-recorded-as-a-child-of-the-claim",
       "file": "swap/machine.go",
       "package": "./swap",
