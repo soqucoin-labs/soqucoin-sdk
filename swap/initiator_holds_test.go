@@ -180,8 +180,9 @@ func TestTheSecondOutputOfLockIIsTakenBackAfterACompletedSwap(t *testing.T) {
 }
 
 // A raise that was recorded and never sent names a transaction no node holds.
-// Its bytes go before the next raise names it; without them every later
-// raise is refused.
+// On Litecoin its bytes go before the next raise names it; without them every
+// later raise is refused. On Bitcoin a raise is the claim signed again: the
+// claim the node holds is raised again, and the recorded one stays unsent.
 func TestARaiseRecordedAndNeverSentGoesBeforeTheNext(t *testing.T) {
 	for _, chain := range []lockpair.Chain{lockpair.Litecoin, lockpair.Bitcoin} {
 		t.Run(string(chain), func(t *testing.T) {
@@ -200,8 +201,14 @@ func TestARaiseRecordedAndNeverSentGoesBeforeTheNext(t *testing.T) {
 			b.want(StateClaimed) // the block the raise was signed in
 			b.r.mine(1)
 			b.want(StateClaimed)
-			if recorded := raise.Raw + r.Claims[raise.TxID]; len(b.r.sent) != 2 || b.r.sent[1] != recorded || len(b.r.raised) != 2 || b.r.raised[1] != raise.TxID {
-				t.Fatalf("chain R was sent %d recorded transactions and asked to raise %v, want the recorded raise sent and then named", len(b.r.sent), b.r.raised)
+			// The claim goes before the first raise. Before the second go the claim and the
+			// child that spends it, and on Bitcoin the claim the node holds, alone and again.
+			last, sends, named := raise.Raw+r.Claims[raise.TxID], 3, raise.TxID
+			if chain == lockpair.Bitcoin {
+				last, sends, named = b.r.sent[0], 2, b.r.raised[0]
+			}
+			if len(b.r.sent) != sends || b.r.sent[sends-1] != last || len(b.r.raised) != 2 || b.r.raised[1] != named || named == "" {
+				t.Fatalf("chain R was sent %d recorded transactions and asked to raise %v", len(b.r.sent), b.r.raised)
 			}
 		})
 	}

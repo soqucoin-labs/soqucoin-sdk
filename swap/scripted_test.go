@@ -32,6 +32,8 @@ var (
 	errOtherChain = errors.New("scripted: the node is of another chain or network")
 	// errNotWaiting: a raise names a transaction the node does not hold.
 	errNotWaiting = errors.New("scripted: the transaction to raise does not wait at the node")
+	// errConflict: a child of a claim whose later child the node holds.
+	errConflict = errors.New("scripted: the node holds a later child of the claim")
 	// errNoReplacement: a spend waits, and the chain's nodes replace none.
 	errNoReplacement = errors.New("scripted: a spend of the output waits and is not replaced")
 )
@@ -93,6 +95,17 @@ type scripted struct {
 	refunds map[string]string
 	misused []string
 	refused int
+	// pairs is lock I as each call of Fund was handed it, nil from an initiator.
+	pairs []*lockpair.Lock
+	// parents names, for the bytes of each raise that is a child, the
+	// transaction it spends: a node takes no child whose parent it does not hold.
+	parents map[string]string
+	// children are the bytes of the raises of a claim on Soqucoin, in the order
+	// signed, and ids their identifiers. There every raise spends the claim and
+	// takes the place of the raise before, so a node that holds a later one
+	// refuses an earlier.
+	children []string
+	ids      map[string]string
 }
 
 // refuse returns the answer a case set for a call.
@@ -163,7 +176,7 @@ func (c counting) Spend(ctx context.Context, k Contract, at Found) (Spent, error
 func newScripted(chain lockpair.Chain, tip int64) *scripted {
 	return &scripted{chain: chain, tip: tip, depth: figures[chain][0], outs: map[Which][]Found{}, spends: map[string]Spent{},
 		fail: map[string]error{}, stop: map[string]bool{}, lost: map[string]string{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{},
-		refunds: map[string]string{}}
+		refunds: map[string]string{}, parents: map[string]string{}, ids: map[string]string{}}
 }
 
 func outpoint(f Found) string { return fmt.Sprintf("%s:%d", f.TxID, f.Index) }
@@ -296,7 +309,8 @@ func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) 
 	return nil
 }
 
-func (l *scripted) Fund(_ context.Context, c Contract, _ *lockpair.Lock, note Note) error {
+func (l *scripted) Fund(_ context.Context, c Contract, pair *lockpair.Lock, note Note) error {
+	l.pairs = append(l.pairs, pair)
 	return l.sign("fund", 1, nil, note, func(txid, raw string) {
 		l.pool = append(l.pool, pending{c.Lock, Found{TxID: txid, Index: 1, Value: lockOf(c).Amount, Raw: raw}})
 	})
@@ -305,6 +319,14 @@ func (l *scripted) Fund(_ context.Context, c Contract, _ *lockpair.Lock, note No
 func (l *scripted) Send(_ context.Context, raw string) error {
 	if err := l.refuse("send"); err != nil {
 		return err
+	}
+	if parent, child := l.parents[raw]; child && !l.held[parent] {
+		return errNotWaiting
+	}
+	for _, later := range l.children[slices.Index(l.children, raw)+1:] {
+		if slices.Contains(l.children, raw) && l.held[l.ids[later]] {
+			return errConflict
+		}
 	}
 	l.sent = append(l.sent, raw)
 	if effect := l.effects[raw]; effect != nil {
@@ -347,10 +369,24 @@ func (l *scripted) Raise(_ context.Context, _ Contract, at Found, waiting string
 	if l.chain == lockpair.Bitcoin {
 		extra = was.Secret[:]
 	}
-	return l.sign("raise", 0, extra, note, func(txid, _ string) {
+	noted := func(txid string, index uint32, raw string) error {
+		switch l.chain {
+		case lockpair.Bitcoin: // the claim signed again
+		case lockpair.Soqucoin: // a child of the claim, in the place of the child before
+			l.parents[raw], l.ids[raw] = was.TxID, txid
+			l.children = append(l.children, raw)
+		default: // a child of the transaction before
+			l.parents[raw] = waiting
+		}
+		return note(txid, index, raw)
+	}
+	return l.sign("raise", 0, extra, noted, func(txid, raw string) {
 		if l.chain == lockpair.Bitcoin {
 			was.TxID = txid
 			l.spends[outpoint(at)] = was
+		}
+		for _, before := range l.children[:max(slices.Index(l.children, raw), 0)] {
+			delete(l.held, l.ids[before])
 		}
 	})
 }

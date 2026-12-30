@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
@@ -146,10 +147,11 @@ func (m *InitiatorMachine) mayRefund(r *Record, tipI Tip, closed *Entry, gone bo
 	return gone || r.last(LockR, EntryClaim) == nil
 }
 
-// Step makes one pass over a swap. It reads the record and both chains, takes
-// at most one step, writes the record before that step, and returns the state.
-// An error means the pass ended early: nothing is inferred from it, and the
-// next pass reads everything again (after ErrMoved too).
+// Step makes one pass over a swap. It reads the record and the chains, signs
+// at most one transaction, writes the record before that transaction is sent,
+// and returns the state. Bytes the record holds may go to a node again on the
+// pass. An error means the pass ended early: nothing is inferred from it, and
+// the next pass reads everything again (after ErrMoved too).
 func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	r, err := m.own(id)
 	if err != nil {
@@ -286,7 +288,7 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		case public: // the record holds the secret as shown: no margin applies
 			return StateClaiming, m.claim(ctx, r, cr, *lockR, tipR, true)
 		case !attention && unspentI && unspentR && m.I.deep(tipI, own[0].Height) && m.R.deep(tipR, lockR.Height) &&
-			r.last(LockI, EntryRefund) == nil &&
+			r.last(LockI, EntryRefund) == nil && m.stands(ctx, r, cr, *lockR) &&
 			m.I.Audit(ctx, ci, own[0], 1) == nil && m.R.Audit(ctx, cr, *lockR, m.R.Depth+m.R.Inclusion) == nil:
 			// The first show: both nodes answered, both locks are unspent, lock I
 			// is the one output of its script at its depth with no refund of it
@@ -312,15 +314,18 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 // raise raises the fee of the party's claim that waits, once a block of chain
 // R. On Bitcoin a raise is a new claim.
 func (m *InitiatorMachine) raise(ctx context.Context, r *Record, cr Contract, lockR Found, tipR Tip, sR Spent) (State, error) {
-	newest := r.last(LockR, EntryClaim, EntryRaise)
-	if sR.Height > 0 || newest == nil || newest.Height >= tipR.Height {
+	newest, held := r.last(LockR, EntryClaim, EntryRaise), r.claimOf(LockR, sR.TxID)
+	if sR.Height > 0 || len(held) == 0 || newest.Height >= tipR.Height {
 		return StateClaimed, nil
 	}
-	// Recorded, and perhaps never sent: its bytes go before a raise names it.
-	if err := m.R.Send(ctx, newest.Raw+r.Claims[newest.TxID]); err != nil {
-		return StateClaimed, err
+	// Recorded, and perhaps never sent: the claim the node holds and its raises
+	// go, in order, before a raise names the last of them.
+	for _, e := range held {
+		if err := m.R.Send(ctx, e.Raw+r.Claims[e.TxID]); err != nil {
+			return StateClaimed, err
+		}
 	}
-	return StateClaimed, m.R.Raise(ctx, cr, lockR, newest.TxID, func(txid string, _ uint32, raw string) error {
+	return StateClaimed, m.R.Raise(ctx, cr, lockR, held[len(held)-1].TxID, func(txid string, _ uint32, raw string) error {
 		if e := (Entry{Kind: EntryClaim, Lock: LockR, TxID: txid, Height: tipR.Height}); r.Terms.Responder.Chain == lockpair.Bitcoin {
 			return m.add(r, raw, e)
 		}
@@ -358,6 +363,17 @@ func (m *InitiatorMachine) lockR(ctx context.Context, r *Record, cr Contract, er
 	return &found[0], nil
 }
 
+// stands holds a lock R the record noted on an earlier pass to the chain as
+// it is now: an output of its script in the block and at the height noted.
+// The first show counts the depth from that height.
+func (m *InitiatorMachine) stands(ctx context.Context, r *Record, cr Contract, at Found) bool {
+	if r.last(LockR, EntryLockSeen) == nil {
+		return true // found on this pass
+	}
+	found, err := m.R.Find(ctx, cr, r.TipR.Height-m.R.Depth)
+	return err == nil && slices.Contains(found, at)
+}
+
 // goneR reads lock R for a closed swap: another's spend took it at its depth,
 // so the signed claim of it can no longer confirm. The spend of an output the
 // claim does not name says nothing of the claim (pinnedR).
@@ -379,7 +395,10 @@ func (m *InitiatorMachine) goneR(ctx context.Context, r *Record) (bool, error) {
 // holds no output of the script. A closed swap answers its closed state. A
 // secret the record holds as public rests on nothing of chain I, so the claim
 // of lock R is closed, raised or sent on node R's readings alone, its lock
-// noted and its intent written first where the record holds none. A signed
+// noted and its intent written first where the record holds none. Step asks
+// node I before it calls press, so that claim stands behind those calls: by
+// the contract of Leg a call that gets no answer ends in the leg's own time
+// with an error, early enough to leave the pass time for the claim. A signed
 // claim the record does not hold as public is public once node R shows it.
 // The state is empty when none applies. A record pinnedR refuses is refused
 // here as in Step.
@@ -501,7 +520,8 @@ func (m *InitiatorMachine) claim(ctx context.Context, r *Record, c Contract, at 
 		return err
 	}
 	if signed := r.last(LockR, EntryClaim); signed != nil {
-		if err := m.R.Send(ctx, r.Claims[signed.TxID]); err == nil || !public {
+		// Another is signed only for a public secret, and at most once a block.
+		if err := m.R.Send(ctx, r.Claims[signed.TxID]); err == nil || !public || signed.Height >= tipR.Height {
 			return sent(err)
 		}
 	}

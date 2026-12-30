@@ -543,7 +543,12 @@ func TestRow20StopAtEachWrite(t *testing.T) {
 			t.Fatalf("Step: %v, want the node's error and the secret held as shown; the record holds %v", err, b.kinds())
 		}
 		// Held as shown, the claim is pressed: the recorded bytes are refused
-		// again, and a public claim is signed in their place, once.
+		// again, and a public claim is signed in their place, once, a block
+		// after the first was signed.
+		if err := b.stepErr(); !errors.Is(err, errScripted) || b.secrets() != 1 {
+			t.Fatalf("Step in the block the claim was signed at: %v after %d calls with the secret", err, b.secrets())
+		}
+		b.r.mine(1)
 		b.want(StateClaiming)
 		b.want(StateClaimed)
 		if b.secrets() != 2 || b.r.calls["signed:claim"] != 1 || b.r.calls["signed:claim-public"] != 1 {
@@ -647,6 +652,7 @@ func TestASecretAChainShowsIsUsedAtOnce(t *testing.T) {
 		b, _ := stoppedAtClaim(t)
 		b.i.spends[outpoint(b.i.outs[LockI][0])] = Spent{TxID: txClaim, Secret: b.rec().Secret}
 		b.r.fail["send"] = errScripted
+		b.r.mine(1) // a block after the first was signed
 		b.want(StateClaiming)
 		if !slices.Equal(b.r.events, []string{"claim-public"}) || len(b.rec().Claims) != 2 {
 			t.Fatalf("chain R was sent %v; the record holds %d claims", b.r.events, len(b.rec().Claims))
@@ -686,6 +692,36 @@ func TestAWaitingClaimIsRaisedOnceABlock(t *testing.T) {
 			b.r.stuck = false
 			b.r.mine(b.r.depth)
 			b.want(ClosedComplete)
+		})
+	}
+}
+
+// A node that lost its mempool gets the claim and its raises again before the
+// next raise: on Litecoin all of them, in order, and on Soqucoin the claim and
+// the newest, which took the place of the ones before.
+func TestTheInitiatorsRaisesGoAgainInOrder(t *testing.T) {
+	for chain, holds := range map[lockpair.Chain]int{lockpair.Litecoin: 5, lockpair.Soqucoin: 2} {
+		t.Run(string(chain), func(t *testing.T) {
+			other := map[lockpair.Chain]lockpair.Chain{lockpair.Litecoin: lockpair.Soqucoin, lockpair.Soqucoin: lockpair.Litecoin}[chain]
+			b, lockR := atClaim(t, [2]lockpair.Chain{other, chain})
+			b.r.stuck = true
+			b.want(StateClaimed)
+			for range 3 {
+				b.r.mine(1)
+				b.want(StateClaimed)
+			}
+			if len(b.r.raised) != 3 {
+				t.Fatalf("%d raises in three blocks", len(b.r.raised))
+			}
+			b.r.evict(lockR) // the node lost the claim and its raises
+			clear(b.r.held)
+			b.want(StateClaiming) // the recorded claim goes again
+			b.r.mine(1)
+			b.want(StateClaimed)
+			r := b.rec()
+			if len(b.r.raised) != 4 || b.r.raised[3] != r.Entries[len(r.Entries)-2].TxID || len(b.r.held) != holds {
+				t.Fatalf("the raises named %v, and the node holds %d transactions of %d", b.r.raised, len(b.r.held), holds)
+			}
 		})
 	}
 }

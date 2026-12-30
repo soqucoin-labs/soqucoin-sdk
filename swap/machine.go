@@ -36,6 +36,7 @@ var (
 type State string
 
 const (
+	StateWatching  State = "watching"  // a responder waits for lock I before it sends its coin
 	StateFunding   State = "funding"   // the funding of the party's lock is in no block yet
 	StateLocked    State = "locked"    // the party's lock is funded and it waits for the other side
 	StateClaiming  State = "claiming"  // a claim is intended or signed, and no node holds it
@@ -95,6 +96,11 @@ type Note func(txid string, index uint32, rawHex string) error
 // nothing about the chain: the machine reads nothing of the chain from one.
 // After a note, an error of a method that sends says that the node may hold
 // the transaction, unless it is ErrUnsent.
+//
+// A leg ends every call in its own time, with an error when its node has not
+// answered by then, and early enough that the pass has time left to send its
+// claim or its refund. The machines set no limit on a call, and a send to one
+// node can stand behind a call to the other.
 type Leg interface {
 	// Tip reads the node's tip, the hash as 32 bytes in lowercase hex. It refuses
 	// a node that is not of the side's chain and network, and one not synchronised.
@@ -234,6 +240,34 @@ func (r *Record) last(lock Which, kinds ...string) *Entry {
 		}
 	}
 	return nil
+}
+
+// claimOf returns what a node is to hold before a raise: the claim of a lock
+// that the record holds under an identifier, with the raises recorded after
+// it, in order. On Litecoin and Dogecoin each raise spends the one before, and
+// a node takes none whose parent it does not hold. On Soqucoin each raise
+// spends the claim and takes the place of the raise before, so the newest
+// alone follows the claim. On Bitcoin a raise is a claim. An entry does not
+// name the transaction its raise spends: where the record holds a later claim
+// with raises of its own, they are returned too, and a node refuses them.
+func (r *Record) claimOf(lock Which, txid string) []Entry {
+	chain := r.Terms.Initiator.Chain
+	if lock == LockR {
+		chain = r.Terms.Responder.Chain
+	}
+	var out []Entry
+	for _, e := range r.Entries {
+		switch {
+		case e.Lock != lock:
+		case e.Kind == EntryClaim && e.TxID == txid:
+			out = []Entry{e}
+		case e.Kind == EntryRaise && len(out) > 1 && chain == lockpair.Soqucoin:
+			out[1] = e
+		case e.Kind == EntryRaise && out != nil:
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // refundOf returns the newest refund the record holds of an output, or nil.
