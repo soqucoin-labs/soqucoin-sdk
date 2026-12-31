@@ -164,12 +164,96 @@ SDK reads or broadcasts goes through them.
 
 | | |
 |---|---|
-| Software | `soqucoind` from [github.com/soqucoin/soqucoin](https://github.com/soqucoin/soqucoin) at tag **`v2.6.1`**, the current release (published 29 October 2026). The release carries one consensus rule on mainnet, scheduled in 2.6.0: from block 67,000, expected about 28 November 2026 at the block rate of the two weeks to 22 November, every block must carry the chain id 0x5351 in its version. The rule changes nothing for a current node: every block in mainnet history from block 1 carries the id and every template a Soqucoin Core node builds carries it. A node still on 2.5.x at the height follows a block the upgraded network refuses, if such a block appears, for as long as that branch is the heavier one. Once that node's own chain is 288 or more blocks past the fork, every release refuses the network's headers however heavy the network's chain becomes, and a late upgrade alone does not recover the node. The operator runs `invalidateblock` on the hash of the block without the chain id, or replays the block files with `-reindex`; rebuilding the chainstate alone does neither. Upgrade every mainnet node before the height. The height can move later once, by a point release published no later than 16 November 2026; install it the day it appears. The peer-to-peer protocol version and the on-disk formats are those of 2.5.3, and the RPC interface gains one field (`chainid_required_height` in `getblockchaininfo`, 67000 on mainnet), so the upgrade is a replacement of the two programs with no reindex. A node on 2.6.0 moves to 2.6.1 by the same replacement. An explicit `blockmaxsize=750000`, the old default, should be removed: release 2.6.0 raised the default to 3000000 and an explicit value wins (the 2.6.0 release notes, "The default block template"). The release page carries Linux x64 and arm64 archives with `SHA256SUMS`; they bundle every library except glibc (2.35 or newer, per its `INSTALL.md`; on an older distribution, build from source). Install an archive after checking it against `SHA256SUMS`, or build the `v2.6.1` tag yourself per its `INSTALL.md` or `Dockerfile`. Every mainnet node we operate has run 2.6.1 since 31 October 2026. The golden transaction vector in the tests is the v2.3.0 node's decode; the integration harness ran against a build of the `v2.5.0` tag commit (`9d3ceb4f2d0fe41`) before this SDK tag. Our own builds carry no published digest; one would identify our build machine as much as the software. |
+| Software | `soqucoind` from [github.com/soqucoin/soqucoin](https://github.com/soqucoin/soqucoin) at tag **`v2.7.0`**, the current release (published 18 December 2026). **Every mainnet node runs it before block 131,000**, expected about 13 January 2027. See [The 2.7.0 requirement](#the-270-requirement) and [Syncing a node](#syncing-a-node). |
 | `txindex=1` | **Required, and set before the first start**; adding it later means rebuilding the chainstate with `-reindex-chainstate`. `withdraw.RPCConfirmer`, `rpc.Client.TxConfirmations` and the lost-reply check in `rpc.Client` ask the node for a transaction by id with `getrawtransaction`. Without the index the node finds a mined transaction through the coin record of its outputs. The lookup is `GetTransaction` with `fAllowSlow` in `src/validation.cpp`. Once every output is spent, the record can go at once. It is gone after the node's next coin cache flush (`src/coins.cpp` and `src/txdb.cpp`). Then the node may not find the transaction. It reads as unknown and the withdrawal may never settle in the engine's view. |
 | `disablewallet=1` | The node's wallet is not part of this integration (see [Integration model](#integration-model-read-this-first)). Every mainnet node we operate runs with it. |
 | `server=1` plus `rpcauth` (or `rpcuser` and `rpcpassword`) | The node's RPC is plaintext. Bind it to localhost, where `rpc.Client` connects with no further setting. For a node on another host the client refuses the URL until `AllowRemote` is set (`rpc.ErrRemoteNode`), and with the flag set refuses `http://` to it (`rpc.ErrPlaintextRemote`); the route is a tunnel that ends on this machine or an `https://` TLS terminator in front of the node ([Security Guide](SECURITY.md#network-security)). Loopback is read from the URL as written, the name `localhost` or a dotted-quad or bracketed IPv6 literal in `127.0.0.0/8` or `::1`, and nothing is resolved: a Docker service name, `host.docker.internal` or a Kubernetes service is a remote host to the client and needs the same route. |
 | `stagenet=1` | For the staging network. Omit it for mainnet. |
 | `dbcache` | The nodes in [Sizing, measured](#sizing-measured) run 512 MB; the node's default is 450. |
+
+#### The 2.7.0 requirement
+
+Run 2.7.0 on every mainnet node before block 131,000. The date above assumes 1,384 blocks a day.
+From that block 2.7.0 enforces the rules of witness version 6.
+
+A 2.6.x node doesn't enforce them. It accepts a spend that 2.7.0 refuses. It can then follow a
+branch that the network abandons. A confirmation seen there is undone. A node upgraded after it
+connected such a block stays on that branch. Its operator then runs
+`soqucoin-cli invalidateblock <hash>` on the earliest block that 2.7.0 refuses.
+
+The height can move later once. The share of 2.7.0 blocks is read at block 121,000, expected about
+6 January 2027. Below 90 percent, a point release is cut that day with a later height. Install it
+the day it appears.
+
+To move a node from 2.6.x:
+
+1. Check `soqucoin.conf` for the three options in the table below. 2.7.0 refuses to start on a value
+   outside the ranges shown. Remove an explicit `blockmaxsize=750000`. The default has been 3000000
+   since 2.6.0. An explicit value wins over it.
+2. Stop the node.
+3. Replace `soqucoind` and `soqucoin-cli`.
+4. Start the node.
+
+| Option | Default | Values 2.7.0 accepts |
+|---|---|---|
+| `blockmintxfee` | 0.01 SOQ per kB | An amount from 0 to 10000, no higher than `blockbulktxfee` |
+| `blockbulktxfee` | 10 SOQ per kB | An amount above 0 and up to 10000, no lower than `blockmintxfee` |
+| `blocklaneweight` | 200000 | A whole number, digits only. With the node's wallet enabled, 100000 or more |
+
+An unset option counts at its default. A `blockmintxfee` above 10 therefore needs a `blockbulktxfee`
+at least as high. `blockbulktxfee` and `blocklaneweight` are new in 2.7.0. A 2.6.x configuration can
+hold only the first of the three.
+
+The data directory carries over with no reindex. The on-disk formats and the peer-to-peer protocol
+version are unchanged. A node that last ran 2.5.0 or older needs a fresh data directory.
+
+Then confirm the release:
+
+```bash
+soqucoind -version | head -1
+soqucoin-cli getnetworkinfo | grep subversion
+soqucoin-cli getblockchaininfo | grep -A3 activation_heights
+```
+
+A release archive prints `v2.7.0.0-c7944d8`. The subversion is `/Soqucoin Core:2.7.0/`. Mainnet shows
+131000 for each of the three `activation_heights`.
+
+The release page carries Linux x64 and arm64 archives. They bundle every library except glibc. Yours
+has to be 2.35 or newer. On an older distribution, build the `v2.7.0` tag from source per its
+`INSTALL.md` or `Dockerfile`. Check an archive against `SHA256SUMS`. Check that file
+against its signature, `SHA256SUMS.asc`. The release key's fingerprint is
+`6CB8525003694A4A1AC8434DAAA487B347D88593`.
+
+Every mainnet node we operate has run 2.7.0 since 20 December 2026. The golden transaction vector in
+the tests is the v2.3.0 node's decode.
+
+#### Syncing a node
+
+A new node syncs from hosts you know. So does a node that was off for more than a day. Use a synced
+node of your own, or the four mainnet seeds the project publishes. Add these options to your start
+command:
+
+```bash
+soqucoind -connect=seed1.soqu.org -connect=seed2.soqu.org -connect=seed3.soqu.org -connect=seed4.soqu.org
+```
+
+For a node of your own, use `-connect=<address>`. Its port 33388 has to be reachable. `txindex=1`
+has to be set before you start a new node.
+
+With `-connect` the node opens connections to those hosts and doesn't look for others. By default
+it takes no incoming connections either. Some lines in `soqucoin.conf` add other peers or turn
+incoming connections back on. Take these out until the node is synced:
+
+- `addnode=` and `connect=`
+- `listen=1`
+- `bind=` and `whitebind=`
+
+The node is synced when `getblockchaininfo` shows `initialblockdownload` as `false` and `blocks` equal
+to `headers`. Restart it without the `-connect` options, then put it into service. The node's own
+[operator guide](https://github.com/soqucoin/soqucoin/blob/main/doc/node-operators.md) covers the same
+steps.
+
+#### Ports
 
 Ports, as `types.Mainnet`, `types.Stagenet` and `types.Regtest` carry them (node
 `src/chainparams.cpp` and `src/chainparamsbase.cpp`):
@@ -287,9 +371,8 @@ client is believed rather than noticed. The ElectrumX client's wire behaviour is
 own protocol tests against a scripted server.
 
 The harness also holds ten cases for the swap contract of the `htlc` package, which this guide does
-not cover. They need a node that reports the activation heights of witness version 6. A node does
-that from commit `8de57e851` of `main`, and no release carries that commit yet. On a release the
-harness skips the ten and prints the reason.
+not cover. They need a node that reports the activation heights of witness version 6. Release 2.7.0
+is the earliest that does. On an older release the harness skips the ten and prints the reason.
 
 ---
 
@@ -1375,11 +1458,13 @@ if est.Fallback {
 feeRate := est.Rate
 ```
 
-A node that has not observed enough transactions reports no estimate; `FeeRateShorsPerVB`
-then returns the floor with `Fallback` set. Log it: a node that never has an estimate is not
-seeing the mempool. `Clamped` is set when the node's rate lay outside the range, and
-`NodeRate` carries that rate. The floor is the miner's default inclusion rate, so nothing the
-node reports lowers a withdrawal below what a default miner mines.
+A 2.7.0 node never answers below its `blockmintxfee`, 0.01 SOQ a kilobyte by default. That is
+`types.RecommendedFeeRate`. A node that has not observed enough transactions answers that rate.
+`Fallback` then stays unset. Two nodes can report no estimate instead: a 2.6.x node, and a 2.7.0
+node with `blockmintxfee=0` while the lane has room. `FeeRateShorsPerVB` then gives
+`types.RecommendedFeeRate` with `Fallback` set. `Clamped` is set when the node's rate lay outside
+the range, and `NodeRate` carries that rate. The floor is the miner's default inclusion rate, so
+nothing the node reports lowers a withdrawal below what a default miner mines.
 
 The bulk rate is 10 SOQ a kilobyte, 1,000,000 shors a vByte. A node estimate at or above it comes
 back as `tx.MaxFeeRateShorsPerVB`, 100,000, with `Clamped` set and the node's rate in `NodeRate`
