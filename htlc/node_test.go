@@ -1061,6 +1061,47 @@ func block(spends ...[3]any) string {
 	return string(raw)
 }
 
+// FindSpend names the block the spend was read in, beside a refund too, and
+// no spend with any other error.
+func TestFindSpendNamesTheBlockOfTheSpend(t *testing.T) {
+	b := newBench(t)
+	claim, refund := b.claim(t), b.refund(t)
+	b.node.info.Blocks, b.node.info.Headers = 8, 8
+	b.node.blocks = map[int64]string{5: block(), 6: block(), 7: block([3]any{claim.TxID(), b.funded, claim.Inputs[0].WitnessData}), 8: block()}
+	ctx := context.Background()
+	hash7, _ := b.node.GetBlockHash(ctx, 7)
+	s, err := FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5)
+	if want := (Spent{TxID: claim.TxID(), Height: 7, Block: hash7, Secret: b.preimage}); err != nil || s != want {
+		t.Fatalf("a claim in block 7: %+v, %v", s, err)
+	}
+	b.node.blocks[7], b.node.blocks[6] = block(), block([3]any{refund.TxID(), b.funded, refund.Inputs[0].WitnessData})
+	hash6, _ := b.node.GetBlockHash(ctx, 6)
+	s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5)
+	if want := (Spent{TxID: refund.TxID(), Height: 6, Block: hash6}); !errors.Is(err, ErrNoSecret) || s != want {
+		t.Fatalf("a refund in block 6: %+v, %v", s, err)
+	}
+	// A refund read in a block the node has replaced since names no spend.
+	b.node.asked, b.node.moved = nil, map[int64]string{6: "hash-of-another-6"}
+	if s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5); !errors.Is(err, ErrTipMoved) || s != (Spent{}) {
+		t.Fatalf("a refund in a block that was replaced: %+v, %v", s, err)
+	}
+	b.node.moved, b.node.blocks[6] = nil, block()
+	if s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5); !errors.Is(err, ErrNoSpend) || s != (Spent{}) {
+		t.Fatalf("no spend: %+v, %v", s, err)
+	}
+	// A claim the node prints with no witness is named beside ErrNoWitness, with its block.
+	b.node.blocks[6] = block([3]any{claim.TxID(), b.funded, [][]byte{}})
+	s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5)
+	if want := (Spent{TxID: claim.TxID(), Height: 6, Block: hash6}); !errors.Is(err, ErrNoWitness) || s != want {
+		t.Fatalf("a claim printed with no witness: %+v, %v", s, err)
+	}
+	// A spend with a witness item that is no hex could not be read, and is not named.
+	b.node.blocks[6] = strings.Replace(block([3]any{claim.TxID(), b.funded, claim.Inputs[0].WitnessData}), hex.EncodeToString(b.preimage[:]), "no hex", 1)
+	if s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5); err == nil || errors.Is(err, ErrNoSecret) || errors.Is(err, ErrNoWitness) || s != (Spent{}) {
+		t.Fatalf("a spend with a witness item that is no hex: %+v, %v", s, err)
+	}
+}
+
 func TestFindSecretReadsTheMinedSpendOfTheOutpoint(t *testing.T) {
 	b := newBench(t)
 	claim, refund := b.claim(t), b.refund(t)
