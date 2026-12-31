@@ -9,6 +9,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/soqucoin-labs/soqucoin-sdk/tx"
+	"github.com/soqucoin-labs/soqucoin-sdk/types"
 )
 
 // put returns the witness with one item replaced.
@@ -143,5 +146,25 @@ func TestFindSpendAndFindWaitingNameTheBranch(t *testing.T) {
 	b.node.spender = held(claim, testFundedValue-claim.Outputs[0].Value, false)
 	if s, err := FindWaiting(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout); err != nil || s != (Spent{TxID: claim.TxID(), Secret: b.preimage}) {
 		t.Errorf("a claim that waits: %+v, %v", s, err)
+	}
+}
+
+// A refund of the payer's that waits with the secret as its trailer is a
+// refund: RefundAgain replaces it as it replaces any refund of the payer's,
+// and names no claim.
+func TestRefundAgainReplacesAWaitingRefundThatCarriesTheSecret(t *testing.T) {
+	b, last := pastLock(t, types.RecommendedFeeRate)
+	carried := *last
+	carried.Inputs = []tx.TxInput{last.Inputs[0]}
+	carried.Inputs[0].WitnessData = slices.Clone(last.Inputs[0].WitnessData)
+	carried.Inputs[0].WitnessData[refundItems-1] = b.preimage[:]
+	b.node.mempoolSpends = true
+	b.node.spender = held(&carried, testFundedValue-last.Outputs[0].Value, false)
+	if s, err := FindWaiting(context.Background(), b.node, b.p, b.funded.TxID, b.funded.Vout); err != nil || !s.Refund || s.Secret != b.preimage {
+		t.Fatalf("FindWaiting: %+v, %v; want a refund that shows the secret", s, err)
+	}
+	refund, _, err := RefundAgain(context.Background(), b.node, b.party(b.payer), b.p, last, Spend{PayToAddress: b.payer.addr}, b.keep)
+	if err != nil || refund == nil || errors.Is(err, ErrClaimWaiting) {
+		t.Fatalf("RefundAgain over a refund that carries the secret: %v, %v; want a refund sent", refund != nil, err)
 	}
 }

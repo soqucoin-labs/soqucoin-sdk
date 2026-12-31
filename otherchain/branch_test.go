@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -97,7 +98,7 @@ func TestTheSpendReadersNameTheBranch(t *testing.T) {
 		if got, err := FindSpend(ctx, blocks(claim), f.p, f.lock, 5); err != nil || got != (Spent{TxID: id(0x71), Height: 6, Block: "hash-6", Secret: f.secret}) {
 			t.Errorf("%s: a claim in a block: %+v, %v", chain, got, err)
 		}
-		if got, err := FindSpend(ctx, blocks(neither), f.p, f.lock, 5); !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) {
+		if got, err := FindSpend(ctx, blocks(neither), f.p, f.lock, 5); !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{}) {
 			t.Errorf("%s: a spend that names neither key, in a block: %+v, %v; want ErrNoBranch", chain, got, err)
 		}
 		if got, err := WaitingSpend(ctx, waits(carries), f.p, f.lock, nil); err != nil || got != (Spent{TxID: id(0x71), Secret: f.secret, Refund: true}) {
@@ -106,8 +107,22 @@ func TestTheSpendReadersNameTheBranch(t *testing.T) {
 		if got, err := WaitingSpend(ctx, waits(refund), f.p, f.lock, nil); !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x71), Refund: true}) {
 			t.Errorf("%s: a refund that waits: %+v, %v", chain, got, err)
 		}
-		if got, err := WaitingSpend(ctx, waits(neither), f.p, f.lock, nil); !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) {
+		if got, err := WaitingSpend(ctx, waits(neither), f.p, f.lock, nil); !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{}) {
 			t.Errorf("%s: a spend that names neither key, waiting: %+v, %v; want ErrNoBranch", chain, got, err)
+		}
+		// A scriptSig the node prints in no hexadecimal form is that error, from both readers.
+		unreadable := func(n *fakeChain, tx map[string]interface{}) *fakeChain {
+			tx["vin"].([]interface{})[0].(map[string]interface{})["scriptSig"] = map[string]string{"hex": "zz"}
+			return n
+		}
+		inBlock := spendWith(id(0x71), f.lock.OutPoint, refund)
+		n := newChain(t, f, map[int64][]map[string]interface{}{5: {coinbase(id(0x50), nil, 50)}, 6: {coinbase(id(0x60), nil, 50), inBlock}})
+		if got, err := FindSpend(ctx, unreadable(n, inBlock), f.p, f.lock, 5); err == nil || !strings.Contains(err.Error(), "the scriptSig of") || errors.Is(err, ErrSpent) {
+			t.Errorf("%s: a scriptSig in no hexadecimal form, in a block: %+v, %v", chain, got, err)
+		}
+		n = waits(refund)
+		if got, err := WaitingSpend(ctx, unreadable(n, n.pool[0]), f.p, f.lock, nil); err == nil || !strings.Contains(err.Error(), "the scriptSig of") || errors.Is(err, ErrSpent) || errors.Is(err, ErrNoSpend) {
+			t.Errorf("%s: a scriptSig in no hexadecimal form, waiting: %+v, %v", chain, got, err)
 		}
 	}
 }

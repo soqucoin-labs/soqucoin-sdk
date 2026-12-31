@@ -43,6 +43,9 @@ var ErrClaimWaiting = errors.New("htlc: a claim of the contract waits in the nod
 // When a claim waits in the node's mempool, RefundAgain sends nothing and
 // returns the secret it shows with ErrClaimWaiting. The secret is taken by
 // its hash alone (SecretFromWitness). Claim the other chain with it at once.
+// A refund of the payer's that waits and carries the secret is no claim
+// (RefundFromWitness): it is replaced as any refund, and FindWaiting reads
+// the secret it shows.
 //
 // Refused before the signer is asked: a last refund that is not one input,
 // one output and the refund's witness (ErrSpendForm); a negative rate
@@ -93,7 +96,9 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 	}
 	if waiting != nil {
 		if secret, err := SecretFromWitness(t.Inputs[index].WitnessData, p); err == nil {
-			return nil, secret, fmt.Errorf("%w: %s shows the secret; nothing was sent", ErrClaimWaiting, waiting.TxID)
+			if refund, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || !refund {
+				return nil, secret, fmt.Errorf("%w: %s shows the secret; nothing was sent", ErrClaimWaiting, waiting.TxID)
+			}
 		}
 	}
 

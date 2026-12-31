@@ -82,11 +82,11 @@ func (c *caseRun) findSpend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Refund: %v", err)
 	}
-	if got, err := waiting(refunded); !errors.Is(err, otherchain.ErrNoSecret) || got != (otherchain.Spent{TxID: rid}) {
+	if got, err := waiting(refunded); !errors.Is(err, otherchain.ErrNoSecret) || got != (otherchain.Spent{TxID: rid, Refund: true}) {
 		t.Errorf("WaitingSpend with the refund in the mempool: got %+v and %v, want the spend with ErrNoSecret", got, err)
 	}
 	r.mine(1)
-	want := otherchain.Spent{TxID: rid, Height: r.height(), Block: r.blockOf(rid)}
+	want := otherchain.Spent{TxID: rid, Height: r.height(), Block: r.blockOf(rid), Refund: true}
 	if got, err := find(refunded, from); !errors.Is(err, otherchain.ErrNoSecret) || got != want {
 		t.Errorf("FindSpend with the refund in a block: got %+v and %v, want %+v with ErrNoSecret", got, err, want)
 	}

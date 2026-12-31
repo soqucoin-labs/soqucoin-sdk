@@ -109,6 +109,22 @@ func TestTheInitiatorReadsTheBranchOfASpend(t *testing.T) {
 			t.Fatalf("%d refunds of the output left of lock I, want one: chain I was sent %v", b.i.calls["signed:refund"], b.i.events)
 		}
 	})
+	t.Run("two outputs of lock I, the first taken back at its depth by a refund that carries the secret: held as shown", func(t *testing.T) {
+		b, _ := stoppedAtClaim(t) // a claim signed and never sent: the record does not hold the secret as shown
+		own := b.i.outs[LockI][0]
+		second := own
+		second.TxID = txFunding
+		b.i.outs[LockI] = append(b.i.outs[LockI], second)
+		b.i.tip = b.terms.Initiator.LockHeight
+		b.i.spends[outpoint(own)] = in(b.i, Spent{TxID: txRefund, Branch: BranchRefund, Secret: b.rec().Secret})
+		b.i.mine(b.i.depth)
+		if b.rec().public() {
+			t.Fatal("the record holds the secret as shown before the pass")
+		}
+		if _, _ = b.m.Step(context.Background(), b.id); !b.rec().public() {
+			t.Fatalf("the secret the first output's refund showed is not held as shown: %v", b.kinds())
+		}
+	})
 	t.Run("lock I, the party's refund with the secret: refunded, and no claim of the responder's", func(t *testing.T) {
 		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 		own := b.locked()

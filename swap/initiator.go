@@ -193,7 +193,11 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	// the one before at its depth.
 	attention := len(own) > 1
 	sI, unspentI, err := m.I.spend(ctx, ci, own[0])
+	var passed Spent // the first spend with the secret among the outputs the pass leaves behind
 	for ; err == nil && len(own) > 1 && !unspentI && (sI.Branch == BranchRefund || closed != nil) && m.I.deep(tipI, sI.Height); own = own[1:] {
+		if passed.Secret == nil {
+			passed = sI
+		}
 		sI, unspentI, err = m.I.spend(ctx, ci, own[1])
 	}
 	if err != nil {
@@ -230,8 +234,12 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		return state, err
 	}
 
-	// A secret any output of lock I shows is public, whichever output the pass is on.
+	// A secret any output of lock I shows is public, whichever output the pass
+	// is on, an output a refund took at its depth among them.
 	shownI := sI
+	if shownI.Secret == nil {
+		shownI = passed
+	}
 	for _, other := range own[1:] {
 		if s, _, err := m.I.spend(ctx, ci, other); err == nil && s.Secret != nil && shownI.Secret == nil {
 			shownI = s

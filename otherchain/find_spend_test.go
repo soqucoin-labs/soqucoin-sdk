@@ -41,8 +41,8 @@ func TestTheSpendReadersTakeTheSecretByItsHashFromTheLocksInputAlone(t *testing.
 
 		c := newChain(t, f, map[int64][]map[string]interface{}{5: {coinbase(id(0x50), nil, 50)}, 6: {coinbase(id(0x60), nil, 50), forged}, 7: {coinbase(id(0x70), nil, 50)}})
 		got, err := FindSpend(context.Background(), c, f.p, f.lock, 5)
-		if !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x71), Height: 6, Block: "hash-6"}) {
-			t.Errorf("%s: a mined spend with a wrong secret: got %+v and %v, want the spend with ErrNoBranch", chain, got, err)
+		if !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{}) || !strings.Contains(err.Error(), id(0x71)) {
+			t.Errorf("%s: a mined spend with a wrong secret: got %+v and %v, want no spend and ErrNoBranch that names it", chain, got, err)
 		}
 		c.blocks[6] = c.blocks[6][:1]
 		c.pool = []map[string]interface{}{forged}
@@ -50,8 +50,8 @@ func TestTheSpendReadersTakeTheSecretByItsHashFromTheLocksInputAlone(t *testing.
 			c.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{{"txid": f.lock.OutPoint.TxID, "vout": f.lock.OutPoint.Index, "spendingtxid": id(0x71)}})
 		}
 		got, err = WaitingSpend(context.Background(), c, f.p, f.lock, nil)
-		if !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x71)}) {
-			t.Errorf("%s: a waiting spend with a wrong secret: got %+v and %v, want the spend with ErrNoBranch", chain, got, err)
+		if !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{}) || !strings.Contains(err.Error(), id(0x71)) {
+			t.Errorf("%s: a waiting spend with a wrong secret: got %+v and %v, want no spend and ErrNoBranch that names it", chain, got, err)
 		}
 
 		// The lock's input second, behind an input with other pushes: the

@@ -52,6 +52,18 @@ func TestARefundWhoseTrailerIsTheSecretIsMinedAndReadAsARefund(t *testing.T) {
 		t.Fatalf("FindSpend: %+v, %v; want a refund in block %d that shows the secret", s, err, height)
 	}
 
+	// While such a refund waits, RefundAgain replaces it as a refund of the payer's.
+	third := b.fund(b.contract(secret[:], lock))
+	last := b.handSpend(p, third, hand{who: b.payer, selector: []byte{}, sequence: htlc.RefundSequence, lockTime: uint32(lock)})
+	carried := b.handSpend(p, third, hand{who: b.payer, selector: []byte{}, sequence: htlc.RefundSequence, lockTime: uint32(lock)})
+	carried.Inputs[0].WitnessData[4] = secret[:]
+	b.accepted("a second refund whose trailer is the secret", carried)
+	payer, _ := b.party(b.payer)
+	again, _, err := htlc.RefundAgain(ctx, b.n.rpc, payer, p, last, htlc.Spend{PayToAddress: b.payer}, nil)
+	if err != nil || again == nil || !b.inMempool(again.TxID()) || b.inMempool(carried.TxID()) {
+		t.Fatalf("RefundAgain over a waiting refund that carries the secret: %v; want its refund in the place of the one that waited", err)
+	}
+
 	// A trailer that begins with another byte is refused by the transaction check.
 	other := b.fund(b.contract(secret[:], lock))
 	refused := b.handSpend(p, other, hand{who: b.payer, selector: []byte{}, sequence: htlc.RefundSequence, lockTime: uint32(lock)})

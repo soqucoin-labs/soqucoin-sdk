@@ -105,7 +105,7 @@ func spendOf(t *printed, l Lock) (spends bool, s Spent, err error) {
 		}
 		script, err := hex.DecodeString(in.ScriptSig.Hex)
 		if err != nil {
-			return true, Spent{}, fmt.Errorf("otherchain: the scriptSig of %s: %w", t.TxID, err)
+			return true, Spent{TxID: t.TxID}, fmt.Errorf("otherchain: the scriptSig of %s: %w", t.TxID, err)
 		}
 		s := Spent{TxID: t.TxID}
 		s.Secret, err = SecretFromScriptSig(script, l.Contract.SecretHash)
@@ -118,6 +118,15 @@ func spendOf(t *printed, l Lock) (spends bool, s Spent, err error) {
 		return true, s, err
 	}
 	return false, Spent{}, nil
+}
+
+// named returns the spend the readers give beside the error shows: none
+// beside ErrNoBranch, which names no spend.
+func named(s Spent, shows error) Spent {
+	if errors.Is(shows, ErrNoBranch) {
+		return Spent{}
+	}
+	return s
 }
 
 // FindSpend returns the transaction that spends l's output in the node's
@@ -141,8 +150,8 @@ func spendOf(t *printed, l Lock) (spends bool, s Spent, err error) {
 // node is asked once more whether it is synchronised. Refund names the
 // branch the spend took, by its key (RefundFromScriptSig), with no error and
 // beside ErrNoSecret; a refund can show the secret. A spend whose scriptSig
-// names neither key is answered with ErrNoBranch, under the conditions of a
-// spend that shows no secret, and is no refund.
+// names neither key is answered with ErrNoBranch and no spend, under the
+// conditions of a spend that shows no secret.
 //
 // An output that is not unspent and that no block of the range spends gives
 // ErrSpent: it was spent below fromHeight, or no block holds it. The output
@@ -193,7 +202,7 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 		if err := atHeight(ctx, n, spend.Height, spend.Block); err != nil {
 			return Spent{}, err
 		}
-		return spend, fmt.Errorf("%w: %s in block %d", shows, spend.TxID, spend.Height)
+		return named(spend, shows), fmt.Errorf("%w: %s in block %d", shows, spend.TxID, spend.Height)
 	case out != nil:
 		return Spent{}, fmt.Errorf("%w: %s:%d, in its blocks", ErrNoSpend, l.OutPoint.TxID, l.OutPoint.Index)
 	}
@@ -224,7 +233,7 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 // The secret is accepted as FindSpend accepts it, and a waiting spend with
 // the secret is returned from a node that is not synchronised. A waiting
 // spend that shows no secret is returned with ErrNoSecret, and one whose
-// scriptSig names neither key of the contract with ErrNoBranch. An output the
+// scriptSig names neither key of the contract with ErrNoBranch and no spend. An output the
 // node does not hold unspent and that no entry spends gives ErrSpent: a
 // block spends it, which FindSpend reads, or no block holds it. The output
 // is asked for once more before that answer: a spend that waited may have
@@ -310,7 +319,7 @@ entries:
 	case refund.TxID != "" && behind != nil:
 		return Spent{}, behind
 	case refund.TxID != "":
-		return refund, fmt.Errorf("%w: %s waits in the mempool", shows, refund.TxID)
+		return named(refund, shows), fmt.Errorf("%w: %s waits in the mempool", shows, refund.TxID)
 	case left > 0:
 		return Spent{}, fmt.Errorf("%w: %d of %d after %d were read", ErrMempoolUnread, left, len(ids), reads)
 	case unread != nil:

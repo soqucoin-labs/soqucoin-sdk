@@ -10693,6 +10693,51 @@
       "find": "case names(under, c.RefundKeyHash):",
       "replace": "case false:",
       "why": "A refund is named by the refund key under the selector, with or without the secret among its pushes."
+    },
+    {
+      "id": "swap-branch-initiator-a-secret-of-an-output-left-behind-dropped",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "\tif shownI.Secret == nil {\n\t\tshownI = passed\n",
+      "replace": "\tif false {\n\t\tshownI = passed\n",
+      "why": "A refund that took an output of lock I at its depth can carry the secret. The pass goes on to the next output, and the secret that refund showed is public all the same."
+    },
+    {
+      "id": "htlc-branch-refund-again-reads-a-waiting-refund-as-a-claim",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestRefundAgainReplacesAWaitingRefundThatCarriesTheSecret",
+      "find": "if refund, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || !refund {",
+      "replace": "if _, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || true {",
+      "why": "A refund of the payer's that waits with the secret as its trailer is no claim. Read as one, the payer's next refund is never sent while it waits."
+    },
+    {
+      "id": "htlc-branch-refund-again-replaces-a-waiting-claim",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestRefundAgainReturnsTheSecretOfAWaitingClaim",
+      "find": "if refund, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || !refund {",
+      "replace": "if refund, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || refund {",
+      "why": "A claim that waits is answered with its secret and nothing is sent."
+    },
+    {
+      "id": "otherchain-branch-the-id-of-an-unreadable-spend-dropped",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "return true, Spent{TxID: t.TxID}, fmt.Errorf(\"otherchain: the scriptSig of %s: %w\", t.TxID, err)",
+      "replace": "return true, Spent{}, fmt.Errorf(\"otherchain: the scriptSig of %s: %w\", t.TxID, err)",
+      "why": "Both readers give the error of a spend only when the spend has an identifier. Without it a scriptSig in no hexadecimal form is answered as an output that nothing spends."
+    },
+    {
+      "id": "otherchain-branch-a-spend-returned-beside-no-branch",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "\tif errors.Is(shows, ErrNoBranch) {\n\t\treturn Spent{}\n",
+      "replace": "\tif false {\n\t\treturn Spent{}\n",
+      "why": "ErrNoBranch names no spend. A spend returned beside it carries a secret beside an error and the zero value of Refund, which is a claim."
     }
   ]
 }
