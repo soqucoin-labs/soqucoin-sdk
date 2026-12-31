@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/htlc"
@@ -55,10 +54,6 @@ func (s Soqucoin) Leg() (Leg, error) {
 	}
 	return timed{leg: &soqucoin{s}, limit: s.Limit}, nil
 }
-
-// mempoolRead is the most entries of a mempool that Fund reads for a funding
-// that waits. With more it refuses: it cannot say that none pays the script.
-const mempoolRead = 5_000
 
 // soqucoin is the leg. Every check of a contract is package htlc's.
 type soqucoin struct{ Soqucoin }
@@ -153,28 +148,10 @@ func (l *soqucoin) KeyHash(context.Context) ([]byte, error) {
 	return hash[:], err
 }
 
-// raw returns the bytes of a transaction as the node serves them, in hex, and
-// none for one it serves no more: one whose outputs are all spent, on a node
-// without a transaction index, and one that left the mempool. The bytes are
-// not parsed: anyone can pay a script with a transaction of any form.
-func (l *soqucoin) raw(ctx context.Context, txid string) (string, error) {
-	reply, err := l.Node.Call(ctx, "getrawtransaction", txid)
-	if refusal := (*rpc.Error)(nil); errors.As(err, &refusal) && refusal.Code == rpc.CodeInvalidAddressOrKey {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-	var raw string
-	if err := json.Unmarshal(reply, &raw); err != nil {
-		return "", fmt.Errorf("the bytes of %s: %w", txid, err)
-	}
-	return raw, nil
-}
-
 // own returns a transaction of the party's own making as the node serves it,
 // held to its identifier, and nil for one the node serves no more.
 func (l *soqucoin) own(ctx context.Context, txid string) (*tx.Transaction, error) {
-	raw, err := l.raw(ctx, txid)
+	raw, err := served(ctx, l.Node, txid)
 	if err != nil || raw == "" {
 		return nil, err
 	}
@@ -205,7 +182,7 @@ func (l *soqucoin) Find(ctx context.Context, c Contract, from int64) ([]Found, e
 		if f.Output.Value < terms.Amount {
 			continue
 		}
-		raw, err := l.raw(ctx, f.Output.TxID)
+		raw, err := served(ctx, l.Node, f.Output.TxID)
 		if err != nil {
 			return nil, err
 		}
@@ -226,37 +203,6 @@ func (l *soqucoin) Audit(ctx context.Context, c Contract, at Found, toLock int64
 	}
 	_, err = htlc.Audit(ctx, l.Node, l.Party, terms, at.TxID, at.Index, toLock)
 	return err
-}
-
-// pooled refuses while an entry of the node's mempool holds the script's
-// bytes: a record put back to before its funding holds no outpoint to ask
-// for, and the read of the blocks sees no funding that waits. An entry the
-// node no longer gives may be in a block by now, so it is an error too.
-func (l *soqucoin) pooled(ctx context.Context, script []byte) error {
-	reply, err := l.Node.Call(ctx, "getrawmempool")
-	if err != nil {
-		return err
-	}
-	var ids []string
-	if err := json.Unmarshal(reply, &ids); err != nil {
-		return fmt.Errorf("the node's mempool: %w", err)
-	}
-	if len(ids) > mempoolRead {
-		return fmt.Errorf("%w: the mempool holds %d entries and %d are read", ErrFundingWaits, len(ids), mempoolRead)
-	}
-	for _, id := range ids {
-		raw, err := l.raw(ctx, id)
-		if err != nil {
-			return fmt.Errorf("the mempool entry %s: %w", id, err)
-		}
-		if raw == "" {
-			return fmt.Errorf("the mempool entry %s is served no more", id)
-		}
-		if strings.Contains(strings.ToLower(raw), hex.EncodeToString(script)) {
-			return fmt.Errorf("%w: %s", ErrFundingWaits, id)
-		}
-	}
-	return nil
 }
 
 // unmoved holds the node's tip to read, the tip the machine searched the
@@ -297,7 +243,7 @@ func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, re
 	if err != nil {
 		return nothingSent(err)
 	}
-	if err := l.pooled(ctx, script); err != nil {
+	if err := pooled(ctx, l.Node, script); err != nil {
 		return nothingSent(err)
 	}
 	if err := l.unmoved(ctx, read); err != nil {

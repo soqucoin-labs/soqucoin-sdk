@@ -9697,7 +9697,7 @@
     },
     {
       "id": "swap-leg-soqucoin-transaction-not-served",
-      "file": "swap/leg_soqucoin.go",
+      "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestTheLegFindsTheLockThenTheLaterOutputsOfTheAmount",
       "find": "refusal.Code == rpc.CodeInvalidAddressOrKey {",
@@ -9706,7 +9706,7 @@
     },
     {
       "id": "swap-leg-soqucoin-mempool-larger-than-read",
-      "file": "swap/leg_soqucoin.go",
+      "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
       "find": "if len(ids) > mempoolRead {",
@@ -9715,7 +9715,7 @@
     },
     {
       "id": "swap-leg-soqucoin-funding-that-waits",
-      "file": "swap/leg_soqucoin.go",
+      "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
       "find": "if strings.Contains(strings.ToLower(raw), hex.EncodeToString(script)) {",
@@ -9724,7 +9724,7 @@
     },
     {
       "id": "swap-leg-soqucoin-mempool-entry-served-no-more",
-      "file": "swap/leg_soqucoin.go",
+      "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
       "find": "return fmt.Errorf(\"the mempool entry %s is served no more\", id)",
@@ -9862,8 +9862,8 @@
       "file": "swap/leg_soqucoin.go",
       "package": "./swap",
       "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
-      "find": "\tif err := l.pooled(ctx, script); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}",
-      "replace": "\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.pooled(ctx, script); err != nil {\n\t\treturn nothingSent(err)\n\t}",
+      "find": "\tif err := pooled(ctx, l.Node, script); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}",
+      "replace": "\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := pooled(ctx, l.Node, script); err != nil {\n\t\treturn nothingSent(err)\n\t}",
       "why": "The node's tip is asked for after the mempool is read. Asked for before, a block that comes between the two answers is not seen, and the funding it took is in neither read."
     },
     {
@@ -10099,6 +10099,339 @@
       "find": "\tif secretHash == sha256.Sum256(make([]byte, 32)) {\n",
       "replace": "\tif secretHash == sha256.Sum256(make([]byte, 31)) {\n",
       "why": "The hash of 32 zero bytes is the hash of a secret never set, a preimage everyone knows: the holder of the claim key claims the funding and funds nothing."
+    },
+    {
+      "id": "swap-leg-otherchain-node-of-another-network",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": "if json.Unmarshal(reply, &genesis) != nil || genesis != n.genesis {",
+      "replace": "if json.Unmarshal(reply, &genesis) != nil {",
+      "why": "One set of parameters accepts testnet3, testnet4 and signet, and a script is the same bytes on each. The leg holds the node's block 0 to its own genesis hash on every call through the package, so a lock is found, audited, funded and spent on one network."
+    },
+    {
+      "id": "swap-leg-otherchain-broadcast-asked",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainSendThatReachedANodeIsNeverReportedUnsent",
+      "find": "if err != nil && !n.sent {",
+      "replace": "if err != nil {",
+      "why": "A broadcast the node was asked for may have reached it, whatever it answered. Reported as unsent, a claim that shows the secret is treated as one nobody saw."
+    },
+    {
+      "id": "swap-leg-otherchain-call-over-before-the-broadcast",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegClaimsInsideItsMarginAndAfterTheNoteToo",
+      "find": "\t\tif err := ctx.Err(); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\tn.sent = true",
+      "replace": "\t\tn.sent = true",
+      "why": "A note is not bounded in time. A call whose time ended inside it has answered its caller already, and a broadcast made after that answer is one the caller was told did not happen."
+    },
+    {
+      "id": "swap-leg-otherchain-lock-of-another-network",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": " || lock.Network != l.Genesis {",
+      "replace": " {",
+      "why": "A contract names its network by its genesis hash. A leg that takes a lock of another network searches, funds and spends on a chain the terms do not name."
+    },
+    {
+      "id": "swap-leg-otherchain-lock-of-another-chain",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": "lock.Chain != lockpair.Chain(l.Chain) || lock.Network",
+      "replace": "lock.Network",
+      "why": "The key hashes and heights of a lock of another chain are not this chain's. The leg refuses the contract before it asks its node anything."
+    },
+    {
+      "id": "swap-leg-otherchain-contract-that-names-no-lock",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": "(c.Lock != LockI && c.Lock != LockR) || ",
+      "replace": "",
+      "why": "A contract that names neither lock would be read as lock I. The leg refuses it."
+    },
+    {
+      "id": "swap-leg-otherchain-tip-of-another-network",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": " || of.Network != l.Genesis {",
+      "replace": " {",
+      "why": "The machine asks for the tip of a side of the terms. A tip of another network given under that name would be compared with lock heights it does not belong to."
+    },
+    {
+      "id": "swap-leg-otherchain-tip-of-another-chain",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": "if of.Chain != lockpair.Chain(l.Chain) || of.Network",
+      "replace": "if of.Network",
+      "why": "A tip asked of the leg of another chain is refused, with the node not asked."
+    },
+    {
+      "id": "swap-leg-otherchain-lock-height-above-32-bits",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegWantsItsSettings",
+      "find": "lock.LockHeight > math.MaxUint32 ||",
+      "replace": "lock.LockHeight > math.MaxInt64 ||",
+      "why": "The package's lock time is 32 bits. A height above that would be cut to another height, and the script built would be of a contract nobody agreed."
+    },
+    {
+      "id": "swap-leg-otherchain-lock-height-of-zero",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegWantsItsSettings",
+      "find": "if lock.LockHeight < 1 ||",
+      "replace": "if lock.LockHeight < 0 ||",
+      "why": "A lock height of zero is a refund valid at once. The leg refuses the contract."
+    },
+    {
+      "id": "swap-leg-otherchain-claim-key-hash-length",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegWantsItsSettings",
+      "find": "len(lock.ClaimKeyHash) != 20 ||",
+      "replace": "len(lock.ClaimKeyHash) < 20 ||",
+      "why": "A key hash of 32 bytes is Soqucoin's. Cut to 20 it would name a key nobody holds, and the funding could be claimed by no one."
+    },
+    {
+      "id": "swap-leg-otherchain-refund-key-hash-length",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegWantsItsSettings",
+      "find": "len(lock.RefundKeyHash) != 20 {",
+      "replace": "len(lock.RefundKeyHash) < 20 {",
+      "why": "A refund key hash cut to 20 bytes names a key nobody holds, and the funding could never be taken back."
+    },
+    {
+      "id": "swap-leg-otherchain-note-carries-the-index",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFundsWithTheNoteFirstAndByTheLocksRole",
+      "find": "return note(at.TxID, at.Index, rawHex)",
+      "replace": "return note(at.TxID, 0, rawHex)",
+      "why": "A wallet places the contract's output where it will. The record finds its funding again by the index noted."
+    },
+    {
+      "id": "swap-leg-otherchain-no-lock-is-the-legs-answer",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFindsTheLockThenTheOtherOutputsOfTheAmount",
+      "find": "\t\treturn nil, fmt.Errorf(\"%w: %w\", ErrNoLock, err)\n",
+      "replace": "\t\treturn nil, err\n",
+      "why": "The machine reads ErrNoLock as a complete search that found nothing, and any other error as a search that could not tell."
+    },
+    {
+      "id": "swap-leg-otherchain-output-printed-with-no-bytes",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFindsTheLockThenTheOtherOutputsOfTheAmount",
+      "find": "if f.Raw == \"\" {",
+      "replace": "if f.OutPoint.TxID == \"\" {",
+      "why": "The record keeps the bytes of the funding it saw. An output handed on with none would be noted with none."
+    },
+    {
+      "id": "swap-leg-otherchain-holds-counts-the-mempool",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegHoldsAnOutputAndAuditsAsItsPackage",
+      "find": "\"gettxout\", txid, index, true)",
+      "replace": "\"gettxout\", txid, index, false)",
+      "why": "The machine asks Holds before it sends a recorded funding again. A funding that waits is held, and one a waiting spend took is not."
+    },
+    {
+      "id": "swap-leg-otherchain-audit-passes-the-blocks-to-the-lock",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegHoldsAnOutputAndAuditsAsItsPackage",
+      "find": "lock.OutPoint, toLock)",
+      "replace": "lock.OutPoint, 1)",
+      "why": "The machine audits a lock with the depth and the inclusion it needs left before the lock height. A leg that asked for fewer would pass a lock too near its end."
+    },
+    {
+      "id": "swap-leg-otherchain-wallet-holds-a-funding",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFundsNothingWhileAFundingWaits",
+      "find": "if t.Address == address {",
+      "replace": "if t.TxID == address {",
+      "why": "A funding of the party's own that the node's mempool dropped may wait at other nodes. Only the wallet still lists it, and a second funding would lock the amount twice."
+    },
+    {
+      "id": "swap-leg-otherchain-mempool-holds-a-funding",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFundsNothingWhileAFundingWaits",
+      "find": "pooled(ctx, n, script)",
+      "replace": "pooled(ctx, n, append(script, 0xff, 0xff))",
+      "why": "A record put back to before its funding holds no outpoint, and a funding that waits is in no block. The mempool is read for any transaction that pays the script before the wallet builds one."
+    },
+    {
+      "id": "swap-leg-otherchain-tip-asked-for-before-the-mempool",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "\tif err := pooled(ctx, n, script); err != nil {\n\t\treturn err\n\t}\n\tvar best string\n\tif err := ask(ctx, n, &best, \"getbestblockhash\"); err != nil {\n\t\treturn err\n\t}",
+      "replace": "\tvar best string\n\tif err := ask(ctx, n, &best, \"getbestblockhash\"); err != nil {\n\t\treturn err\n\t}\n\tif err := pooled(ctx, n, script); err != nil {\n\t\treturn err\n\t}",
+      "why": "The tip is asked for after the wallet and the mempool are read. Asked for before, a block that comes between the answers takes a waiting funding out of the mempool unseen, and the leg funds a second time."
+    },
+    {
+      "id": "swap-leg-otherchain-another-tip-than-the-search",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "if best != read.Hash {",
+      "replace": "if best == \"\" {",
+      "why": "A funding that waited at the machine's search of the blocks may be in a block by the time the mempool is read. The leg signs only if its node still stands at the block the search was made at."
+    },
+    {
+      "id": "swap-leg-otherchain-tip-with-no-hash",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "} else if read.Hash == \"\" {",
+      "replace": "} else if read.Hash == \"-\" {",
+      "why": "A tip with no hash names no block. Two empty answers compare equal and would let a funding through with no tip held, so the leg refuses such a tip before it asks its node anything."
+    },
+    {
+      "id": "swap-leg-otherchain-pair-of-the-other-role",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFundsWithTheNoteFirstAndByTheLocksRole",
+      "find": "(c.Lock == LockR) != (pair != nil) {",
+      "replace": "c.Lock == LockR && pair == nil {",
+      "why": "The role is the contract's. Lock I handed a lock to be funded against is a caller's mistake, and the leg signs nothing for it."
+    },
+    {
+      "id": "swap-leg-otherchain-bytes-that-are-no-transaction",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegSendsBytesANodeHoldsWithNoError",
+      "find": "\tif err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tnode := l.node()\n\tvar got string",
+      "replace": "\tif err != nil {\n\t\treturn err\n\t}\n\tnode := l.node()\n\tvar got string",
+      "why": "Bytes that parse as no transaction are sent to no node, and the machine reads only ErrUnsent as nothing sent."
+    },
+    {
+      "id": "swap-leg-otherchain-node-names-another-transaction",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegSendsBytesANodeHoldsWithNoError",
+      "find": "!strings.EqualFold(got, id) {",
+      "replace": "!strings.EqualFold(got, got) {",
+      "why": "A node that answers a broadcast with another identifier did not take the bytes it was given, or is not what it is taken for."
+    },
+    {
+      "id": "swap-leg-otherchain-transaction-already-in-a-block",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegSendsBytesANodeHoldsWithNoError",
+      "find": "refusal.Code == rpc.CodeTransactionAlreadyInChain || (",
+      "replace": "refusal.Code == rpc.CodeVerifyRejected || (",
+      "why": "A node refuses bytes a block holds with an output unspent, with its code -27. A pass that sends its record again reads that as held, on a node with no transaction index too."
+    },
+    {
+      "id": "swap-leg-otherchain-transaction-served-from-a-block",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegSendsBytesANodeHoldsWithNoError",
+      "find": "held.Confirmations > 0) {",
+      "replace": "held.Confirmations > 1<<40) {",
+      "why": "A claim whose one output a raise spent is refused as spending missing inputs. The node that serves it from a block holds it, and the machine's next pass would otherwise report its own mined claim as refused."
+    },
+    {
+      "id": "swap-leg-otherchain-claim-passes-the-inclusion",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegClaimsInsideItsMarginAndAfterTheNoteToo",
+      "find": "l.FeePerKB, inclusion, noted(note))",
+      "replace": "l.FeePerKB, lockpair.MinInclusion(lockpair.Chain(l.Chain)), noted(note))",
+      "why": "The inclusion is the party's setting, at or above the chain's floor. A claim made under the floor alone shows the secret with fewer blocks left than the party asked for."
+    },
+    {
+      "id": "swap-leg-otherchain-waiting-spend-of-a-node-behind",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainNodeThatIsBehindNamesNoBlockAndGivesNoNegativeAnswer",
+      "find": "if errors.Is(err, otherchain.ErrNoSpend) || errors.Is(err, otherchain.ErrNodeSyncing) {",
+      "replace": "if errors.Is(err, otherchain.ErrNoSpend) {",
+      "why": "A secret is proved by its hash, whatever node shows it. A node that is behind is still asked for a claim that waits: the party's own claim depends on it."
+    },
+    {
+      "id": "swap-leg-otherchain-entries-read-are-kept",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegReadsALargeMempoolOverSeveralCalls",
+      "find": "\t\tl.seen[lock.OutPoint] = seen\n",
+      "replace": "\t\tl.seen[lock.OutPoint] = new(otherchain.Seen)\n",
+      "why": "On Litecoin and Dogecoin a mempool is read entry by entry, 5,000 a call. With the entries read not kept, anyone who keeps 5,000 transactions in the mempool hides a claim from every pass."
+    },
+    {
+      "id": "swap-leg-otherchain-entries-dropped-once-mined",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegReadsALargeMempoolOverSeveralCalls",
+      "find": "\tif s.Block == \"\" {\n\t\tl.mu.Lock()",
+      "replace": "\t{\n\t\tl.mu.Lock()",
+      "why": "The entries read are kept for a lock whose spend no block holds. Kept after that, a leg that runs many swaps grows by 5,000 identifiers a lock."
+    },
+    {
+      "id": "swap-leg-otherchain-no-spend-is-the-legs-answer",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegReadsTheSpendOfAnOutput",
+      "find": "\t\treturn Spent{}, fmt.Errorf(\"%w: %w\", ErrNoSpend, err)\n",
+      "replace": "\t\treturn Spent{}, err\n",
+      "why": "The machine reads ErrNoSpend as an output that stands, and any other error as a read that could not tell."
+    },
+    {
+      "id": "swap-leg-otherchain-block-that-left-the-chain",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainSpendWithTheSecretNamesNoBlockThatLeftTheChain",
+      "find": "&& hash == s.Block {",
+      "replace": "&& hash != \"\" {",
+      "why": "A secret is returned from a block that has left the chain. The height and the block are given only while the node still holds that block at that height: the machine counts depth from them."
+    },
+    {
+      "id": "swap-leg-otherchain-block-of-a-node-behind",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainNodeThatIsBehindNamesNoBlockAndGivesNoNegativeAnswer",
+      "find": "if _, err := otherchain.Tip(ctx, node, l.params); err == nil && ask(",
+      "replace": "if ask(",
+      "why": "A node that is behind may stand on a chain the network left. Its blocks are named for no spend."
+    },
+    {
+      "id": "swap-leg-otherchain-genesis-of-the-settings",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegWantsItsSettings",
+      "find": "!slices.Contains(p.GenesisHashes(), o.Genesis)",
+      "replace": "slices.Contains(p.GenesisHashes(), \"\")",
+      "why": "The genesis hash of the settings is what every contract and every node is held to. One that is of no network of the parameters, or empty, is refused when the leg is made."
+    },
+    {
+      "id": "swap-leg-otherchain-negative-rate",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegWantsItsSettings",
+      "find": " || o.FeePerKB < 0",
+      "replace": "",
+      "why": "A negative rate is no rate. It is refused when the leg is made and not at the first spend."
+    },
+    {
+      "id": "swap-leg-otherchain-output-below-the-amount",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegFindsTheLockThenTheOtherOutputsOfTheAmount",
+      "find": "if f.Value < amount {",
+      "replace": "if f.Value < 0 {",
+      "why": "Anyone may pay the lock's script any value. An output below the amount is no lock of the terms, and the machine counts the outputs handed to it."
     }
   ]
 }
