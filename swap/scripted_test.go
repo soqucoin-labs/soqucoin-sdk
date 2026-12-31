@@ -36,6 +36,8 @@ var (
 	errConflict = errors.New("scripted: the node holds a later child of the claim")
 	// errNoReplacement: a spend waits, and the chain's nodes replace none.
 	errNoReplacement = errors.New("scripted: a spend of the output waits and is not replaced")
+	// errTipMoved: a funding was asked for at another tip than the node's.
+	errTipMoved = errors.New("scripted: the node's tip is not the one the lock was searched for at")
 )
 
 // figures are the depth and the inclusion a party runs each chain under, the
@@ -144,8 +146,8 @@ func (c counting) Audit(ctx context.Context, k Contract, at Found, toLock int64)
 	return c.count(c.scripted.Audit(ctx, k, at, toLock))
 }
 
-func (c counting) Fund(ctx context.Context, k Contract, pair *lockpair.Lock, note Note) error {
-	return c.count(c.scripted.Fund(ctx, k, pair, note))
+func (c counting) Fund(ctx context.Context, k Contract, pair *lockpair.Lock, read Tip, note Note) error {
+	return c.count(c.scripted.Fund(ctx, k, pair, read, note))
 }
 
 func (c counting) Send(ctx context.Context, raw string) error {
@@ -309,11 +311,32 @@ func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) 
 	return nil
 }
 
-func (l *scripted) Fund(_ context.Context, c Contract, pair *lockpair.Lock, note Note) error {
+// Fund signs nothing while a funding of the lock waits at the node, nor at
+// another tip than the one handed over, as the legs of the SDK sign none.
+func (l *scripted) Fund(_ context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error {
 	l.pairs = append(l.pairs, pair)
+	if slices.ContainsFunc(l.pool, func(p pending) bool { return p.lock == c.Lock }) {
+		return fmt.Errorf("%w: %w", ErrUnsent, ErrFundingWaits)
+	}
+	if read != (Tip{Height: l.tip, Hash: blockHash(l.tip)}) {
+		return fmt.Errorf("%w: %w", ErrUnsent, errTipMoved)
+	}
 	return l.sign("fund", 1, nil, note, func(txid, raw string) {
 		l.pool = append(l.pool, pending{c.Lock, Found{TxID: txid, Index: 1, Value: lockOf(c).Amount, Raw: raw}})
 	})
+}
+
+// late is a leg whose node gets a block just after each search of its blocks:
+// what waited at the search is in that block when the leg reads what waits.
+type late struct {
+	Leg
+	chain *scripted
+}
+
+func (l late) Find(ctx context.Context, c Contract, from int64) ([]Found, error) {
+	found, err := l.Leg.Find(ctx, c, from)
+	l.chain.mine(1)
+	return found, err
 }
 
 func (l *scripted) Send(_ context.Context, raw string) error {

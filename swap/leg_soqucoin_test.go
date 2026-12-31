@@ -115,7 +115,7 @@ func TestALegRefusesATipAndALockOfAnotherNetwork(t *testing.T) {
 		for call, err := range map[string]error{
 			"Find": findErr, "Spend": spendErr,
 			"Audit":       w.payee.Audit(bg, c, lock, 1),
-			"Fund":        w.payer.Fund(bg, c, nil, w.note),
+			"Fund":        w.payer.Fund(bg, c, nil, w.tip(), w.note),
 			"Claim":       w.payee.Claim(bg, c, lock, w.secret, 10, w.note),
 			"ClaimPublic": w.payee.ClaimPublic(bg, c, lock, w.secret, w.note),
 			"Raise":       w.payee.Raise(bg, c, lock, lock.TxID, w.note),
@@ -155,7 +155,7 @@ func TestASendThatReachedANodeIsNeverReportedUnsent(t *testing.T) {
 			}
 		}
 		w.node.taken = answer
-		reached("Fund", w.payer.Fund(bg, w.contract, nil, w.note))
+		reached("Fund", w.payer.Fund(bg, w.contract, nil, w.tip(), w.note))
 		w.node.taken = nil
 		w.node.mine(soqDepth)
 		found, err := w.payee.Find(bg, w.contract, soqTip-soqDepth)
@@ -235,7 +235,7 @@ func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 			t.Error("the funding reached the node before the note")
 		}
 	}
-	if err := w.payer.Fund(bg, w.contract, nil, w.note); err != nil || len(w.notes) != 1 || w.indexes[0] != 0 || w.node.sent[0] != w.notes[0] {
+	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err != nil || len(w.notes) != 1 || w.indexes[0] != 0 || w.node.sent[0] != w.notes[0] {
 		t.Fatalf("Fund: %v; noted %v, sent %v", err, w.notes, w.node.sent)
 	}
 	funding, _ := w.node.transaction(w.notes[0])
@@ -245,7 +245,7 @@ func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 	w.onNote = nil
 	refused := func(what string, target error) {
 		t.Helper()
-		if err := w.payer.Fund(bg, w.contract, nil, w.note); err == nil || (target != nil && !errors.Is(err, target)) || !errors.Is(err, ErrUnsent) || len(w.notes) != 1 || len(w.node.sent) != 1 {
+		if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err == nil || (target != nil && !errors.Is(err, target)) || !errors.Is(err, ErrUnsent) || len(w.notes) != 1 || len(w.node.sent) != 1 {
 			t.Fatalf("Fund with %s: %v; noted %d, sent %d", what, err, len(w.notes), len(w.node.sent))
 		}
 	}
@@ -265,7 +265,7 @@ func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 	w.node.bytes = func(*tx.Transaction) string { return "ff" + strings.ToUpper(hex.EncodeToString(w.script())) }
 	refused("an entry that is no transaction the SDK reads and holds the script", ErrFundingWaits)
 	w.node.bytes = func(*tx.Transaction) string { return "ff" }
-	if err := w.payer.Fund(bg, w.contract, nil, w.note); err != nil || len(w.notes) != 2 {
+	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err != nil || len(w.notes) != 2 {
 		t.Fatalf("Fund with an entry that is no transaction the SDK reads: %v", err)
 	}
 	w.notes, w.node.sent, w.node.bytes, w.node.pool = w.notes[:1], w.node.sent[:1], nil, nil
@@ -274,39 +274,90 @@ func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 	}
 	refused("more entries than are read", ErrFundingWaits)
 	w.node.pool = w.node.pool[1:]
-	if err := w.payer.Fund(bg, w.contract, nil, w.note); err != nil || len(w.notes) != 2 {
+	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err != nil || len(w.notes) != 2 {
 		t.Fatalf("Fund with %d entries that pay other scripts: %v", mempoolRead, err)
+	}
+}
+
+// A funding that waited when the blocks were searched, and that a block takes
+// before the leg reads the mempool, is in neither read. The leg signs at the
+// tip the blocks were searched at, and at no other.
+func TestTheLegFundsNothingOnceABlockFollowedTheSearch(t *testing.T) {
+	w := newSoqWorld(t)
+	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err != nil {
+		t.Fatal(err)
+	}
+	// A machine whose record holds no funding reads the tip, which is the
+	// node's best block, and searches the blocks, which hold no lock.
+	read := w.tip()
+	if tip, err := w.payer.Tip(bg, w.terms.Initiator.Side); err != nil || tip != read {
+		t.Fatalf("Tip: %v, %v; want the node's best block, %v", tip, err, read)
+	}
+	if _, err := w.payer.Find(bg, w.contract, soqTip-soqDepth); !errors.Is(err, ErrNoLock) {
+		t.Fatalf("Find with the funding in no block: %v", err)
+	}
+	// A refusal signs nothing, and does not ask for the inputs to fund from.
+	refused := func(what string, read Tip, target error) {
+		t.Helper()
+		signed, sent, asked := len(w.notes), len(w.node.sent), w.funded
+		err := w.payer.Fund(bg, w.contract, nil, read, w.note)
+		if !errors.Is(err, target) || !errors.Is(err, ErrUnsent) || len(w.notes) != signed || len(w.node.sent) != sent || w.funded != asked {
+			t.Fatalf("Fund with %s: %v; %d signed, %d sent, inputs asked for %d times", what, err, len(w.notes)-signed, len(w.node.sent)-sent, w.funded-asked)
+		}
+	}
+	w.node.hook["getrawmempool"] = func() { w.node.mine(1) } // the block comes just before the mempool is read
+	refused("the first funding mined after the search", read, htlc.ErrTipMoved)
+	if lock, err := w.payer.Find(bg, w.contract, soqTip-soqDepth); err != nil || len(lock) != 1 || lock[0].TxID != w.notes[0] {
+		t.Fatalf("the next search: %v, %v; want the first funding", lock, err)
+	}
+
+	// A block with no funding in it costs one pass: the next funds.
+	w = newSoqWorld(t)
+	read = w.tip()
+	w.node.mine(1)
+	refused("a block after the search", read, htlc.ErrTipMoved)
+	refused("a tip with no hash", Tip{Height: w.node.tip()}, htlc.ErrTipMoved)
+	// A block comes before the mempool is read, and the node then gives no
+	// tip, once: nothing says that no block followed the search.
+	w.node.hook["getrawmempool"] = func() {
+		w.node.mine(1)
+		w.node.fail["info"] = errScripted
+		w.node.hook["info"] = func() { w.node.hook["info"] = func() { delete(w.node.fail, "info") } }
+	}
+	refused("a tip the node does not give after the mempool", w.tip(), errScripted)
+	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err != nil || len(w.notes) != 1 || len(w.node.sent) != 1 {
+		t.Fatalf("Fund at the tip of the search: %v; %d signed, %d sent", err, len(w.notes), len(w.node.sent))
 	}
 }
 
 func TestTheLegFundsSecondOnlyUnderAPairThatStillHolds(t *testing.T) {
 	w := newSoqWorld(t)
 	pair := w.asLockR()
-	if err := w.payer.Fund(bg, w.contract, pair, w.note); err != nil || len(w.node.sent) != 1 {
+	if err := w.payer.Fund(bg, w.contract, pair, w.tip(), w.note); err != nil || len(w.node.sent) != 1 {
 		t.Fatalf("Fund under a pair that holds: %v", err)
 	}
 	w = newSoqWorld(t)
 	pair = w.asLockR()
 	// The record takes three days: the pair holds no more when the note returns.
 	w.onNote = func() { pair.ReadAt = pair.ReadAt.Add(-72 * time.Hour) }
-	err := w.payer.Fund(bg, w.contract, pair, w.note)
+	err := w.payer.Fund(bg, w.contract, pair, w.tip(), w.note)
 	if !errors.Is(err, lockpair.ErrPair) || !errors.Is(err, ErrUnsent) || len(w.notes) != 1 || len(w.node.sent) != 0 {
 		t.Fatalf("Fund under a pair that no longer holds after the note: %v; noted %d, sent %d", err, len(w.notes), len(w.node.sent))
 	}
 	w = newSoqWorld(t)
 	pair = w.asLockR()
 	pair.LockHeight = pair.Tip + 150 // lock I ends before lock R
-	if err := w.payer.Fund(bg, w.contract, pair, w.note); !errors.Is(err, lockpair.ErrPair) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
+	if err := w.payer.Fund(bg, w.contract, pair, w.tip(), w.note); !errors.Is(err, lockpair.ErrPair) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
 		t.Fatalf("Fund under a pair that does not hold: %v; noted %d", err, len(w.notes))
 	}
 	// The role is the contract's. Lock R with no lock I, and lock I with one, sign nothing.
 	w = newSoqWorld(t)
 	w.asLockR()
-	if err := w.payer.Fund(bg, w.contract, nil, w.note); !errors.Is(err, htlc.ErrRole) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
+	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); !errors.Is(err, htlc.ErrRole) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
 		t.Fatalf("Fund of lock R with no lock I: %v; noted %d, sent %d", err, len(w.notes), len(w.node.sent))
 	}
 	w = newSoqWorld(t)
-	if err := w.payer.Fund(bg, w.contract, newSoqWorld(t).asLockR(), w.note); !errors.Is(err, htlc.ErrRole) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
+	if err := w.payer.Fund(bg, w.contract, newSoqWorld(t).asLockR(), w.tip(), w.note); !errors.Is(err, htlc.ErrRole) || !errors.Is(err, ErrUnsent) || len(w.notes) != 0 {
 		t.Fatalf("Fund of lock I with a lock I beside it: %v; noted %d, sent %d", err, len(w.notes), len(w.node.sent))
 	}
 }
@@ -315,7 +366,7 @@ func TestTheLegFundsNoLockNearerItsHeightThanTheDepthAndABlock(t *testing.T) {
 	for left, want := range map[int64]error{soqDepth: htlc.ErrLockTooNear, soqDepth + 1: nil} {
 		w := newSoqWorld(t)
 		w.node.mine(soqLock - left - w.node.tip())
-		if err := w.payer.Fund(bg, w.contract, nil, w.note); !errors.Is(err, want) || (want != nil && (!errors.Is(err, ErrUnsent) || len(w.notes) != 0)) {
+		if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); !errors.Is(err, want) || (want != nil && (!errors.Is(err, ErrUnsent) || len(w.notes) != 0)) {
 			t.Errorf("Fund %d blocks before the lock height: %v; noted %d", left, err, len(w.notes))
 		}
 	}
@@ -480,7 +531,7 @@ func TestTheLegRefundsAndRefundsAgain(t *testing.T) {
 func TestTheLegRefundsAgainOnlyTheOutputOfTheRefundBefore(t *testing.T) {
 	w := newSoqWorld(t)
 	w.locked(1)
-	if err := w.payer.Fund(bg, w.contract, nil, w.note); err != nil {
+	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err != nil {
 		t.Fatal(err)
 	}
 	w.node.mine(soqLock - w.node.tip())
@@ -584,7 +635,7 @@ func TestTheLegOfSoqucoinWantsItsSettingsAndGivesTheKeyHash(t *testing.T) {
 		t.Fatalf("settings with no limit: %v, a leg of %T", err, leg)
 	}
 	// A leg of a party that only claims on this chain is given no inputs, and funds nothing.
-	if err := leg.Fund(bg, w.contract, nil, w.note); !errors.Is(err, ErrSettings) || !errors.Is(err, ErrUnsent) || w.node.calls != 0 {
+	if err := leg.Fund(bg, w.contract, nil, w.tip(), w.note); !errors.Is(err, ErrSettings) || !errors.Is(err, ErrUnsent) || w.node.calls != 0 {
 		t.Fatalf("Fund of a leg with no inputs: %v; the node was asked %d times", err, w.node.calls)
 	}
 	bad := w.contract

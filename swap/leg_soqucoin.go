@@ -259,12 +259,28 @@ func (l *soqucoin) pooled(ctx context.Context, script []byte) error {
 	return nil
 }
 
+// unmoved holds the node's tip to read, the tip the machine searched the
+// blocks at (htlc.ErrTipMoved). It is asked for after the mempool was read: a
+// funding that waited at the search, and is in a block by the time of that
+// read, is in neither, and the tip tells of every such block.
+func (l *soqucoin) unmoved(ctx context.Context, read Tip) error {
+	info, err := l.Node.GetBlockchainInfo(ctx)
+	if err != nil {
+		return err
+	}
+	if info.BestBlockHash != read.Hash {
+		return fmt.Errorf("%w: the blocks were searched at %q and the node's tip is %s", htlc.ErrTipMoved, read.Hash, info.BestBlockHash)
+	}
+	return nil
+}
+
 // Fund is htlc.Fund from the outputs Inputs returns, with the change to the
 // party's address. The lock margin is the depth and one block, as package
 // otherchain holds its fundings to: an audit at the depth needs a block left
 // before the lock height. Nothing is signed while a transaction that pays
-// the script waits at the node (ErrFundingWaits).
-func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, note Note) error {
+// the script waits at the node (ErrFundingWaits), nor at another tip than
+// read, the one the machine searched the blocks at (htlc.ErrTipMoved).
+func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error {
 	terms, err := l.terms(c)
 	if err != nil {
 		return nothingSent(err)
@@ -277,6 +293,9 @@ func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, no
 		return nothingSent(err)
 	}
 	if err := l.pooled(ctx, script); err != nil {
+		return nothingSent(err)
+	}
+	if err := l.unmoved(ctx, read); err != nil {
 		return nothingSent(err)
 	}
 	inputs, err := l.Inputs(ctx)

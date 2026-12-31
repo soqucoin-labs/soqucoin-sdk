@@ -511,10 +511,16 @@ func (w *soqWorld) note(txid string, index uint32, raw string) error {
 	return nil
 }
 
+// tip is the node's tip as a machine reads it before it searches for a lock.
+// The node is not asked.
+func (w *soqWorld) tip() Tip {
+	return Tip{Height: w.node.tip(), Hash: w.node.blocks[w.node.tip()].hash}
+}
+
 // locked funds the contract and returns its lock at a depth.
 func (w *soqWorld) locked(depth int64) Found {
 	w.t.Helper()
-	if err := w.payer.Fund(context.Background(), w.contract, nil, w.note); err != nil {
+	if err := w.payer.Fund(context.Background(), w.contract, nil, w.tip(), w.note); err != nil {
 		w.t.Fatalf("Fund: %v", err)
 	}
 	w.node.mine(depth)

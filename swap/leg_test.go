@@ -30,7 +30,7 @@ func (silent) Send(ctx context.Context, _ string) error                       { 
 func (silent) Spend(ctx context.Context, _ Contract, _ Found) (Spent, error) {
 	return Spent{}, wait(ctx)
 }
-func (silent) Fund(ctx context.Context, _ Contract, _ *lockpair.Lock, _ Note) error {
+func (silent) Fund(ctx context.Context, _ Contract, _ *lockpair.Lock, _ Tip, _ Note) error {
 	return wait(ctx)
 }
 func (silent) Claim(ctx context.Context, _ Contract, _ Found, _ [32]byte, _ int64, _ Note) error {
@@ -81,7 +81,7 @@ func TestALegEndsEveryCallInItsOwnTime(t *testing.T) {
 		"Find":        func(ctx context.Context) error { _, err := leg.Find(ctx, c, 0); return err },
 		"Holds":       func(ctx context.Context) error { _, err := leg.Holds(ctx, "", 0); return err },
 		"Audit":       func(ctx context.Context) error { return leg.Audit(ctx, c, Found{}, 0) },
-		"Fund":        func(ctx context.Context) error { return leg.Fund(ctx, c, nil, note) },
+		"Fund":        func(ctx context.Context) error { return leg.Fund(ctx, c, nil, Tip{}, note) },
 		"Send":        func(ctx context.Context) error { return leg.Send(ctx, "") },
 		"Claim":       func(ctx context.Context) error { return leg.Claim(ctx, c, Found{}, [32]byte{}, 0, note) },
 		"ClaimPublic": func(ctx context.Context) error { return leg.ClaimPublic(ctx, c, Found{}, [32]byte{}, note) },

@@ -72,10 +72,10 @@ func (t timed) Audit(ctx context.Context, c Contract, at Found, toLock int64) er
 	return t.leg.Audit(ctx, c, at, toLock)
 }
 
-func (t timed) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, note Note) error {
+func (t timed) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error {
 	ctx, cancel := t.within(ctx)
 	defer cancel()
-	return t.leg.Fund(ctx, c, pair, note)
+	return t.leg.Fund(ctx, c, pair, read, note)
 }
 
 func (t timed) Send(ctx context.Context, rawHex string) error {

@@ -6,6 +6,7 @@ package swap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -564,5 +565,32 @@ func TestNoFundingGoesAgainOnceTheSecretIsRead(t *testing.T) {
 	}
 	if len(b.r.sent) != 0 || b.fundings() != 1 {
 		t.Fatalf("the recorded funding went again with the secret public: %d sends", len(b.r.sent))
+	}
+}
+
+// The responder's side of the same: a funding of lock R that the record does
+// not hold, mined between the search of the blocks and the leg's read of what
+// waits, is not signed a second time.
+func TestAFundingOfLockRMinedAfterTheSearchIsNotSignedAgain(t *testing.T) {
+	for _, chains := range [][2]lockpair.Chain{soqForLitecoin, {lockpair.Litecoin, lockpair.Soqucoin}} {
+		t.Run(fmt.Sprintf("%s for %s", chains[0], chains[1]), func(t *testing.T) {
+			b := newResponder(t, chains[0], chains[1])
+			b.accept()
+			b.lockI(b.terms.Initiator.Amount, b.i.depth)
+			b.r.pool = append(b.r.pool, pending{LockR, Found{TxID: txLockR, Index: 1, Value: b.terms.Responder.Amount, Raw: rawPublic}})
+			if err := b.stepErr(); !errors.Is(err, ErrFundingWaits) || b.fundings() != 0 {
+				t.Fatalf("with the first funding at the node: %v; %d fundings", err, b.fundings())
+			}
+			seeing := b.m.R.Leg
+			b.m.R.Leg = late{seeing, b.r}
+			if err := b.stepErr(); !errors.Is(err, errTipMoved) || !errors.Is(err, ErrUnsent) || b.fundings() != 0 {
+				t.Fatalf("with the first funding mined after the search: %v; %d fundings", err, b.fundings())
+			}
+			b.m.R.Leg = seeing
+			b.want(StateAttention) // a lock of the script, and no funding in the record
+			if b.fundings() != 0 || len(b.r.outs[LockR]) != 1 || len(b.r.pool) != 0 {
+				t.Fatalf("%d fundings; %d outputs of lock R in blocks", b.fundings(), len(b.r.outs[LockR]))
+			}
+		})
 	}
 }

@@ -291,7 +291,8 @@ func (m *ResponderMachine) see(r *Record, at Found) error {
 // since two outputs open with one secret. A funding is signed once; recorded
 // bytes go again only while the node holds no such output, its mempool
 // counted. Before either send lock I and the pair of lock heights are read
-// again on the pass.
+// again on the pass. tipR is the tip Step read before it searched for lock R:
+// the leg is handed it, and signs at no other.
 func (m *ResponderMachine) fund(ctx context.Context, r *Record, ci, cr Contract, funded *Entry, found bool, tipR Tip) (State, error) {
 	if found || r.Secret != nil || r.last(LockR, EntryRefund) != nil {
 		return StateAttention, nil // also a lock of the script with no funding in the record
@@ -338,7 +339,7 @@ func (m *ResponderMachine) fund(ctx context.Context, r *Record, ci, cr Contract,
 			return "", err
 		}
 	}
-	return StateFunding, m.R.Fund(ctx, cr, &li, func(txid string, index uint32, raw string) error {
+	return StateFunding, m.R.Fund(ctx, cr, &li, tipR, func(txid string, index uint32, raw string) error {
 		return m.add(r, "", Entry{Kind: EntryFunded, Lock: LockR, TxID: txid, Index: index, Raw: raw})
 	})
 }

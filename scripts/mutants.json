@@ -9847,6 +9847,69 @@
       "find": "return t != nil && t.LockTime == 0 && len(t.Inputs) == 1",
       "replace": "return t != nil && len(t.Inputs) == 1",
       "why": "A raise is of a claim. A refund that waits, handed to Raise, would reach the refund branch of htlc.Raise and be signed again as a raise, and the record would hold a raise that spends no claim."
+    },
+    {
+      "id": "swap-leg-soqucoin-funding-at-another-tip-than-the-searchs",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "if info.BestBlockHash != read.Hash {",
+      "replace": "if info.BestBlockHash != read.Hash && false {",
+      "why": "A funding that waited when the blocks were searched, and that a block took before the mempool was read, is in neither read. A record that does not hold it would sign a second funding of one script. Fund signs at the tip of the search and at no other."
+    },
+    {
+      "id": "swap-leg-soqucoin-tip-asked-for-before-the-mempool",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "\tif err := l.pooled(ctx, script); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}",
+      "replace": "\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.pooled(ctx, script); err != nil {\n\t\treturn nothingSent(err)\n\t}",
+      "why": "The node's tip is asked for after the mempool is read. Asked for before, a block that comes between the two answers is not seen, and the funding it took is in neither read."
+    },
+    {
+      "id": "swap-leg-soqucoin-funding-at-a-tip-the-node-does-not-give",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "info, err := l.Node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif info.BestBlockHash != read.Hash {",
+      "replace": "info, err := l.Node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn nil\n\t}\n\tif info.BestBlockHash != read.Hash {",
+      "why": "A node that gives no tip after the mempool was read has not said that no block followed the search. Fund signs nothing on that."
+    },
+    {
+      "id": "swap-leg-soqucoin-tip-with-no-hash",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "return Tip{Height: info.Blocks, Hash: info.BestBlockHash}, nil",
+      "replace": "return Tip{Height: info.Blocks}, nil",
+      "why": "Fund signs at the tip the machine hands over, and that tip is the answer of Tip: the node's best block by its hash. A tip with no hash names no block, and a leg handed it funds nothing on any pass."
+    },
+    {
+      "id": "swap-leg-timed-funding-without-the-tip-of-the-search",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "return t.leg.Fund(ctx, c, pair, read, note)",
+      "replace": "return t.leg.Fund(ctx, c, pair, Tip{}, note)",
+      "why": "The wrapper that gives every call its own time hands the tip of the search on to the leg. A leg handed none funds nothing."
+    },
+    {
+      "id": "swap-machine-funding-at-a-tip-read-after-the-search",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestAFundingOfLockIMinedAfterTheSearchIsNotSignedAgain",
+      "find": "return StateFunding, m.I.Fund(ctx, c, nil, tipI, func(txid string, index uint32, raw string) error {",
+      "replace": "return StateFunding, m.I.Fund(ctx, c, nil, func() Tip { again, _ := m.I.Tip(ctx, r.Terms.Initiator.Side); return again }(), func(txid string, index uint32, raw string) error {",
+      "why": "The leg is handed the tip read before the search for lock I. A tip read after the search tells of no block that came between, and a funding that block took, which the record does not hold, is signed a second time."
+    },
+    {
+      "id": "swap-responder-funding-at-a-tip-read-after-the-search",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestAFundingOfLockRMinedAfterTheSearchIsNotSignedAgain",
+      "find": "return StateFunding, m.R.Fund(ctx, cr, &li, tipR, func(txid string, index uint32, raw string) error {",
+      "replace": "return StateFunding, m.R.Fund(ctx, cr, &li, func() Tip { again, _ := m.R.Tip(ctx, r.Terms.Responder.Side); return again }(), func(txid string, index uint32, raw string) error {",
+      "why": "The leg is handed the tip read before the search for lock R. A tip read after the search tells of no block that came between, and a funding that block took, which the record does not hold, is signed a second time."
     }
   ]
 }

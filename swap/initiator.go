@@ -450,7 +450,8 @@ func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, 
 // open with one secret; recorded bytes go again only while the node holds no
 // such output, its mempool counted. Before either send the pair of lock
 // heights is held to lockpair.Room and lockpair.Check at the live tips, as the
-// responder will hold it.
+// responder will hold it. tipI is the tip Step read before it searched for
+// the lock: the leg is handed it, and signs at no other.
 func (m *InitiatorMachine) fund(ctx context.Context, r *Record, c Contract, funded *Entry, found bool, tipI Tip, at time.Time) (State, error) {
 	if r.public() || r.last(LockR, EntryClaim) != nil {
 		return StateAttention, nil
@@ -485,7 +486,7 @@ func (m *InitiatorMachine) fund(ctx context.Context, r *Record, c Contract, fund
 			return "", err
 		}
 	}
-	return StateFunding, m.I.Fund(ctx, c, nil, func(txid string, index uint32, raw string) error {
+	return StateFunding, m.I.Fund(ctx, c, nil, tipI, func(txid string, index uint32, raw string) error {
 		return m.add(r, "", Entry{Kind: EntryFunded, Lock: LockI, TxID: txid, Index: index, Raw: raw})
 	})
 }
