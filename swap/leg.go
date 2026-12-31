@@ -5,24 +5,84 @@ package swap
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
+	"github.com/soqucoin-labs/soqucoin-sdk/otherchain"
+	"github.com/soqucoin-labs/soqucoin-sdk/rpc"
 )
 
 var (
 	// ErrOtherChain is a leg's refusal of a tip or a contract that is not of
 	// the leg's own chain and network, and of a node that is of another.
 	ErrOtherChain = errors.New("swap: the leg is of another chain or network")
-	// ErrFundingWaits is the refusal of Leg.Fund while its node holds, in no
-	// block yet, a transaction that pays the lock's script.
+	// ErrFundingWaits is the refusal of Leg.Fund while its node, or the wallet
+	// of its node, holds in no block yet a transaction that pays the lock's
+	// script, or a mempool of more entries than the leg reads for one.
 	ErrFundingWaits = errors.New("swap: a transaction that pays the lock's script waits at the node")
 )
 
 // DefaultLimit is the time a leg of the SDK gives one call when its settings
 // name none.
 const DefaultLimit = time.Minute
+
+// mempoolRead is the most entries of a mempool that Fund reads for a funding
+// that waits. With more it refuses: it cannot say that none pays the script.
+const mempoolRead = 5_000
+
+// served returns the bytes of a transaction as the node serves them, in hex, and
+// none for one it serves no more: one whose outputs are all spent, on a node
+// without a transaction index, and one that left the mempool. The bytes are
+// not parsed: anyone can pay a script with a transaction of any form.
+func served(ctx context.Context, n otherchain.Node, txid string) (string, error) {
+	reply, err := n.Call(ctx, "getrawtransaction", txid)
+	if refusal := (*rpc.Error)(nil); errors.As(err, &refusal) && refusal.Code == rpc.CodeInvalidAddressOrKey {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	var raw string
+	if err := json.Unmarshal(reply, &raw); err != nil {
+		return "", fmt.Errorf("the bytes of %s: %w", txid, err)
+	}
+	return raw, nil
+}
+
+// pooled refuses while an entry of the node's mempool holds the script's
+// bytes: a record put back to before its funding holds no outpoint to ask
+// for, and the read of the blocks sees no funding that waits. An entry the
+// node no longer gives may be in a block by now, so it is an error too.
+func pooled(ctx context.Context, n otherchain.Node, script []byte) error {
+	reply, err := n.Call(ctx, "getrawmempool")
+	if err != nil {
+		return err
+	}
+	var ids []string
+	if err := json.Unmarshal(reply, &ids); err != nil {
+		return fmt.Errorf("the node's mempool: %w", err)
+	}
+	if len(ids) > mempoolRead {
+		return fmt.Errorf("%w: the mempool holds %d entries and %d are read", ErrFundingWaits, len(ids), mempoolRead)
+	}
+	for _, id := range ids {
+		raw, err := served(ctx, n, id)
+		if err != nil {
+			return fmt.Errorf("the mempool entry %s: %w", id, err)
+		}
+		if raw == "" {
+			return fmt.Errorf("the mempool entry %s is served no more", id)
+		}
+		if strings.Contains(strings.ToLower(raw), hex.EncodeToString(script)) {
+			return fmt.Errorf("%w: %s", ErrFundingWaits, id)
+		}
+	}
+	return nil
+}
 
 // timed is a leg that ends every call in its own time, as the contract of Leg
 // asks: limit, and no more than half of what the pass has left, so that after
