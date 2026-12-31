@@ -316,6 +316,11 @@ func TestTheLegFundsNothingOnceABlockFollowedTheSearch(t *testing.T) {
 	read = w.tip()
 	w.node.mine(1)
 	refused("a block after the search", read, htlc.ErrTipMoved)
+	// A tip is its block: another block at the height of the search is
+	// another tip.
+	read = w.tip()
+	w.node.replace(w.node.tip())
+	refused("another block at the height of the search", read, htlc.ErrTipMoved)
 	refused("a tip with no hash", Tip{Height: w.node.tip()}, htlc.ErrTipMoved)
 	// A node that gives no hash for its best block has named no tip: two
 	// answers with none are not one tip.

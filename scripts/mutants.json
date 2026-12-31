@@ -9885,6 +9885,15 @@
       "why": "A node that gives no hash for its best block has named no tip. Two such answers are equal and say nothing of the blocks between them, so a tip with no hash holds no funding."
     },
     {
+      "id": "swap-leg-soqucoin-tip-compared-by-its-height",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "if read.Hash == \"\" || info.BestBlockHash != read.Hash {",
+      "replace": "if read.Hash == \"\" || info.Blocks != read.Height {",
+      "why": "Two blocks can stand at one height. A tip compared by its height passes a block that took the place of the one the search ended at, and what that block holds was in neither read."
+    },
+    {
       "id": "swap-leg-soqucoin-tip-with-no-hash",
       "file": "swap/leg_soqucoin.go",
       "package": "./swap",
