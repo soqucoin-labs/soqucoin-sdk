@@ -28,7 +28,7 @@ func claimNode(t *testing.T, f fixture) *fakeNode {
 
 func redeemAt(t *testing.T, n *fakeNode, f fixture, rate int64) (string, error) {
 	t.Helper()
-	return Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, rate, lockpair.MinInclusion(lockpair.Chain(f.p.chain)))
+	return Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, rate, lockpair.MinInclusion(lockpair.Chain(f.p.chain)), nil)
 }
 
 // Redeem at a rate of zero sends the claim at the node's estimate, asked in
@@ -79,13 +79,13 @@ func TestRateZeroTakesTheNodesEstimate(t *testing.T) {
 	const estimate, rate = `{"feerate":0.00100000,"blocks":2}`, 100_000
 	for name, step := range map[string]func(n *fakeNode, rate int64) (string, error){
 		"Refund": func(n *fakeNode, rate int64) (string, error) {
-			return Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, rate)
+			return Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, rate, nil)
 		},
 		"Raise on Bitcoin": func(n *fakeNode, rate int64) (string, error) {
-			return Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, rate)
+			return Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, rate, nil)
 		},
 		"Raise on Litecoin": func(n *fakeNode, rate int64) (string, error) {
-			return Raise(context.Background(), n, g.p, g.lock, idOfTx(t, gClaim), g.claim, rate)
+			return Raise(context.Background(), n, g.p, g.lock, idOfTx(t, gClaim), g.claim, rate, nil)
 		},
 	} {
 		node := func() *fakeNode {
@@ -114,7 +114,7 @@ func TestRateZeroTakesTheNodesEstimate(t *testing.T) {
 	}
 	// A raise at an estimate the claim already pays sends nothing.
 	n := estimating(mempoolNode(t, g, lock, "1.0", nil, gClaim), `{"feerate":0.00010001,"blocks":2}`)
-	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, gClaim), g.claim, 0); !errors.Is(err, ErrRaised) || called(n, "sendrawtransaction") {
+	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, gClaim), g.claim, 0, nil); !errors.Is(err, ErrRaised) || called(n, "sendrawtransaction") {
 		t.Errorf("a raise at the rate paid: %v after %v", err, n.calls)
 	}
 }
@@ -170,15 +170,15 @@ func TestNoUsableEstimateSendsNothing(t *testing.T) {
 	lock := int64(f.lock.Contract.LockTime)
 	claim, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
 	n = estimating(mempoolNode(t, f, lock, "1.0", nil), noData)
-	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 0); !errors.Is(err, ErrEstimate) || called(n, "sendrawtransaction") {
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 0, nil); !errors.Is(err, ErrEstimate) || called(n, "sendrawtransaction") {
 		t.Errorf("Refund: %v after %v", err, n.calls)
 	}
 	n = estimating(mempoolNode(t, f, lock, "1.0", nil, claim), noData)
-	if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, 0); !errors.Is(err, ErrEstimate) || called(n, "sendrawtransaction") {
+	if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, 0, nil); !errors.Is(err, ErrEstimate) || called(n, "sendrawtransaction") {
 		t.Errorf("Raise: %v after %v", err, n.calls)
 	}
 	n = estimating(mempoolNode(t, f, lock, "1.0", nil, claim), `{"feerate":0.0001,"blocks":2}`)
-	if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, -1); err == nil || len(n.calls) != 0 {
+	if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, -1, nil); err == nil || len(n.calls) != 0 {
 		t.Errorf("Raise at -1: %v after %v", err, n.calls)
 	}
 }
@@ -194,7 +194,7 @@ func TestRaiseOnBitcoinBoundsTheReplacement(t *testing.T) {
 	lock := int64(f.lock.Contract.LockTime)
 	claim, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
 	raise := func(n *fakeNode, waiting *Tx, rate int64) error {
-		_, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, waiting), f.claim, rate)
+		_, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, waiting), f.claim, rate, nil)
 		return err
 	}
 	incremental := func(n *fakeNode, figure string) *fakeNode {

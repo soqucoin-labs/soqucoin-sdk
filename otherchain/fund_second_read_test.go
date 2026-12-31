@@ -14,10 +14,14 @@ import (
 )
 
 // bothRoles funds the fixture's contract with 1,000 base units as the party
-// that funds first and as the party that funds second.
+// that funds first, by the secret and by its hash, and as the party that
+// funds second.
 func bothRoles(f fixture) map[string]func(Node, Record) (Lock, error) {
 	ctx, c := context.Background(), f.lock.Contract
 	return map[string]func(Node, Record) (Lock, error){
+		"InitiateByHash": func(n Node, record Record) (Lock, error) {
+			return InitiateByHash(ctx, n, f.p, c.SecretHash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, record)
+		},
 		"Initiate": func(n Node, record Record) (Lock, error) {
 			return Initiate(ctx, n, f.p, f.secret, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, record)
 		},

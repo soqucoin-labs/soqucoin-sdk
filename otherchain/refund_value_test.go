@@ -18,7 +18,7 @@ func TestRefundBuildsOnTheOutputTheNodeHolds(t *testing.T) {
 			"gettxout":           gettxout,
 			"sendrawtransaction": echoID,
 		}}, regtestAt(f, int64(f.lock.Contract.LockTime)))
-		_, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate)
+		_, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate, nil)
 		return n, err
 	}
 

@@ -44,7 +44,7 @@ func TestRefundRaisesARefundThatWaits(t *testing.T) {
 			held := f.lock
 			held.Value = 100_000_700
 			higher := int64(10 * testRate)
-			id, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, higher)
+			id, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, higher, nil)
 			if err != nil {
 				t.Fatalf("a second Refund at a higher rate while the first waits: %v", err)
 			}
@@ -69,7 +69,7 @@ func TestRefundRaisesARefundThatWaits(t *testing.T) {
 				"another script, mempool": {none, txout(t, f, 0, "1.0", []byte{0x51}), ErrWrongScript},
 			} {
 				n := node(c.set, c.withMempool)
-				_, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, higher)
+				_, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, higher, nil)
 				if !errors.Is(err, c.want) || called(n, "sendrawtransaction") {
 					t.Errorf("%s: got %v after %v, want %v with nothing sent", name, err, n.calls, c.want)
 				}

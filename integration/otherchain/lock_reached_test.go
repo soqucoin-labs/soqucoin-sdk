@@ -34,7 +34,7 @@ func TestAuditOfALockWhoseHeightIsReached(t *testing.T) {
 			}
 			r.mine(depth + 1)
 			_, auditErr := otherchain.Audit(ctx, r.rpc, r.p, lock.Contract, amount, lock.OutPoint, 1)
-			if _, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, payTo(t, refundKey), feePerKB); err != nil {
+			if _, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, payTo(t, refundKey), feePerKB, nil); err != nil {
 				t.Fatalf("the funder's refund at the lock height: %v", err)
 			}
 			if !errors.Is(auditErr, otherchain.ErrLockTooNear) {

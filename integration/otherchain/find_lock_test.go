@@ -51,8 +51,19 @@ func (c *caseRun) findLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindLock: %v", err)
 	}
-	if want := (otherchain.Found{OutPoint: lock.OutPoint, Value: amount, Height: at, Block: in}); found != want {
+	// Each output comes with its transaction's bytes as the node serves
+	// them by the identifier, in the witness form where it has one.
+	served := func(txid string) (raw string) {
+		r.unmarshal(r.call("getrawtransaction", txid), &raw)
+		return raw
+	}
+	if want := (otherchain.Found{OutPoint: lock.OutPoint, Value: amount, Height: at, Block: in, Raw: served(lock.OutPoint.TxID)}); found != want || found.Raw == "" {
 		t.Fatalf("the lock is %+v, want %+v", found, want)
+	}
+	for _, o := range others {
+		if o.Raw == "" || o.Raw != served(o.OutPoint.TxID) {
+			t.Errorf("the output %+v does not come with the bytes the node serves for it", o.OutPoint)
+		}
 	}
 	if len(others) != 3 || others[0].Block != mined[0] || others[0].Height != at-2 ||
 		others[1].OutPoint.TxID != low || others[1].Value != less || others[1].Height != at-1 ||

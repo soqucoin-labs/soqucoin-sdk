@@ -42,11 +42,11 @@ func TestASecondRefundReplacesTheFirst(t *testing.T) {
 			}
 			to := payTo(t, refundKey)
 
-			first, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, to, feePerKB)
+			first, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, to, feePerKB, nil)
 			if err != nil || !inMempool(first) {
 				t.Fatalf("the first refund: %q, %v", first, err)
 			}
-			second, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, to, 4*feePerKB)
+			second, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, to, 4*feePerKB, nil)
 			if second == "" || second == first {
 				t.Fatalf("the second refund: %q (first %q), %v", second, first, err)
 			}
@@ -73,7 +73,7 @@ func TestASecondRefundReplacesTheFirst(t *testing.T) {
 			if json.Unmarshal(r.call("getbestblockhash"), &hash) != nil || json.Unmarshal(r.call("getblock", hash), &block) != nil || !slices.Contains(block.Tx, mined) {
 				t.Fatalf("%s is not in the next block", mined)
 			}
-			if _, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, to, 8*feePerKB); !errors.Is(err, otherchain.ErrSpent) {
+			if _, err := otherchain.Refund(ctx, r.rpc, r.p, lock, refundKey, to, 8*feePerKB, nil); !errors.Is(err, otherchain.ErrSpent) {
 				t.Fatalf("Refund once a refund is in a block: got %v, want ErrSpent", err)
 			}
 		})

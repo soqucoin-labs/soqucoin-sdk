@@ -99,7 +99,10 @@ const maxChain = 25
 // holds such a copy cannot take a child of the original. On Litecoin and
 // Dogecoin the defence is a claim rate that gets it into a block within its
 // inclusion.
-func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key, feePerKB int64) (string, error) {
+//
+// record, when set, receives the transaction Raise sends before it is sent:
+// on Bitcoin the claim signed again, elsewhere the child.
+func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key, feePerKB int64, record Record) (string, error) {
 	rule, ok := legs[p.chain]
 	if !ok {
 		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
@@ -149,9 +152,9 @@ func Raise(ctx context.Context, n Node, p Params, l Lock, waiting string, k Key,
 		if len(chain) != 1 {
 			return "", fmt.Errorf("%w: on Bitcoin Raise replaces the claim itself, and %s is a child of it", ErrDescendants, waiting)
 		}
-		return replaceClaim(ctx, n, p, l, chain[0], sizes[0], fees[0], k, feePerKB, ceiling)
+		return replaceClaim(ctx, n, p, l, chain[0], sizes[0], fees[0], k, feePerKB, ceiling, record)
 	}
-	return sendChild(ctx, n, rule, chain, sizes, fees, k, feePerKB)
+	return sendChild(ctx, n, rule, chain, sizes, fees, k, feePerKB, record)
 }
 
 // newest refuses a transaction the node's mempool does not hold
@@ -248,7 +251,7 @@ func ancestry(ctx context.Context, n Node, l Lock, waiting string) ([]*Tx, []int
 // a node's incremental rate above the chain's maxRate, and with ErrEstimate a
 // replacement whose rate would pass ceiling: Raise passes the chain's maxRate
 // when the caller gave a rate of zero.
-func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size, paid int64, k Key, feePerKB, ceiling int64) (string, error) {
+func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size, paid int64, k Key, feePerKB, ceiling int64, record Record) (string, error) {
 	secret, err := SecretFromScriptSig(claim.Inputs[0].ScriptSig, l.Contract.SecretHash)
 	if err != nil {
 		return "", err
@@ -282,7 +285,7 @@ func replaceClaim(ctx context.Context, n Node, p Params, l Lock, claim *Tx, size
 	if err != nil {
 		return "", err
 	}
-	return send(ctx, n, tx)
+	return send(ctx, n, tx, record, nil)
 }
 
 // increment asks a Bitcoin node its incremental rate (getmempoolinfo's
@@ -456,7 +459,7 @@ func keyHashScript(h [20]byte) []byte {
 
 // sendChild signs and sends the child that spends the last transaction of
 // chain, at feePerKB for the whole chain.
-func sendChild(ctx context.Context, n Node, rule leg, chain []*Tx, sizes, fees []int64, k Key, feePerKB int64) (string, error) {
+func sendChild(ctx context.Context, n Node, rule leg, chain []*Tx, sizes, fees []int64, k Key, feePerKB int64, record Record) (string, error) {
 	if k.priv == nil {
 		return "", errors.New("otherchain: the key did not come from NewKey")
 	}
@@ -503,5 +506,5 @@ func sendChild(ctx context.Context, n Node, rule leg, chain []*Tx, sizes, fees [
 		return "", err
 	}
 	child.Inputs[0].ScriptSig = append(pushData(k.Sign(digest)), pushData(pub)...)
-	return send(ctx, n, child)
+	return send(ctx, n, child, record, nil)
 }

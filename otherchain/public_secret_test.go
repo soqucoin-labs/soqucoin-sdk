@@ -222,10 +222,10 @@ func TestRedeemPublicSecretReplacesAWaitingRefundOnBitcoin(t *testing.T) {
 			rate = c.estimate
 			estimating(n, fmt.Sprintf(`{"feerate":%s,"blocks":2}`, coins(c.estimate)))
 		}
-		if _, err := Redeem(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, c.rate, 3); err == nil || called(n, "sendrawtransaction") {
+		if _, err := Redeem(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, c.rate, 3, nil); err == nil || called(n, "sendrawtransaction") {
 			t.Fatalf("%s: Redeem: got %v after %v, want a refusal and nothing sent", c.name, err, n.calls)
 		}
-		id, err := RedeemPublicSecret(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, c.rate)
+		id, err := RedeemPublicSecret(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, c.rate, nil)
 		if err != nil {
 			t.Errorf("%s: %v after %v", c.name, err, n.calls)
 			continue
@@ -276,10 +276,10 @@ func TestRedeemPublicSecretSendsInsideTheMarginAndPastTheLockHeight(t *testing.T
 		}
 		for _, tip := range []int64{lock - 1, lock, lock + 100} {
 			n := at(tip)
-			if _, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 10); !errors.Is(err, ErrLockTooNear) {
+			if _, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 10, nil); !errors.Is(err, ErrLockTooNear) {
 				t.Fatalf("%s at %d: Redeem: got %v, want ErrLockTooNear", chain, tip, err)
 			}
-			id, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+			id, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, nil)
 			if err != nil {
 				t.Errorf("%s at %d: %v after %v", chain, tip, err, n.calls)
 				continue
@@ -293,7 +293,7 @@ func TestRedeemPublicSecretSendsInsideTheMarginAndPastTheLockHeight(t *testing.T
 		}
 		// 300,001 on Bitcoin and Litecoin; below Dogecoin's floor of 1,000,000.
 		n := estimating(at(lock), `{"feerate":0.00300001,"blocks":2}`)
-		if _, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, 0); err != nil {
+		if _, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, 0, nil); err != nil {
 			t.Errorf("%s at a rate of zero: %v", chain, err)
 		} else if want := claimAt(t, f, f.lock.Value, max(300_001, legs[chain].minRate)); txHex(t, sentTx(t, n)) != txHex(t, want) {
 			t.Errorf("%s at a rate of zero: the claim does not pay the estimate", chain)
@@ -321,7 +321,7 @@ func TestRedeemPublicSecretRefusalsSendNothing(t *testing.T) {
 	redeem := func(n *fakeNode, g fixture, value, rate int64) error {
 		l := g.lock
 		l.Value = value
-		_, err := RedeemPublicSecret(ctx, n, g.p, l, g.secret, g.claim, g.payTo, rate)
+		_, err := RedeemPublicSecret(ctx, n, g.p, l, g.secret, g.claim, g.payTo, rate, nil)
 		return err
 	}
 	refused := func(name string, n *fakeNode, err, want error) {
@@ -523,7 +523,7 @@ func TestRedeemPublicSecretStaysUnderTheSendLimit(t *testing.T) {
 		return spentBy(t, mempoolNode(t, f, lock, "1.0", nil, refund), f, refund, h, 100)
 	}
 	redeem := func(n *fakeNode, rate int64) error {
-		_, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, rate)
+		_, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, rate, nil)
 		return err
 	}
 	// overLimit is the node's test at v32.1 (src/rpc/mempool.cpp:144-147,
@@ -573,7 +573,7 @@ func TestRedeemPublicSecretStaysUnderTheSendLimit(t *testing.T) {
 			t.Fatalf("rate %d pays %d for %d bytes, want the limit to the unit", rate, g.lock.Value-want.Outputs[0].Value, size)
 		}
 		n := spentBy(t, mempoolNode(t, g, lock, "1.00000002", nil, refund), g, refund, small, 100)
-		if _, err := RedeemPublicSecret(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, rate); err != nil {
+		if _, err := RedeemPublicSecret(ctx, n, g.p, g.lock, g.secret, g.claim, g.payTo, rate, nil); err != nil {
 			t.Errorf("rate %d, at the limit: %v", rate, err)
 		} else if txHex(t, sentTx(t, n)) != txHex(t, want) {
 			t.Errorf("rate %d: the claim sent is not BuildClaim's at the rate", rate)
@@ -624,9 +624,10 @@ func TestRedeemRefusesAnOutputSpentInTheMempool(t *testing.T) {
 	inclusion := int64(3)
 	claim := claimAt(t, f, f.lock.Value, testRate)
 	n := mempoolNode(t, f, int64(f.lock.Contract.LockTime)-6-inclusion, "1.0", nil, claim)
-	id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, inclusion)
-	if !errors.Is(err, ErrSpent) || id != "" || called(n, "sendrawtransaction") {
-		t.Errorf("Redeem over a waiting claim: got %q, %v after %v, want ErrSpent and nothing sent", id, err, n.calls)
+	recorded := 0
+	id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, inclusion, func(OutPoint, string) error { recorded++; return nil })
+	if !errors.Is(err, ErrSpent) || id != "" || recorded != 0 || called(n, "sendrawtransaction") {
+		t.Errorf("Redeem over a waiting claim: got %q, %v after %v with %d recorded, want ErrSpent at the first read, no second claim signed and nothing sent", id, err, n.calls, recorded)
 	}
 }
 
@@ -639,7 +640,7 @@ func TestRedeemPublicSecretSendsWhenTheWaitingSpendIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := mempoolNode(t, f, int64(f.lock.Contract.LockTime), "1.0", nil, refund)
-	if _, err := RedeemPublicSecret(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate); err != nil {
+	if _, err := RedeemPublicSecret(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, nil); err != nil {
 		t.Fatalf("%v after %v", err, n.calls)
 	}
 	if want := claimAt(t, f, f.lock.Value, testRate); txHex(t, sentTx(t, n)) != txHex(t, want) || called(n, "getmempoolentry") {
@@ -693,13 +694,13 @@ func TestARefundThatCarriesTheSecretIsNoClaim(t *testing.T) {
 	}
 
 	n := node()
-	id, err := Raise(ctx, n, f.p, f.lock, idOfTx(t, refund), f.claim, 20*testRate)
+	id, err := Raise(ctx, n, f.p, f.lock, idOfTx(t, refund), f.claim, 20*testRate, nil)
 	if !errors.Is(err, ErrDescendants) || id != "" || called(n, "sendrawtransaction") {
 		t.Fatalf("Raise of a refund that carries the secret: %q, %v after %v, want ErrDescendants and nothing sent", id, err, n.calls)
 	}
 
 	n = node()
-	if _, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate); err != nil {
+	if _, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, nil); err != nil {
 		t.Fatalf("RedeemPublicSecret over a refund that carries the secret: %v after %v", err, n.calls)
 	}
 	sent := sentTx(t, n)
@@ -711,7 +712,7 @@ func TestARefundThatCarriesTheSecretIsNoClaim(t *testing.T) {
 	}
 
 	n = node()
-	if _, err := Refund(ctx, n, f.p, f.lock, f.refund, keyHashScript(f.refund.KeyHash()), 20*testRate); err != nil || !called(n, "sendrawtransaction") {
+	if _, err := Refund(ctx, n, f.p, f.lock, f.refund, keyHashScript(f.refund.KeyHash()), 20*testRate, nil); err != nil || !called(n, "sendrawtransaction") {
 		t.Errorf("Refund over a refund of its own that carries the secret: %v after %v", err, n.calls)
 	}
 }
