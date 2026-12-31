@@ -317,6 +317,12 @@ func TestTheLegFundsNothingOnceABlockFollowedTheSearch(t *testing.T) {
 	w.node.mine(1)
 	refused("a block after the search", read, htlc.ErrTipMoved)
 	refused("a tip with no hash", Tip{Height: w.node.tip()}, htlc.ErrTipMoved)
+	// A node that gives no hash for its best block has named no tip: two
+	// answers with none are not one tip.
+	hash := w.node.blocks[w.node.tip()].hash
+	w.node.blocks[w.node.tip()].hash = ""
+	refused("no hash from the node at the search and after the mempool", w.tip(), htlc.ErrTipMoved)
+	w.node.blocks[w.node.tip()].hash = hash
 	// A block comes before the mempool is read, and the node then gives no
 	// tip, once: nothing says that no block followed the search.
 	w.node.hook["getrawmempool"] = func() {

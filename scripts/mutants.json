@@ -9853,8 +9853,8 @@
       "file": "swap/leg_soqucoin.go",
       "package": "./swap",
       "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
-      "find": "if info.BestBlockHash != read.Hash {",
-      "replace": "if info.BestBlockHash != read.Hash && false {",
+      "find": "if read.Hash == \"\" || info.BestBlockHash != read.Hash {",
+      "replace": "if read.Hash == \"\" {",
       "why": "A funding that waited when the blocks were searched, and that a block took before the mempool was read, is in neither read. A record that does not hold it would sign a second funding of one script. Fund signs at the tip of the search and at no other."
     },
     {
@@ -9871,9 +9871,18 @@
       "file": "swap/leg_soqucoin.go",
       "package": "./swap",
       "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
-      "find": "info, err := l.Node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif info.BestBlockHash != read.Hash {",
-      "replace": "info, err := l.Node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn nil\n\t}\n\tif info.BestBlockHash != read.Hash {",
+      "find": "info, err := l.Node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif read.Hash",
+      "replace": "info, err := l.Node.GetBlockchainInfo(ctx)\n\tif err != nil {\n\t\treturn nil\n\t}\n\tif read.Hash",
       "why": "A node that gives no tip after the mempool was read has not said that no block followed the search. Fund signs nothing on that."
+    },
+    {
+      "id": "swap-leg-soqucoin-funding-at-a-tip-with-no-hash-from-the-node",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
+      "find": "if read.Hash == \"\" || info.BestBlockHash != read.Hash {",
+      "replace": "if info.BestBlockHash != read.Hash {",
+      "why": "A node that gives no hash for its best block has named no tip. Two such answers are equal and say nothing of the blocks between them, so a tip with no hash holds no funding."
     },
     {
       "id": "swap-leg-soqucoin-tip-with-no-hash",
