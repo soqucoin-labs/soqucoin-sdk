@@ -187,12 +187,22 @@ the day it appears.
 
 To move a node from 2.6.x:
 
-1. Check `soqucoin.conf`. 2.7.0 refuses to start on some values of `blocklaneweight`,
-   `blockbulktxfee` and `blockmintxfee`. Remove an explicit `blockmaxsize=750000`. The default has
-   been 3000000 since 2.6.0. An explicit value wins over it.
+1. Check `soqucoin.conf` for the three options in the table below. 2.7.0 refuses to start on a value
+   outside the ranges shown. Remove an explicit `blockmaxsize=750000`. The default has been 3000000
+   since 2.6.0. An explicit value wins over it.
 2. Stop the node.
 3. Replace `soqucoind` and `soqucoin-cli`.
 4. Start the node.
+
+| Option | Default | Values 2.7.0 accepts |
+|---|---|---|
+| `blockmintxfee` | 0.01 SOQ per kB | An amount from 0 to 10000, no higher than `blockbulktxfee` |
+| `blockbulktxfee` | 10 SOQ per kB | An amount above 0 and up to 10000, no lower than `blockmintxfee` |
+| `blocklaneweight` | 200000 | A whole number, digits only. With the node's wallet enabled, 100000 or more |
+
+An unset option counts at its default. A `blockmintxfee` above 10 therefore needs a `blockbulktxfee`
+at least as high. `blockbulktxfee` and `blocklaneweight` are new in 2.7.0. A 2.6.x configuration can
+hold only the first of the three.
 
 The data directory carries over with no reindex. The on-disk formats and the peer-to-peer protocol
 version are unchanged. A node that last ran 2.5.0 or older needs a fresh data directory.
