@@ -98,11 +98,27 @@ func TestRefundOnBitcoinSendsNothingOverAWaitingClaim(t *testing.T) {
 		}
 	}
 
+	// The first read refuses before a refund is signed: the record stays
+	// empty, so the read after the record is not what refused.
 	n := mempoolNode(t, f, lock, "1.0", nil, claim)
 	n.answers["gettxspendingprevout"] = spending(idOfTx(t, claim))
-	_, err = Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 20*testRate, nil)
-	if !errors.Is(err, ErrClaimWaiting) || called(n, "sendrawtransaction") {
-		t.Fatalf("a claim waits: got %v after %v, want ErrClaimWaiting and nothing sent", err, n.calls)
+	recorded := 0
+	_, err = Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 20*testRate, func(OutPoint, string) error { recorded++; return nil })
+	if !errors.Is(err, ErrClaimWaiting) || recorded != 0 || called(n, "sendrawtransaction") {
+		t.Fatalf("a claim waits: got %v after %v with %d recorded, want ErrClaimWaiting, no record and nothing sent", err, n.calls, recorded)
+	}
+
+	// A claim that reaches the node while the caller's record holds the
+	// signed refund is found by the read after the record.
+	n = mempoolNode(t, f, lock, "1.0", nil, claim)
+	n.answers["gettxspendingprevout"] = spending("")
+	id, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 20*testRate, func(OutPoint, string) error {
+		recorded++
+		n.answers["gettxspendingprevout"] = spending(idOfTx(t, claim))
+		return nil
+	})
+	if !errors.Is(err, ErrClaimWaiting) || id != "" || recorded != 1 || called(n, "sendrawtransaction") {
+		t.Fatalf("a claim arrives while the record runs: got %q, %v after %v, want ErrClaimWaiting, no identifier and nothing sent", id, err, n.calls)
 	}
 
 	n = mempoolNode(t, f, lock, "1.0", nil, refund)

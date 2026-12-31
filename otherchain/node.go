@@ -112,10 +112,14 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 // sealed until its claim. The secret is stored before the call, as for
 // Initiate: nothing here can tell whether the caller holds it. A hash of 32
 // zero bytes, the value of one never set, is refused before the node is
-// asked.
+// asked, and so is the hash of a secret of 32 zero bytes, which Initiate
+// refuses: everyone knows that secret.
 func InitiateByHash(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32, record Record) (Lock, error) {
 	if secretHash == ([32]byte{}) {
 		return Lock{}, errors.New("otherchain: the secret's hash is 32 zero bytes")
+	}
+	if secretHash == sha256.Sum256(make([]byte, 32)) {
+		return Lock{}, errors.New("otherchain: the hash is that of a secret of 32 zero bytes")
 	}
 	return fund(ctx, n, p, secretHash, claimKeyHash, refundKeyHash, amount, lockHeight, nil, record)
 }
@@ -587,11 +591,15 @@ func underSendLimit(p Params, funded Lock, secret [32]byte, k Key, payTo []byte,
 // of the output waits (gettxspendingprevout, Bitcoin Core 24.0 and later) and
 // refuses with ErrClaimWaiting, sending nothing, when it is a claim: read the
 // secret from that claim with ExtractSecret and claim the other lock. The
-// question reads the caller's own node once, before the refund is built: a
-// claim that reaches the node after it, or that waits only at other nodes,
-// is still replaced there. On Litecoin and Dogecoin the node refuses such a
-// refund itself, since a claim does not signal. record, when set, receives
-// the refund before it is sent.
+// question reads the caller's own node before the refund is built and, since
+// the record is not bounded in time, a second time once it has returned,
+// just before the broadcast: a claim that reaches the node after that, or
+// that waits only at other nodes, is still replaced there. On Litecoin and
+// Dogecoin the node refuses such a refund itself, since a claim does not
+// signal. record, when set, receives the refund before it is sent. A
+// refusal at the second read sends nothing and returns no identifier; the
+// bytes the record holds are then a refund that was not sent. Sent later as
+// they are, they still replace a claim that waits: ask Refund again instead.
 func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64, record Record) (string, error) {
 	if l.Contract.LockUnit != Height {
 		return "", ErrNotHeight
@@ -635,7 +643,11 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 	if err != nil {
 		return "", err
 	}
-	return send(ctx, n, tx, record, nil)
+	var again func() error
+	if p.chain == Bitcoin {
+		again = func() error { return claimWaiting(ctx, n, l) }
+	}
+	return send(ctx, n, tx, record, again)
 }
 
 // claimWaiting refuses with ErrClaimWaiting when the spend of l's output that

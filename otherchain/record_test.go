@@ -2,6 +2,7 @@ package otherchain
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -200,8 +201,8 @@ func TestTipIsTheChainCheck(t *testing.T) {
 }
 
 // InitiateByHash funds the contract of the hash it is given, as the first
-// role: no other lock is checked. A hash never set is refused before the
-// node is asked.
+// role: no other lock is checked. A hash never set, and the hash of a secret
+// never set, are refused before the node is asked.
 func TestInitiateByHashFundsOnTheHashItIsGiven(t *testing.T) {
 	f := newFixture(t, Bitcoin)
 	c := f.lock.Contract
@@ -209,8 +210,10 @@ func TestInitiateByHashFundsOnTheHashItIsGiven(t *testing.T) {
 	if err != nil || l.Contract != c || l.Value != 1_000 {
 		t.Fatalf("got %+v, %v, want the fixture's contract funded with 1,000", l, err)
 	}
-	n := payingWallet(t, f)
-	if _, err := InitiateByHash(context.Background(), n, f.p, [32]byte{}, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, nil); err == nil || len(n.calls) != 0 {
-		t.Fatalf("a hash never set: got %v after %v, want a refusal before the node", err, n.calls)
+	for what, hash := range map[string][32]byte{"a hash never set": {}, "the hash of a secret never set": sha256.Sum256(make([]byte, 32))} {
+		n := payingWallet(t, f)
+		if _, err := InitiateByHash(context.Background(), n, f.p, hash, c.ClaimKeyHash, c.RefundKeyHash, 1_000, c.LockTime, nil); err == nil || len(n.calls) != 0 {
+			t.Errorf("%s: got %v after %v, want a refusal before the node", what, err, n.calls)
+		}
 	}
 }

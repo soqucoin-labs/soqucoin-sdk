@@ -10081,6 +10081,24 @@
       "find": "Block: hash, Raw: t.Hex}",
       "replace": "Block: hash}",
       "why": "An output comes with the bytes of its transaction from the same read, so a caller that records a lock asks no further call and needs no index for them."
+    },
+    {
+      "id": "otherchain-refund-without-the-read-after-the-record",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRefundOnBitcoinSendsNothingOverAWaitingClaim",
+      "find": "\tif p.chain == Bitcoin {\n\t\tagain = func() error { return claimWaiting(ctx, n, l) }\n",
+      "replace": "\tif false {\n\t\tagain = func() error { return claimWaiting(ctx, n, l) }\n",
+      "why": "The record is the caller's code and is not bounded in time. A claim that reaches a Bitcoin node while it runs is replaced by the refund unless the node is asked again before the broadcast."
+    },
+    {
+      "id": "otherchain-initiate-by-hash-takes-the-hash-of-a-zero-secret",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestInitiateByHashFundsOnTheHashItIsGiven",
+      "find": "\tif secretHash == sha256.Sum256(make([]byte, 32)) {\n",
+      "replace": "\tif secretHash == sha256.Sum256(make([]byte, 31)) {\n",
+      "why": "The hash of 32 zero bytes is the hash of a secret never set, a preimage everyone knows: the holder of the claim key claims the funding and funds nothing."
     }
   ]
 }
