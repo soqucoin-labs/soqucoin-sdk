@@ -10015,8 +10015,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestARecordThatFailsSendsNoSpend",
-      "find": "\treturn send(ctx, n, tx, record, nil)\n",
-      "replace": "\treturn send(ctx, n, tx, nil, nil)\n",
+      "find": "\t\tagain = func() error { return claimWaiting(ctx, n, l) }\n\t}\n\treturn send(ctx, n, tx, record, again)\n",
+      "replace": "\t\tagain = func() error { return claimWaiting(ctx, n, l) }\n\t}\n\treturn send(ctx, n, tx, nil, again)\n",
       "why": "Refund hands its record to the send."
     },
     {
