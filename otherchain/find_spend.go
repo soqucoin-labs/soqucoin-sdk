@@ -35,6 +35,9 @@ type Spent struct {
 	// Secret is the secret the spend shows. It is set only when the
 	// function returned no error.
 	Secret [32]byte
+	// Refund is the branch the spend took (RefundFromScriptSig), set with
+	// no error and beside ErrNoSecret. A refund can show the secret.
+	Refund bool
 }
 
 // Seen holds the mempool entries WaitingSpend has read for one lock and
@@ -91,21 +94,30 @@ func reading(ctx context.Context, n Node, p Params) (tip nodeTip, behind, err er
 }
 
 // spendOf reports whether t spends l's output and, when it does, returns
-// the secret that input's scriptSig shows (SecretFromScriptSig). No other
-// input of t is read.
-func spendOf(t *printed, l Lock) (spends bool, secret [32]byte, err error) {
+// the spend: the secret that input's scriptSig shows (SecretFromScriptSig)
+// and the branch it took (RefundFromScriptSig). A scriptSig whose branch
+// cannot be read is an error in the place of a secret and of ErrNoSecret.
+// No other input of t is read.
+func spendOf(t *printed, l Lock) (spends bool, s Spent, err error) {
 	for _, in := range t.Vin {
 		if in.Vout != l.OutPoint.Index || !strings.EqualFold(in.TxID, l.OutPoint.TxID) {
 			continue
 		}
 		script, err := hex.DecodeString(in.ScriptSig.Hex)
 		if err != nil {
-			return true, [32]byte{}, fmt.Errorf("otherchain: the scriptSig of %s: %w", t.TxID, err)
+			return true, Spent{}, fmt.Errorf("otherchain: the scriptSig of %s: %w", t.TxID, err)
 		}
-		secret, err = SecretFromScriptSig(script, l.Contract.SecretHash)
-		return true, secret, err
+		s := Spent{TxID: t.TxID}
+		s.Secret, err = SecretFromScriptSig(script, l.Contract.SecretHash)
+		if err == nil || errors.Is(err, ErrNoSecret) {
+			var branch error
+			if s.Refund, branch = RefundFromScriptSig(script, l.Contract); branch != nil {
+				err = branch
+			}
+		}
+		return true, s, err
 	}
-	return false, [32]byte{}, nil
+	return false, Spent{}, nil
 }
 
 // FindSpend returns the transaction that spends l's output in the node's
@@ -126,7 +138,11 @@ func spendOf(t *printed, l Lock) (spends bool, secret [32]byte, err error) {
 // synchronised node whose block is still at its height (ErrNodeSyncing,
 // ErrTipMoved): the chain that takes that block's place may hold a claim.
 // A read of blocks can take long, so before an answer that is no secret the
-// node is asked once more whether it is synchronised.
+// node is asked once more whether it is synchronised. Refund names the
+// branch the spend took, by its key (RefundFromScriptSig), with no error and
+// beside ErrNoSecret; a refund can show the secret. A spend whose scriptSig
+// names neither key is answered with ErrNoBranch, under the conditions of a
+// spend that shows no secret, and is no refund.
 //
 // An output that is not unspent and that no block of the range spends gives
 // ErrSpent: it was spent below fromHeight, or no block holds it. The output
@@ -152,9 +168,10 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 	var shows error
 	if out == nil {
 		err = readBlocks(ctx, n, p.chain, fromHeight, tip, true, func(height int64, hash string, _ int, t *printed) (bool, error) {
-			spends, secret, err := spendOf(t, l)
+			spends, s, err := spendOf(t, l)
 			if spends {
-				spend, shows = Spent{TxID: t.TxID, Height: height, Block: hash, Secret: secret}, err
+				s.Height, s.Block = height, hash
+				spend, shows = s, err
 			}
 			return spends, nil
 		})
@@ -206,7 +223,8 @@ func FindSpend(ctx context.Context, n Node, p Params, l Lock, fromHeight int64) 
 //
 // The secret is accepted as FindSpend accepts it, and a waiting spend with
 // the secret is returned from a node that is not synchronised. A waiting
-// spend that shows no secret is returned with ErrNoSecret. An output the
+// spend that shows no secret is returned with ErrNoSecret, and one whose
+// scriptSig names neither key of the contract with ErrNoBranch. An output the
 // node does not hold unspent and that no entry spends gives ErrSpent: a
 // block spends it, which FindSpend reads, or no block holds it. The output
 // is asked for once more before that answer: a spend that waited may have
@@ -271,12 +289,12 @@ entries:
 		if err != nil {
 			return Spent{}, err
 		}
-		spends, secret, err := spendOf(t, l)
+		spends, s, err := spendOf(t, l)
 		switch {
 		case spends && err == nil:
-			return Spent{TxID: t.TxID, Secret: secret}, nil
+			return s, nil
 		case spends:
-			refund, shows = Spent{TxID: t.TxID}, err
+			refund, shows = s, err
 			break entries
 		case p.chain == Bitcoin:
 			return Spent{}, fmt.Errorf("otherchain: the node named %s as the spend of %s:%d, which does not spend it", id, l.OutPoint.TxID, l.OutPoint.Index)

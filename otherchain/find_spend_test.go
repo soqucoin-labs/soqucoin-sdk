@@ -27,7 +27,9 @@ func spendSigs(t *testing.T, f fixture) (claim, refund []byte) {
 // another hash, and the secret itself in the scripts of two inputs that
 // spend something else: another output of the lock's transaction, and the
 // output of the lock's index in another transaction. None is the secret of
-// the spend.
+// the spend. The spend of the lock names the claim key over 32 bytes that
+// are not the secret, which is neither branch: no node holds it, and it is
+// answered as no refund.
 func TestTheSpendReadersTakeTheSecretByItsHashFromTheLocksInputAlone(t *testing.T) {
 	for _, chain := range threeChains {
 		f := newFixture(t, chain)
@@ -39,8 +41,8 @@ func TestTheSpendReadersTakeTheSecretByItsHashFromTheLocksInputAlone(t *testing.
 
 		c := newChain(t, f, map[int64][]map[string]interface{}{5: {coinbase(id(0x50), nil, 50)}, 6: {coinbase(id(0x60), nil, 50), forged}, 7: {coinbase(id(0x70), nil, 50)}})
 		got, err := FindSpend(context.Background(), c, f.p, f.lock, 5)
-		if !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x71), Height: 6, Block: "hash-6"}) {
-			t.Errorf("%s: a mined spend with a wrong secret: got %+v and %v, want the spend with ErrNoSecret", chain, got, err)
+		if !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x71), Height: 6, Block: "hash-6"}) {
+			t.Errorf("%s: a mined spend with a wrong secret: got %+v and %v, want the spend with ErrNoBranch", chain, got, err)
 		}
 		c.blocks[6] = c.blocks[6][:1]
 		c.pool = []map[string]interface{}{forged}
@@ -48,8 +50,8 @@ func TestTheSpendReadersTakeTheSecretByItsHashFromTheLocksInputAlone(t *testing.
 			c.answers["gettxspendingprevout"] = fixed([]map[string]interface{}{{"txid": f.lock.OutPoint.TxID, "vout": f.lock.OutPoint.Index, "spendingtxid": id(0x71)}})
 		}
 		got, err = WaitingSpend(context.Background(), c, f.p, f.lock, nil)
-		if !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x71)}) {
-			t.Errorf("%s: a waiting spend with a wrong secret: got %+v and %v, want the spend with ErrNoSecret", chain, got, err)
+		if !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x71)}) {
+			t.Errorf("%s: a waiting spend with a wrong secret: got %+v and %v, want the spend with ErrNoBranch", chain, got, err)
 		}
 
 		// The lock's input second, behind an input with other pushes: the
@@ -109,7 +111,7 @@ func TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone(t *testing.T) {
 	// A refund is returned with ErrNoSecret, and only from a block that is
 	// still at its height: the chain that replaced it may hold the claim.
 	c = chain(spendWith(id(0x64), f.lock.OutPoint, refund))
-	if got, err := find(c); !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x64), Height: 6, Block: "hash-6"}) {
+	if got, err := find(c); !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x64), Height: 6, Block: "hash-6", Refund: true}) {
 		t.Errorf("a refund: got %+v and %v, want the spend with ErrNoSecret", got, err)
 	}
 	c = chain(spendWith(id(0x64), f.lock.OutPoint, refund))
@@ -252,7 +254,7 @@ func TestWaitingSpendOnBitcoinAsksTheNodeForTheSpend(t *testing.T) {
 		t.Errorf("a waiting claim: got %+v and %v", got, err)
 	}
 	names(id(0x23))
-	if got, err := wait(); !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x23)}) {
+	if got, err := wait(); !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x23), Refund: true}) {
 		t.Errorf("a waiting refund: got %+v and %v, want the spend with ErrNoSecret", got, err)
 	}
 	names(id(0x21))
@@ -392,7 +394,7 @@ func TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall(t *testing
 			t.Errorf("%s: a refund on a node that is behind: got %+v and %v, want ErrNodeSyncing", chain, got, err)
 		}
 		onChainKeepingBlocks(c, regtestAt(f, 1))
-		if got, err := WaitingSpend(ctx, c, f.p, f.lock, nil); !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x23)}) {
+		if got, err := WaitingSpend(ctx, c, f.p, f.lock, nil); !errors.Is(err, ErrNoSecret) || got != (Spent{TxID: id(0x23), Refund: true}) {
 			t.Errorf("%s: a waiting refund: got %+v and %v, want the spend with ErrNoSecret", chain, got, err)
 		}
 	}

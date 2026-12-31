@@ -154,9 +154,9 @@ func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 		}
 	}
 	// Chain R. The party's own lock is found by its script, and every output of
-	// it is read: a spend that shows the secret is the initiator's claim, since
-	// a refund needs the party's own key. lockR is the first output no spend
-	// took at the depth, and settled the last spend that did.
+	// it is read: the secret is taken from a spend of either branch that shows
+	// it. lockR is the first output no spend took at the depth, and settled the
+	// last spend that did.
 	tipR, errR := m.R.Tip(ctx, r.Terms.Responder.Side)
 	var own []Found
 	if errR == nil {
@@ -230,7 +230,7 @@ func (m *ResponderMachine) Step(ctx context.Context, id ID) (State, error) {
 	// whose refund waits in no block. None while the record holds a signed
 	// claim of lock I, until another's spend took lock I at its depth (lost):
 	// a signed claim can still confirm.
-	open := unspentR || (sR.Secret == nil && sR.Height == 0)
+	open := unspentR || (sR.Branch == BranchRefund && sR.Height == 0)
 	lost := closed != nil && closed.Outcome == OutcomeLost
 	if !open || tipR.Height < r.Terms.Responder.LockHeight {
 		if closed == nil && r.Secret == nil && !open {
@@ -367,9 +367,9 @@ func pinned(r *Record) *Found {
 // readings alone. Lock I is the output the intent names, and before an intent
 // the first the chain holds on the pass. With no output on the chain and no
 // claim signed the pass has nothing to claim. The swap closes complete once a spend
-// with the secret took it at the depth, and lost once another's did: a spend
-// of lock I that shows the secret is the party's claim, since no other key
-// claims it. A claim that waits is raised once a block. While the output
+// by the claim branch took it at the depth, and lost once a refund did,
+// whether or not it carries the secret: a claim of lock I is the party's,
+// since no other key claims it. A claim that waits is raised once a block. While the output
 // stands, or a refund of it waits in no block, the claim goes. The state is
 // empty when the pass has nothing to do on chain I.
 func (m *ResponderMachine) take(ctx context.Context, r *Record, ci Contract) (State, error) {
@@ -394,13 +394,13 @@ func (m *ResponderMachine) take(ctx context.Context, r *Record, ci Contract) (St
 	switch {
 	case err != nil:
 		return StateClaiming, err
-	case !unspentI && sI.Secret == nil && m.I.deep(tipI, sI.Height):
+	case !unspentI && sI.Branch == BranchRefund && m.I.deep(tipI, sI.Height):
 		return m.close(r, OutcomeLost, sI)
-	case !unspentI && sI.Secret == nil && sI.Height > 0:
+	case !unspentI && sI.Branch == BranchRefund && sI.Height > 0:
 		return "", nil // another's spend in a block below the depth: it may leave again
-	case !unspentI && sI.Secret != nil && m.I.deep(tipI, sI.Height):
+	case !unspentI && sI.Branch == BranchClaim && m.I.deep(tipI, sI.Height):
 		return m.close(r, OutcomeComplete, sI)
-	case !unspentI && sI.Secret != nil:
+	case !unspentI && sI.Branch == BranchClaim:
 		return m.raise(ctx, r, ci, *lockI, tipI, sI)
 	}
 	if err := m.see(r, *lockI); err != nil {

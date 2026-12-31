@@ -173,3 +173,11 @@ func (t timed) Spend(ctx context.Context, c Contract, at Found) (Spent, error) {
 	defer cancel()
 	return t.leg.Spend(ctx, c, at)
 }
+
+// branchOf names the branch as packages htlc and otherchain report it.
+func branchOf(refund bool) Branch {
+	if refund {
+		return BranchRefund
+	}
+	return BranchClaim
+}

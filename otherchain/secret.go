@@ -20,6 +20,10 @@ var (
 	ErrSecretLength = errors.New("otherchain: a preimage of the secret hash is not 32 bytes long")
 	// ErrMalformedScript reports a scriptSig that ends inside a push.
 	ErrMalformedScript = errors.New("otherchain: the scriptSig ends inside a push")
+	// ErrNoBranch reports a scriptSig that names neither key of the contract
+	// at the place where its script reads one. No spend of the contract that
+	// a node holds is such a scriptSig.
+	ErrNoBranch = errors.New("otherchain: the scriptSig names neither key of the contract where the script reads one")
 )
 
 // NewSecret returns a fresh 32-byte secret from the system's random source,
@@ -118,6 +122,37 @@ func pushedData(script []byte) ([][]byte, error) {
 		i += int(size)
 	}
 	return pushes, nil
+}
+
+// RefundFromScriptSig reports which branch of the contract c a spend with
+// this scriptSig took: true for the refund, false for the claim. The branch
+// is read from the key, at the place where the script reads one: the
+// scriptSig ends in the selector and the contract, the key of a refund is the
+// push under the selector, and the key of a claim the push under the secret,
+// which stands there in a claim and nowhere else decides. A key is a push of
+// 33 or 65 bytes whose HASH160 is c.RefundKeyHash for a refund and
+// c.ClaimKeyHash for a claim, so a secret, which is 32 bytes, is never read
+// as one. Neither the number of pushes nor the selector is read, and a secret
+// elsewhere says nothing: no signature covers a scriptSig, and a block takes
+// a refund with the secret pushed under its signature. A scriptSig that
+// names neither key gives ErrNoBranch, and one that ends inside a push
+// ErrMalformedScript.
+func RefundFromScriptSig(scriptSig []byte, c Contract) (bool, error) {
+	items, err := pushedData(scriptSig)
+	if err != nil {
+		return false, err
+	}
+	names := func(at int, hash [20]byte) bool {
+		return at >= 0 && (len(items[at]) == 33 || len(items[at]) == 65) && hash160(items[at]) == hash
+	}
+	under := len(items) - 3 // the push under the selector
+	switch {
+	case names(under, c.RefundKeyHash):
+		return true, nil
+	case names(under-1, c.ClaimKeyHash) && len(items[under]) == secretSize && sha256.Sum256(items[under]) == c.SecretHash:
+		return false, nil
+	}
+	return false, ErrNoBranch
 }
 
 // claimBranch reports whether a spend of contract with this scriptSig takes

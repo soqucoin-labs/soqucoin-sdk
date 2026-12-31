@@ -154,21 +154,41 @@ func RefundAgain(ctx context.Context, node Node, party Party, p Params, last *tx
 // its synchronisation are not asked. The transaction id is 64 hexadecimal
 // digits (ErrOutpoint otherwise, before the node is asked).
 func WaitingSecret(ctx context.Context, node Node, p Params, txid string, vout uint32) (secret [32]byte, spender string, err error) {
+	s, _, err := waitingSpent(ctx, node, p, txid, vout)
+	return s.Secret, s.TxID, err
+}
+
+// FindWaiting is WaitingSecret with the branch the waiting spend took
+// (RefundFromWitness), with no error and beside ErrNoSecret. A waiting spend
+// whose witness names neither key of the contract gives ErrNoBranch and names
+// no spend, whether or not it shows the secret.
+func FindWaiting(ctx context.Context, node Node, p Params, txid string, vout uint32) (Spent, error) {
+	s, branch, err := waitingSpent(ctx, node, p, txid, vout)
+	if branch != nil && (err == nil || errors.Is(err, ErrNoSecret)) {
+		return Spent{}, fmt.Errorf("%w: %s", branch, s.TxID)
+	}
+	return s, err
+}
+
+// waitingSpent reads the spend that waits, with what RefundFromWitness
+// refused of it as branch.
+func waitingSpent(ctx context.Context, node Node, p Params, txid string, vout uint32) (s Spent, branch, err error) {
 	if err := outpointID(txid); err != nil {
-		return [32]byte{}, "", err
+		return Spent{}, nil, err
 	}
 	waiting, t, index, err := mempoolSpend(ctx, node, txid, vout)
 	if err != nil {
-		return [32]byte{}, "", notFundedOr(ctx, node, txid, vout, err)
+		return Spent{}, nil, notFundedOr(ctx, node, txid, vout, err)
 	}
 	if waiting == nil {
-		return [32]byte{}, "", fmt.Errorf("%w: no spend of %s:%d waits in the node's mempool", ErrNoSpend, txid, vout)
+		return Spent{}, nil, fmt.Errorf("%w: no spend of %s:%d waits in the node's mempool", ErrNoSpend, txid, vout)
 	}
-	secret, err = SecretFromWitness(t.Inputs[index].WitnessData, p)
-	if err != nil {
-		return [32]byte{}, waiting.TxID, fmt.Errorf("%w: %s", err, waiting.TxID)
+	s.TxID = waiting.TxID
+	s.Refund, branch = RefundFromWitness(t.Inputs[index].WitnessData, p)
+	if s.Secret, err = SecretFromWitness(t.Inputs[index].WitnessData, p); err != nil {
+		err = fmt.Errorf("%w: %s", err, waiting.TxID)
 	}
-	return secret, waiting.TxID, nil
+	return s, branch, err
 }
 
 // notFundedOr returns ErrNotFunded for the error of mempoolSpend when the

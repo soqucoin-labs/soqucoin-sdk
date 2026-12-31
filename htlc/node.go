@@ -862,37 +862,48 @@ func Refund(ctx context.Context, node Node, party Party, p Params, txid string, 
 // otherwise the chain was reorganised under the read and the answer is
 // ErrTipMoved, which is transient.
 func FindSecret(ctx context.Context, node Node, p Params, txid string, vout uint32, fromHeight int64) (secret [32]byte, spender string, err error) {
-	return findSecret(ctx, node, p, txid, vout, fromHeight, &Spent{})
+	return findSecret(ctx, node, p, txid, vout, fromHeight, &Spent{}, new(error))
 }
 
-// Spent is the spend of a contract's output as a block of the node holds it:
-// the transaction's id, the height and the hash of that block, and the secret
-// the witness shows, which is set only when FindSpend returned no error.
+// Spent is the spend of a contract's output as the node holds it: the
+// transaction's id, the height and the hash of its block, the secret the
+// witness shows, which is set only when the function returned no error, and
+// Refund, the branch the spend took (RefundFromWitness), which is set with no
+// error and beside ErrNoSecret. A refund can show the secret.
 type Spent struct {
 	TxID   string
 	Height int64
 	Block  string
 	Secret [32]byte
+	Refund bool
 }
 
-// FindSpend is FindSecret with the block that holds the spend, also beside
-// ErrNoSecret and ErrNoWitness; with any other error it names no spend. A spend
-// with the secret is returned from a node that is still synchronising and from
-// a block that has left the chain since, so its Height and Block say where the
-// node read it and nothing about the chain. A caller that acts on the block
-// asks a synchronised node whether it still holds that block at that height.
+// FindSpend is FindSecret with the block that holds the spend and the branch
+// it took, also beside ErrNoSecret, and with the block beside ErrNoWitness;
+// with any other error it names no spend. A spend whose witness names neither
+// key of the contract gives ErrNoBranch, whether or not it shows the secret.
+// A spend with the secret is returned from a node that is still synchronising
+// and from a block that has left the chain since, so its Height and Block say
+// where the node read it and nothing about the chain. A caller that acts on
+// the block asks a synchronised node whether it still holds that block at
+// that height.
 func FindSpend(ctx context.Context, node Node, p Params, txid string, vout uint32, fromHeight int64) (Spent, error) {
 	var s Spent
-	secret, spender, err := findSecret(ctx, node, p, txid, vout, fromHeight, &s)
+	var branch error
+	secret, spender, err := findSecret(ctx, node, p, txid, vout, fromHeight, &s, &branch)
 	if err != nil && !errors.Is(err, ErrNoSecret) && !errors.Is(err, ErrNoWitness) {
 		return Spent{}, err
+	}
+	if branch != nil {
+		return Spent{}, fmt.Errorf("%w: %s in block %d", branch, spender, s.Height)
 	}
 	s.TxID, s.Secret = spender, secret
 	return s, err
 }
 
-// findSecret is FindSecret, and writes to where the block of the spend it read.
-func findSecret(ctx context.Context, node Node, p Params, txid string, vout uint32, fromHeight int64, where *Spent) (secret [32]byte, spender string, err error) {
+// findSecret is FindSecret, and writes to where the block of the spend it read
+// and the branch it took, and to branch what RefundFromWitness refused.
+func findSecret(ctx context.Context, node Node, p Params, txid string, vout uint32, fromHeight int64, where *Spent, branch *error) (secret [32]byte, spender string, err error) {
 	if err := outpointID(txid); err != nil {
 		return [32]byte{}, "", err
 	}
@@ -941,6 +952,7 @@ func findSecret(ctx context.Context, node Node, p Params, txid string, vout uint
 						return [32]byte{}, t.TxID, fmt.Errorf("witness item %d of %s: %w", i, t.TxID, err)
 					}
 				}
+				where.Refund, *branch = RefundFromWitness(items, p)
 				secret, err := SecretFromWitness(items, p)
 				if err == nil {
 					return secret, t.TxID, nil

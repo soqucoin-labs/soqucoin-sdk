@@ -193,15 +193,16 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 	// the one before at its depth.
 	attention := len(own) > 1
 	sI, unspentI, err := m.I.spend(ctx, ci, own[0])
-	for ; err == nil && len(own) > 1 && !unspentI && (sI.Secret == nil || closed != nil) && m.I.deep(tipI, sI.Height); own = own[1:] {
+	for ; err == nil && len(own) > 1 && !unspentI && (sI.Branch == BranchRefund || closed != nil) && m.I.deep(tipI, sI.Height); own = own[1:] {
 		sI, unspentI, err = m.I.spend(ctx, ci, own[1])
 	}
 	if err != nil {
 		return m.press(ctx, r, closed, err)
 	}
-	// A spend of lock I with the secret is the responder's claim: a refund needs
-	// the party's own key. open: no block spends lock I and no claim of it waits.
-	takenI := !unspentI && sI.Secret != nil
+	// A spend of lock I by the claim branch is the responder's claim, and one by
+	// the refund branch the party's own, whether or not it carries the secret.
+	// open: no block spends lock I and no claim of it waits.
+	takenI := !unspentI && sI.Branch == BranchClaim
 	open := unspentI || (!takenI && sI.Height == 0)
 	refund := func(state State) (State, error) {
 		// The refund before is the one the record holds of this output: its bytes
@@ -248,10 +249,9 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		sR, unspentR, errR = m.R.spend(ctx, cr, *lockR)
 	}
 	spentR := errR == nil && lockR != nil && !unspentR
-	// A spend of lock R with the secret is read as the party's claim. A refund
-	// could carry a public secret too; read this way the party never refunds
-	// lock I early on a claim that did land.
-	claimedR := spentR && sR.Secret != nil
+	// A spend of lock R by the claim branch is the party's claim: no other key
+	// claims it. A refund is the responder's, and can carry a public secret.
+	claimedR := spentR && sR.Branch == BranchClaim
 	gone := spentR && !claimedR && m.R.deep(tipR, sR.Height) // another's spend took lock R
 	closing := Entry{Kind: EntryClosed}
 	switch {
@@ -269,9 +269,10 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		return State("closed-" + closing.Outcome), nil
 	}
 	// A secret a chain showed stays public when its spend leaves the node: the
-	// record holds that spend from the pass that read it.
+	// record holds that spend from the pass that read it. A spend of either
+	// branch shows it.
 	public := r.public()
-	if seen := (Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: sR.TxID}); !public && (shownI.Secret != nil || claimedR) {
+	if seen := (Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: sR.TxID}); !public && (shownI.Secret != nil || (spentR && sR.Secret != nil)) {
 		if shownI.Secret != nil {
 			seen.Lock, seen.TxID = LockI, shownI.TxID
 		}
@@ -388,7 +389,7 @@ func (m *InitiatorMachine) goneR(ctx context.Context, r *Record) (bool, error) {
 		return false, err
 	}
 	sR, unspentR, err := m.R.spend(ctx, cr, *lockR)
-	return err == nil && !unspentR && sR.Secret == nil && m.R.deep(tipR, sR.Height), err
+	return err == nil && !unspentR && sR.Branch == BranchRefund && m.R.deep(tipR, sR.Height), err
 }
 
 // press is the pass of a machine that cannot see lock I: its node gave errI, or
@@ -430,10 +431,10 @@ func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, 
 		return "", errI // signed, and no node shows it: nothing goes without the checks of the first show
 	}
 	switch {
-	case err != nil || (!unspentR && sR.Secret == nil && sR.Height > 0): // no reading, or another's spend in a block
-	case !unspentR && sR.Secret != nil && m.R.deep(tipR, sR.Height):
+	case err != nil || (!unspentR && sR.Branch == BranchRefund && sR.Height > 0): // no reading, or another's spend in a block
+	case !unspentR && sR.Branch == BranchClaim && m.R.deep(tipR, sR.Height):
 		state, err = ClosedComplete, m.add(r, "", Entry{Kind: EntryClosed, Outcome: OutcomeComplete, Height: sR.Height, Block: sR.Block})
-	case !unspentR && sR.Secret != nil:
+	case !unspentR && sR.Branch == BranchClaim:
 		state, err = m.raise(ctx, r, cr, lockR, tipR, sR)
 	default:
 		err = m.claim(ctx, r, cr, lockR, tipR, true)

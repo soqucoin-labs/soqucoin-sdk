@@ -406,8 +406,9 @@ func (l *other) Refund(ctx context.Context, c Contract, at Found, _ string, note
 // block of a spend while the node still gives that block at that height, a
 // spend that shows no secret, which only otherchain.ErrNoSecret is, and
 // ErrNoSpend, which is one read of the output with the mempool counted and
-// so of one tip. A spend that shows the secret is read as a claim: the
-// branch it took is not told here. The entries of the mempool read for the
+// so of one tip. The branch is the one the signature script names by its key
+// (otherchain.RefundFromScriptSig), whether or not the spend shows the secret;
+// a script that names neither key is an error. The entries of the mempool read for the
 // lock are kept for the next call while a spend of it waits or the mempool
 // was not read whole, so a mempool too large for one call is read over
 // several; a call takes them out of the leg while it runs, so two calls on
@@ -436,13 +437,13 @@ func (l *other) Spend(ctx context.Context, c Contract, at Found) (Spent, error) 
 	}
 	switch {
 	case errors.Is(err, otherchain.ErrNoSecret):
-		return Spent{TxID: s.TxID, Height: s.Height, Block: s.Block}, nil
+		return Spent{TxID: s.TxID, Height: s.Height, Block: s.Block, Branch: branchOf(s.Refund)}, nil
 	case errors.Is(err, otherchain.ErrNoSpend):
 		return Spent{}, fmt.Errorf("%w: %w", ErrNoSpend, err)
 	case err != nil:
 		return Spent{}, err
 	}
-	spent := Spent{TxID: s.TxID, Secret: &s.Secret}
+	spent := Spent{TxID: s.TxID, Branch: branchOf(s.Refund), Secret: &s.Secret}
 	if mined {
 		var hash string
 		if _, err := otherchain.Tip(ctx, node, l.params); err == nil && ask(ctx, node, &hash, "getblockhash", s.Height) == nil && hash == s.Block {
