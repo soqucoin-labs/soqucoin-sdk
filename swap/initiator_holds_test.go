@@ -679,3 +679,30 @@ func TestASwapClosedCleanReadsNoNode(t *testing.T) {
 		t.Fatalf("state %q, %v; want %q from the record alone", got, err, ClosedClean)
 	}
 }
+
+// A record put back to before its funding holds no outpoint to ask for. A
+// funding that waits holds a second one back, and so does the block that
+// takes it between the search of the blocks and the leg's read of what waits:
+// the leg is handed the tip the lock was searched for at, and funds only
+// while its node still stands there. The next pass finds the lock.
+func TestAFundingOfLockIMinedAfterTheSearchIsNotSignedAgain(t *testing.T) {
+	for _, chains := range [][2]lockpair.Chain{soqForLitecoin, {lockpair.Litecoin, lockpair.Soqucoin}} {
+		t.Run(fmt.Sprintf("%s for %s", chains[0], chains[1]), func(t *testing.T) {
+			b := newBench(t, chains[0], chains[1])
+			b.take()
+			b.i.pool = append(b.i.pool, pending{LockI, Found{TxID: txFunding, Index: 1, Value: b.offer.Gives.Amount, Raw: rawPublic}})
+			if err := b.stepErr(); !errors.Is(err, ErrFundingWaits) || b.i.calls["signed:fund"] != 0 {
+				t.Fatalf("with the first funding at the node: %v; %d fundings signed", err, b.i.calls["signed:fund"])
+			}
+			b.m.I.Leg = late{b.i, b.i}
+			if err := b.stepErr(); !errors.Is(err, errTipMoved) || !errors.Is(err, ErrUnsent) || b.i.calls["signed:fund"] != 0 {
+				t.Fatalf("with the first funding mined after the search: %v; %d fundings signed", err, b.i.calls["signed:fund"])
+			}
+			b.m.I.Leg = b.i
+			b.want(StateAttention) // a lock of the script, and no funding in the record
+			if b.i.calls["signed:fund"] != 0 || len(b.i.outs[LockI]) != 1 || len(b.i.pool) != 0 {
+				t.Fatalf("%d fundings signed; %d outputs of lock I in blocks", b.i.calls["signed:fund"], len(b.i.outs[LockI]))
+			}
+		})
+	}
+}

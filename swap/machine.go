@@ -120,8 +120,12 @@ type Leg interface {
 	Audit(ctx context.Context, c Contract, at Found, toLock int64) error
 	// Fund builds and signs the funding of the party's own lock, hands it to
 	// note and sends it. It takes no secret: the contract holds the hash. pair is
-	// lock I as a responder read it, and nil for an initiator.
-	Fund(ctx context.Context, c Contract, pair *lockpair.Lock, note Note) error
+	// lock I as a responder read it, and nil for an initiator. read is the tip
+	// the machine read before it searched the blocks for the lock (Find) on the
+	// pass. The leg reads what waits at its node, and signs nothing unless the
+	// node's tip is read's after that: a funding that a block took between the
+	// search and that read is in neither.
+	Fund(ctx context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error
 	// Send sends recorded bytes again. A node that holds them already is no error.
 	Send(ctx context.Context, rawHex string) error
 	// Claim takes a lock with a secret no chain shows yet. It audits again and
