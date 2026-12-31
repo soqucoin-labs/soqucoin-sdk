@@ -683,8 +683,8 @@ func TestASwapClosedCleanReadsNoNode(t *testing.T) {
 // A record put back to before its funding holds no outpoint to ask for. A
 // funding that waits holds a second one back, and so does the block that
 // takes it between the search of the blocks and the leg's read of what waits:
-// the leg is handed the tip the lock was searched for at, and funds at no
-// other. The next pass finds the lock.
+// the leg is handed the tip the lock was searched for at, and funds only
+// while its node still stands there. The next pass finds the lock.
 func TestAFundingOfLockIMinedAfterTheSearchIsNotSignedAgain(t *testing.T) {
 	for _, chains := range [][2]lockpair.Chain{soqForLitecoin, {lockpair.Litecoin, lockpair.Soqucoin}} {
 		t.Run(fmt.Sprintf("%s for %s", chains[0], chains[1]), func(t *testing.T) {

@@ -9855,7 +9855,7 @@
       "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
       "find": "if read.Hash == \"\" || info.BestBlockHash != read.Hash {",
       "replace": "if read.Hash == \"\" {",
-      "why": "A funding that waited when the blocks were searched, and that a block took before the mempool was read, is in neither read. A record that does not hold it would sign a second funding of one script. Fund signs at the tip of the search and at no other."
+      "why": "A funding that waited when the blocks were searched, and that a block took before the mempool was read, is in neither read. A record that does not hold it would sign a second funding of one script. Fund signs only while the node still stands at the tip of the search once the mempool was read."
     },
     {
       "id": "swap-leg-soqucoin-tip-asked-for-before-the-mempool",
@@ -9891,7 +9891,7 @@
       "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
       "find": "return Tip{Height: info.Blocks, Hash: info.BestBlockHash}, nil",
       "replace": "return Tip{Height: info.Blocks}, nil",
-      "why": "Fund signs at the tip the machine hands over, and that tip is the answer of Tip: the node's best block by its hash. A tip with no hash names no block, and a leg handed it funds nothing on any pass."
+      "why": "Fund holds the node to the tip the machine hands over, and that tip is the answer of Tip: the node's best block by its hash. A tip with no hash names no block, and a leg handed it funds nothing on any pass."
     },
     {
       "id": "swap-leg-timed-funding-without-the-tip-of-the-search",

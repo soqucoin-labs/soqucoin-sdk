@@ -311,8 +311,9 @@ func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) 
 	return nil
 }
 
-// Fund signs nothing while a funding of the lock waits at the node, nor at
-// another tip than the one handed over, as the legs of the SDK sign none.
+// Fund signs nothing while a funding of the lock waits at the node, nor when
+// the node's tip is not the one handed over, as the legs of the SDK check
+// before they sign.
 func (l *scripted) Fund(_ context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error {
 	l.pairs = append(l.pairs, pair)
 	if slices.ContainsFunc(l.pool, func(p pending) bool { return p.lock == c.Lock }) {

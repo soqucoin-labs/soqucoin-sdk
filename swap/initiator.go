@@ -451,7 +451,8 @@ func (m *InitiatorMachine) press(ctx context.Context, r *Record, closed *Entry, 
 // such output, its mempool counted. Before either send the pair of lock
 // heights is held to lockpair.Room and lockpair.Check at the live tips, as the
 // responder will hold it. tipI is the tip Step read before it searched for
-// the lock: the leg is handed it, and signs at no other.
+// the lock: the leg is handed it, and signs only if its node still stands
+// there once it has read what waits.
 func (m *InitiatorMachine) fund(ctx context.Context, r *Record, c Contract, funded *Entry, found bool, tipI Tip, at time.Time) (State, error) {
 	if r.public() || r.last(LockR, EntryClaim) != nil {
 		return StateAttention, nil

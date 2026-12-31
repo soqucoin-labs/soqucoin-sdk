@@ -280,8 +280,8 @@ func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 }
 
 // A funding that waited when the blocks were searched, and that a block takes
-// before the leg reads the mempool, is in neither read. The leg signs at the
-// tip the blocks were searched at, and at no other.
+// before the leg reads the mempool, is in neither read. The leg signs only if
+// its node still stands at the tip of the search once the mempool was read.
 func TestTheLegFundsNothingOnceABlockFollowedTheSearch(t *testing.T) {
 	w := newSoqWorld(t)
 	if err := w.payer.Fund(bg, w.contract, nil, w.tip(), w.note); err != nil {

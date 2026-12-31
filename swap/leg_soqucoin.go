@@ -281,8 +281,10 @@ func (l *soqucoin) unmoved(ctx context.Context, read Tip) error {
 // party's address. The lock margin is the depth and one block, as package
 // otherchain holds its fundings to: an audit at the depth needs a block left
 // before the lock height. Nothing is signed while a transaction that pays
-// the script waits at the node (ErrFundingWaits), nor at another tip than
-// read, the one the machine searched the blocks at (htlc.ErrTipMoved).
+// the script waits at the node (ErrFundingWaits), nor unless the node still
+// stands at read, the tip the machine searched the blocks at, once the
+// mempool was read (htlc.ErrTipMoved). A block that comes after that is of no
+// account here: the blocks and the mempool were read on one chain.
 func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error {
 	terms, err := l.terms(c)
 	if err != nil {
