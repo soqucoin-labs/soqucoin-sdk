@@ -1460,10 +1460,11 @@ feeRate := est.Rate
 
 A 2.7.0 node never answers below its `blockmintxfee`, 0.01 SOQ a kilobyte by default. That is
 `types.RecommendedFeeRate`. A node that has not observed enough transactions answers that rate.
-`Fallback` then stays unset. A 2.6.x node reports no estimate instead. `FeeRateShorsPerVB` then gives
-the floor with `Fallback` set. `Clamped` is set when the node's rate lay outside the range, and
-`NodeRate` carries that rate. The floor is the miner's default inclusion rate, so nothing the
-node reports lowers a withdrawal below what a default miner mines.
+`Fallback` then stays unset. Two nodes can report no estimate instead: a 2.6.x node, and a 2.7.0
+node with `blockmintxfee=0` while the lane has room. `FeeRateShorsPerVB` then gives
+`types.RecommendedFeeRate` with `Fallback` set. `Clamped` is set when the node's rate lay outside
+the range, and `NodeRate` carries that rate. The floor is the miner's default inclusion rate, so
+nothing the node reports lowers a withdrawal below what a default miner mines.
 
 The bulk rate is 10 SOQ a kilobyte, 1,000,000 shors a vByte. A node estimate at or above it comes
 back as `tx.MaxFeeRateShorsPerVB`, 100,000, with `Clamped` set and the node's rate in `NodeRate`
