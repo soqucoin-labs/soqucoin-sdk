@@ -624,9 +624,10 @@ func TestRedeemRefusesAnOutputSpentInTheMempool(t *testing.T) {
 	inclusion := int64(3)
 	claim := claimAt(t, f, f.lock.Value, testRate)
 	n := mempoolNode(t, f, int64(f.lock.Contract.LockTime)-6-inclusion, "1.0", nil, claim)
-	id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, inclusion, nil)
-	if !errors.Is(err, ErrSpent) || id != "" || called(n, "sendrawtransaction") {
-		t.Errorf("Redeem over a waiting claim: got %q, %v after %v, want ErrSpent and nothing sent", id, err, n.calls)
+	recorded := 0
+	id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, inclusion, func(OutPoint, string) error { recorded++; return nil })
+	if !errors.Is(err, ErrSpent) || id != "" || recorded != 0 || called(n, "sendrawtransaction") {
+		t.Errorf("Redeem over a waiting claim: got %q, %v after %v with %d recorded, want ErrSpent at the first read, no second claim signed and nothing sent", id, err, n.calls, recorded)
 	}
 }
 

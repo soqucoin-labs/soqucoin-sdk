@@ -849,7 +849,7 @@ func send(ctx context.Context, n Node, tx *Tx, record Record, again func() error
 	}
 	if again != nil {
 		if err := again(); err != nil {
-			return "", fmt.Errorf("%w, at the second read after the record; nothing was sent", err)
+			return "", fmt.Errorf("%w, at the second read before the broadcast; nothing was sent", err)
 		}
 	}
 	return id, broadcast(ctx, n, id, rawHex)
