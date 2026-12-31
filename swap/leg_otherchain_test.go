@@ -159,8 +159,9 @@ func TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork(t *testing.T) {
 
 	// One set of parameters accepts testnet3, testnet4 and signet, and a
 	// script is the same bytes on each. A leg of testnet3 whose node is of
-	// testnet4 or signet finds, audits, funds and spends nothing, and so does
-	// a leg of Bitcoin whose node is Litecoin's.
+	// testnet4 or signet finds, audits, funds and spends nothing, holds
+	// nothing and sends it nothing, and so does a leg of Bitcoin whose node is
+	// Litecoin's.
 	params, err := otherchain.ParamsFor(otherchain.Bitcoin, otherchain.Testnet)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +194,13 @@ func TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork(t *testing.T) {
 				t.Errorf("%s on %s behind a leg of testnet3: %v, want ErrOtherChain", call, name, err)
 			}
 		}
-		if len(w.notes) != 0 || len(node.sent) != 0 || node.asks["createrawtransaction"] != 0 {
+		if err := w.leg.Send(bg, funding.raw); !errors.Is(err, ErrOtherChain) || !errors.Is(err, ErrUnsent) {
+			t.Errorf("Send to %s behind a leg of testnet3: %v, want ErrOtherChain and ErrUnsent", name, err)
+		}
+		if held, err := w.leg.Holds(bg, funding.id, 0); !errors.Is(err, ErrOtherChain) || held {
+			t.Errorf("Holds on %s behind a leg of testnet3: %v, %v; want ErrOtherChain", name, held, err)
+		}
+		if len(w.notes) != 0 || len(node.sent) != 0 || node.asks["sendrawtransaction"] != 0 || node.asks["createrawtransaction"] != 0 {
 			t.Errorf("%s: %d transactions noted, %d sent, the wallet asked %d times", name, len(w.notes), len(node.sent), node.asks["createrawtransaction"])
 		}
 	}
@@ -235,10 +242,8 @@ func TestAnOtherchainSendThatReachedANodeIsNeverReportedUnsent(t *testing.T) {
 			reached("ClaimPublic", w.leg.ClaimPublic(bg, w.claimer, found[0], w.secret, w.note))
 			w.node.taken = nil
 			if chain == otherchain.Litecoin { // a child of the claim that waits
-				w.set.FeePerKB *= 2
-				raised, _ := w.set.Leg()
-				w.node.taken = answer
-				reached("Raise", raised.Raise(bg, w.claimer, found[0], w.last(), w.note))
+				w.node.rate, w.node.taken = "0.00004000", answer
+				reached("Raise", w.leg.Raise(bg, w.claimer, found[0], w.last(), w.note))
 			}
 			w.node.pool = nil
 			w.node.mine(ocLock - w.node.tip())
@@ -255,21 +260,23 @@ func TestTheOtherchainLegFindsTheLockThenTheOtherOutputsOfTheAmount(t *testing.T
 		w := newOcWorld(t, chain, LockI)
 		w.node.index = true
 		low := w.pays(ocAmount - 1) // a lower value placed first is passed over
-		w.node.mine(1)
+		w.node.reward = []otherchain.TxOut{{Value: 3 * ocAmount, Script: w.script()}}
+		w.node.mine(1) // a block producer pays the script before the lock is funded
 		first, second := w.pays(ocAmount), w.pays(ocAmount+5)
 		w.node.mine(1)
 		w.node.reward = []otherchain.TxOut{{Value: 2 * ocAmount, Script: w.script()}} // a block producer pays the script
 		w.node.mine(1)
 		w.pays(ocAmount) // one that waits is in no block
 		found, err := w.leg.Find(bg, w.claimer, ocTip-10)
-		if err != nil || len(found) != 3 {
-			t.Fatalf("%s: %+v, %v; want the lock and two others", chain, found, err)
+		if err != nil || len(found) != 4 {
+			t.Fatalf("%s: %+v, %v; want the lock and three others", chain, found, err)
 		}
 		for i, want := range []struct {
 			id     string
 			value  int64
 			height int64
-		}{{first.id, ocAmount, ocTip + 2}, {second.id, ocAmount + 5, ocTip + 2}, {w.node.blocks[ocTip+3].txs[0].id, 2 * ocAmount, ocTip + 3}} {
+		}{{first.id, ocAmount, ocTip + 2}, {w.node.blocks[ocTip+1].txs[0].id, 3 * ocAmount, ocTip + 1}, {second.id, ocAmount + 5, ocTip + 2},
+			{w.node.blocks[ocTip+3].txs[0].id, 2 * ocAmount, ocTip + 3}} {
 			got := found[i]
 			if got.TxID != want.id || got.Value != want.value || got.Height != want.height || got.Block != w.node.blocks[want.height].hash {
 				t.Errorf("%s: output %d is %+v, want %.8s with %d in block %d", chain, i, got, want.id, want.value, want.height)
@@ -386,8 +393,16 @@ func TestTheOtherchainLegWantsItsSettings(t *testing.T) {
 	}
 	keyless := w.claimer
 	keyless.Key = nil
-	if err := leg.Claim(bg, keyless, Found{TxID: strings.Repeat("ab", 32)}, w.secret, 10, w.note); !errors.Is(err, ErrLeg) || !errors.Is(err, ErrUnsent) {
-		t.Errorf("a claim with no key in the contract: %v, want ErrLeg and ErrUnsent", err)
+	at := Found{TxID: strings.Repeat("ab", 32)}
+	for call, err := range map[string]error{
+		"Claim":       leg.Claim(bg, keyless, at, w.secret, 10, w.note),
+		"ClaimPublic": leg.ClaimPublic(bg, keyless, at, w.secret, w.note),
+		"Raise":       leg.Raise(bg, keyless, at, at.TxID, w.note),
+		"Refund":      leg.Refund(bg, keyless, at, "", w.note),
+	} {
+		if !errors.Is(err, ErrLeg) || !errors.Is(err, ErrUnsent) {
+			t.Errorf("%s with no key in the contract: %v, want ErrLeg and ErrUnsent", call, err)
+		}
 	}
 	if fmt.Sprint(len(w.node.sent), len(w.notes)) != "0 0" {
 		t.Errorf("refused contracts sent %d transactions and noted %d", len(w.node.sent), len(w.notes))
@@ -666,16 +681,29 @@ func TestTheOtherchainLegClaimsInsideItsMarginAndAfterTheNoteToo(t *testing.T) {
 }
 
 func TestTheOtherchainLegRaisesTheClaimByItsNewestTransaction(t *testing.T) {
-	// On Litecoin and Dogecoin a raise is a child that spends the transaction
-	// named as waiting, and the next spends that child.
+	// The node's estimate, as a multiple of the rate the leg claims at.
+	estimate := func(w *ocWorld, times int64) { w.node.rate = string(ocCoins(times * w.set.FeePerKB)) }
+	unraised := func(w *ocWorld, lock Found, waiting, when string, want error) {
+		t.Helper()
+		sent, noted := len(w.node.sent), len(w.notes)
+		err := w.leg.Raise(bg, w.claimer, lock, waiting, w.note)
+		if !errors.Is(err, ErrUnsent) || (want != nil && !errors.Is(err, want)) || len(w.node.sent) != sent || len(w.notes) != noted {
+			t.Fatalf("%s: a raise %s: %v, want %v and nothing noted or sent", w.set.Chain, when, err, want)
+		}
+	}
+	// A raise pays the node's estimate and not the leg's own rate, which the
+	// claim pays already. On Litecoin and Dogecoin it is a child that spends
+	// the transaction named as waiting, and the next spends that child.
 	for _, chain := range []otherchain.Chain{otherchain.Litecoin, otherchain.Dogecoin} {
 		w := newOcWorld(t, chain, LockI)
-		w.node.index = true
 		lock := w.locked(otherchain.MinDepth(chain))
-		newest, rate := w.claimed(lock), w.set.FeePerKB
-		for round := 1; round <= 2; round++ {
-			rate *= 2
-			if err := w.at(rate).Raise(bg, w.claimer, lock, newest, w.note); err != nil {
+		newest := w.claimed(lock)
+		unraised(w, lock, newest, "at a node that gives no estimate", otherchain.ErrEstimate)
+		estimate(w, 1)
+		unraised(w, lock, newest, "at the rate the claim pays", otherchain.ErrRaised)
+		for round := int64(1); round <= 2; round++ {
+			estimate(w, 2*round)
+			if err := w.leg.Raise(bg, w.claimer, lock, newest, w.note); err != nil {
 				t.Fatalf("%s: raise %d: %v", chain, round, err)
 			}
 			child, height, _ := w.node.transaction(w.last())
@@ -684,20 +712,18 @@ func TestTheOtherchainLegRaisesTheClaimByItsNewestTransaction(t *testing.T) {
 			}
 			newest = child.id
 		}
-		sent := len(w.node.sent)
-		if err := w.at(4*rate).Raise(bg, w.claimer, lock, lock.TxID, w.note); !errors.Is(err, ErrUnsent) || len(w.node.sent) != sent {
-			t.Errorf("%s: a raise of the funding: %v, want ErrUnsent", chain, err)
-		}
+		estimate(w, 8)
+		unraised(w, lock, lock.TxID, "of the funding", nil)
 		w.node.pool = nil
-		if err := w.at(4*rate).Raise(bg, w.claimer, lock, newest, w.note); !errors.Is(err, otherchain.ErrNotWaiting) || !errors.Is(err, ErrUnsent) {
-			t.Errorf("%s: a raise of a transaction the node dropped: %v, want ErrNotWaiting and ErrUnsent", chain, err)
-		}
+		unraised(w, lock, newest, "of a transaction the node dropped", otherchain.ErrNotWaiting)
 	}
 	// On Bitcoin the claim is signed again and takes the place of the one before.
 	w := newOcWorld(t, otherchain.Bitcoin, LockI)
 	lock := w.locked(6)
 	first := w.claimed(lock)
-	if err := w.at(10*w.set.FeePerKB).Raise(bg, w.claimer, lock, first, w.note); err != nil {
+	unraised(w, lock, first, "at a node that gives no estimate", otherchain.ErrEstimate)
+	estimate(w, 10)
+	if err := w.leg.Raise(bg, w.claimer, lock, first, w.note); err != nil {
 		t.Fatalf("a raise on Bitcoin: %v", err)
 	}
 	if second := w.last(); second == first || len(w.node.pool) != 1 || w.node.pool[0].id != second || !spendsOut(w.node.pool[0], lock.TxID, lock.Index) {
@@ -780,6 +806,9 @@ func TestTheOtherchainLegReadsTheSpendOfAnOutput(t *testing.T) {
 		w, lock := fresh()
 		if s, err := w.leg.Spend(bg, w.claimer, lock); !errors.Is(err, ErrNoSpend) || s != (Spent{}) {
 			t.Errorf("%s: an unspent output: %+v, %v; want ErrNoSpend", chain, s, err)
+		}
+		if kept := len(w.leg.(timed).leg.(*other).seen); kept != 0 {
+			t.Errorf("%s: the leg keeps mempool entries for %d locks whose output stands", chain, kept)
 		}
 		claim := w.claimed(lock)
 		if s, err := w.leg.Spend(bg, w.funder, lock); err != nil || s.TxID != claim || s.Secret == nil || *s.Secret != w.secret || s.Height != 0 || s.Block != "" {

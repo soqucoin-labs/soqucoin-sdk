@@ -10312,8 +10312,8 @@
       "file": "swap/leg_otherchain.go",
       "package": "./swap",
       "test": "TestTheOtherchainLegSendsBytesANodeHoldsWithNoError",
-      "find": "\tif err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tnode := l.node()\n\tvar got string",
-      "replace": "\tif err != nil {\n\t\treturn err\n\t}\n\tnode := l.node()\n\tvar got string",
+      "find": "\tif err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tvar got string",
+      "replace": "\tif err != nil {\n\t\treturn err\n\t}\n\tvar got string",
       "why": "Bytes that parse as no transaction are sent to no node, and the machine reads only ErrUnsent as nothing sent."
     },
     {
@@ -10375,8 +10375,8 @@
       "file": "swap/leg_otherchain.go",
       "package": "./swap",
       "test": "TestTheOtherchainLegReadsALargeMempoolOverSeveralCalls",
-      "find": "\tif s.Block == \"\" {\n\t\tl.mu.Lock()",
-      "replace": "\t{\n\t\tl.mu.Lock()",
+      "find": "\tif s.Block == \"\" && !errors.Is(err, otherchain.ErrNoSpend) {\n",
+      "replace": "\tif !errors.Is(err, otherchain.ErrNoSpend) {\n",
       "why": "The entries read are kept for a lock whose spend no block holds. Kept after that, a leg that runs many swaps grows by 5,000 identifiers a lock."
     },
     {
@@ -10432,6 +10432,42 @@
       "find": "if f.Value < amount {",
       "replace": "if f.Value < 0 {",
       "why": "Anyone may pay the lock's script any value. An output below the amount is no lock of the terms, and the machine counts the outputs handed to it."
+    },
+    {
+      "id": "swap-leg-otherchain-raise-pays-the-estimate",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegRaisesTheClaimByItsNewestTransaction",
+      "find": "waiting, key, 0, noted(note))",
+      "replace": "waiting, key, l.FeePerKB, noted(note))",
+      "why": "A claim sent at the leg's own rate pays that rate. A raise asked at it again raises nothing, and a claim that waits below what blocks take stays there after it showed the secret."
+    },
+    {
+      "id": "swap-leg-otherchain-send-asks-the-network",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": "\tif err == nil {\n\t\terr = node.network(ctx)\n\t}\n",
+      "replace": "",
+      "why": "Recorded bytes of a claim hold the secret. A node of another network takes none of them: the leg asks for its block 0 before the broadcast."
+    },
+    {
+      "id": "swap-leg-otherchain-holds-asks-the-network",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestAnOtherchainLegRefusesALockAndANodeOfAnotherNetwork",
+      "find": "\tif err := node.network(ctx); err != nil {\n\t\treturn false, err\n\t}\n",
+      "replace": "",
+      "why": "A node of another network holds no output of this one. Its answer would send a recorded funding again."
+    },
+    {
+      "id": "swap-leg-otherchain-entries-not-kept-for-an-output-that-stands",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegReadsTheSpendOfAnOutput",
+      "find": "\tif s.Block == \"\" && !errors.Is(err, otherchain.ErrNoSpend) {\n",
+      "replace": "\tif s.Block == \"\" {\n",
+      "why": "Nothing of the mempool is read for an output that stands. An entry kept for each such lock would stay in a leg that runs many swaps."
     }
   ]
 }

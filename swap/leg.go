@@ -23,7 +23,7 @@ var (
 	ErrOtherChain = errors.New("swap: the leg is of another chain or network")
 	// ErrFundingWaits is the refusal of Leg.Fund while its node, or the wallet
 	// of its node, holds in no block yet a transaction that pays the lock's
-	// script.
+	// script, or a mempool of more entries than the leg reads for one.
 	ErrFundingWaits = errors.New("swap: a transaction that pays the lock's script waits at the node")
 )
 

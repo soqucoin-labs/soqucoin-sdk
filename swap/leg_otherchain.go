@@ -23,13 +23,14 @@ import (
 // Otherchain holds the settings of a leg of Bitcoin, Litecoin or Dogecoin,
 // over package otherchain. Node is the party's own node of Chain and Network,
 // and Genesis the hash of that network's genesis block: one set of parameters
-// accepts every test network of Bitcoin, and the leg holds its node to one.
-// The wallet of the node funds a lock. A claim and a refund pay the key-hash
-// script of the contract's key, the swap's own key on this chain, which a
-// raise on Litecoin and Dogecoin spends. FeePerKB is the rate of every spend
-// in base units per 1,000 bytes; zero takes the node's estimate, which a
-// regtest node does not give. Limit is the time of one call, DefaultLimit at
-// zero.
+// accepts every test network of Bitcoin, and the leg holds its node to one on
+// every call. The wallet of the node funds a lock. A claim and a refund pay
+// the key-hash script of the contract's key, the swap's own key on this
+// chain, which a raise on Litecoin and Dogecoin spends. FeePerKB is the rate
+// of a claim and of a refund in base units per 1,000 bytes; zero takes the
+// node's estimate, which a regtest node does not give. A raise pays the
+// node's estimate whatever FeePerKB is. Limit is the time of one call,
+// DefaultLimit at zero.
 type Otherchain struct {
 	Node     otherchain.Node
 	Chain    otherchain.Chain
@@ -67,7 +68,7 @@ type other struct {
 // asked is the node as one call of the leg asks it. Package otherchain asks a
 // node for block 0 before it reads anything else of it, and that answer is
 // held here to the leg's genesis hash, so every call through the package is
-// of one network. sent notes that a broadcast was asked: with none asked, or
+// of one network; Holds and Send ask for it themselves (network). sent notes that a broadcast was asked: with none asked, or
 // the time of the call over before one, nothing left the process.
 type asked struct {
 	otherchain.Node
@@ -101,6 +102,12 @@ func (n *asked) unsent(err error) error {
 }
 
 func (l *other) node() *asked { return &asked{Node: l.Node, genesis: l.Genesis} }
+
+// network asks the node for block 0, which Call holds to the leg's network.
+func (n *asked) network(ctx context.Context) error {
+	var genesis string
+	return ask(ctx, n, &genesis, "getblockhash", 0)
+}
 
 // ask puts one question to a node and reads its answer.
 func ask(ctx context.Context, n otherchain.Node, into any, method string, params ...interface{}) error {
@@ -173,9 +180,10 @@ func (l *other) KeyHash(context.Context) ([]byte, error) {
 	return nil, fmt.Errorf("%w: the key of %s is the record's", ErrLeg, l.Chain)
 }
 
-// Find is otherchain.FindLock: the lock, then every other output of the
-// script with the amount or more, in the order of the chain. An output of a
-// coinbase transaction is never the lock, since no audit passes it. ErrNoLock
+// Find is otherchain.FindLock: the lock first, then every other output of the
+// script with the amount or more, those in the order of the chain. An output
+// of a coinbase transaction is never the lock, since no audit passes it, so
+// one in an earlier block comes after the lock. ErrNoLock
 // is the answer of a complete read of a synchronised node, which FindLock
 // holds. An output the node printed no bytes for is refused: a note of it
 // would hold none.
@@ -205,7 +213,11 @@ func (l *other) Find(ctx context.Context, c Contract, from int64) ([]Found, erro
 
 func (l *other) Holds(ctx context.Context, txid string, index uint32) (bool, error) {
 	var out any
-	err := ask(ctx, l.Node, &out, "gettxout", txid, index, true)
+	node := l.node()
+	if err := node.network(ctx); err != nil {
+		return false, err
+	}
+	err := ask(ctx, node, &out, "gettxout", txid, index, true)
 	return out != nil, err
 }
 
@@ -226,7 +238,9 @@ func (l *other) Audit(ctx context.Context, c Contract, at Found, toLock int64) e
 // hold, is there and in no other read. The tip is asked for after both: a
 // funding that waited at the machine's search of the blocks, and is in a
 // block by these reads, is in neither, and the tip tells of every such
-// block. A tip with no hash names no block and holds nothing.
+// block. A tip with no hash names no block and holds nothing. A mempool of
+// more entries than one call reads (mempoolRead) refuses too: the leg cannot
+// say that none of them pays the contract.
 func (l *other) waits(ctx context.Context, n otherchain.Node, contract otherchain.Contract, read Tip) error {
 	address, err := contract.Address(l.params, otherchain.P2SH)
 	if err != nil {
@@ -294,7 +308,7 @@ func (l *other) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, read 
 	return node.unsent(err)
 }
 
-// Send hands bytes to the node. Bytes it holds are no error: in its mempool,
+// Send hands bytes to a node of the leg's network. Bytes it holds are no error: in its mempool,
 // in a block with an output unspent (the node's code -27), and, after any
 // other refusal, in a block the node serves the transaction from. A node
 // with no transaction index serves none whose outputs are all spent, so
@@ -309,10 +323,13 @@ func (l *other) Send(ctx context.Context, rawHex string) error {
 			id, err = t.ID()
 		}
 	}
+	node := l.node()
+	if err == nil {
+		err = node.network(ctx)
+	}
 	if err != nil {
 		return nothingSent(err)
 	}
-	node := l.node()
 	var got string
 	err = ask(ctx, node, &got, "sendrawtransaction", rawHex)
 	if err == nil && !strings.EqualFold(got, id) {
@@ -353,14 +370,15 @@ func (l *other) ClaimPublic(ctx context.Context, c Contract, at Found, secret [3
 
 // Raise is otherchain.Raise of waiting, the newest transaction of the claim:
 // on Bitcoin the claim signed again, on Litecoin and Dogecoin a child that
-// spends waiting.
+// spends waiting. It pays the node's estimate and not FeePerKB: a claim sent
+// at a set rate already pays that rate, and would never be raised by it.
 func (l *other) Raise(ctx context.Context, c Contract, at Found, waiting string, note Note) error {
 	lock, key, _, err := l.spend(c, at)
 	if err != nil {
 		return nothingSent(err)
 	}
 	node := l.node()
-	_, err = otherchain.Raise(ctx, node, l.params, lock, waiting, key, l.FeePerKB, noted(note))
+	_, err = otherchain.Raise(ctx, node, l.params, lock, waiting, key, 0, noted(note))
 	return node.unsent(err)
 }
 
@@ -390,9 +408,10 @@ func (l *other) Refund(ctx context.Context, c Contract, at Found, _ string, note
 // ErrNoSpend, which is one read of the output with the mempool counted and
 // so of one tip. A spend that shows the secret is read as a claim: the
 // branch it took is not told here. The entries of the mempool read for the
-// lock are kept for the next call until a block holds its spend, so a
-// mempool too large for one call is read over several; a call takes them out
-// of the leg while it runs, so two calls on one lock share none.
+// lock are kept for the next call while a spend of it waits or the mempool
+// was not read whole, so a mempool too large for one call is read over
+// several; a call takes them out of the leg while it runs, so two calls on
+// one lock share none.
 func (l *other) Spend(ctx context.Context, c Contract, at Found) (Spent, error) {
 	lock, err := l.lock(c, at)
 	if err != nil {
@@ -410,7 +429,7 @@ func (l *other) Spend(ctx context.Context, c Contract, at Found) (Spent, error) 
 	if errors.Is(err, otherchain.ErrNoSpend) || errors.Is(err, otherchain.ErrNodeSyncing) {
 		s, err = otherchain.WaitingSpend(ctx, node, l.params, lock, seen)
 	}
-	if s.Block == "" {
+	if s.Block == "" && !errors.Is(err, otherchain.ErrNoSpend) {
 		l.mu.Lock()
 		l.seen[lock.OutPoint] = seen
 		l.mu.Unlock()
