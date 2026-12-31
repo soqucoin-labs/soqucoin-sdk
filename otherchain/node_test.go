@@ -292,14 +292,14 @@ func TestRefundWaitsForTheLockHeight(t *testing.T) {
 		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return echoID(p) },
 	}}
 	onChain(n, regtestAt(f, int64(f.lock.Contract.LockTime)-1))
-	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); !errors.Is(err, ErrLocked) {
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate, nil); !errors.Is(err, ErrLocked) {
 		t.Fatalf("one block early: %v", err)
 	}
 	if sent != "" {
 		t.Fatal("sent one block early")
 	}
 	onChain(n, regtestAt(f, int64(f.lock.Contract.LockTime)))
-	txid, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate)
+	txid, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate, nil)
 	if want, _ := echoID([]interface{}{sent}); err != nil || txid != want {
 		t.Fatalf("at the lock height: %s, %v", txid, err)
 	}
@@ -307,15 +307,15 @@ func TestRefundWaitsForTheLockHeight(t *testing.T) {
 	if sent != txHex(t, want) {
 		t.Fatal("the refund sent is not BuildRefund's")
 	}
-	if _, err := Refund(context.Background(), n, f.p, f.lock, f.claim, f.payTo, testRate); err == nil {
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.claim, f.payTo, testRate, nil); err == nil {
 		t.Fatal("a refund by the claim key was sent")
 	}
 	calls := len(n.calls)
-	if _, err := Refund(context.Background(), n, Params{}, f.lock, f.refund, f.payTo, testRate); err == nil || len(n.calls) != calls {
+	if _, err := Refund(context.Background(), n, Params{}, f.lock, f.refund, f.payTo, testRate, nil); err == nil || len(n.calls) != calls {
 		t.Fatalf("zero Params: %v after %v", err, n.calls[calls:])
 	}
 	n.answers["getblockchaininfo"] = func([]interface{}) (interface{}, error) { return nil, errors.New("down") }
-	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); err == nil {
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate, nil); err == nil {
 		t.Fatal("no tip, and no error")
 	}
 }
@@ -327,7 +327,7 @@ func TestRedeemSendsBuildClaim(t *testing.T) {
 		"gettxout":           txout(t, f, 12, "1.0", nil),
 		"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return echoID(p) },
 	}}, regtestAt(f, 100))
-	if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 6); err != nil {
+	if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 6, nil); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
@@ -335,7 +335,7 @@ func TestRedeemSendsBuildClaim(t *testing.T) {
 		t.Fatal("the claim sent is not BuildClaim's")
 	}
 	sent = ""
-	if _, err := Redeem(context.Background(), n, f.p, f.lock, [32]byte{}, f.claim, f.payTo, testRate, 6); err == nil || sent != "" {
+	if _, err := Redeem(context.Background(), n, f.p, f.lock, [32]byte{}, f.claim, f.payTo, testRate, 6, nil); err == nil || sent != "" {
 		t.Fatal("a claim with a wrong secret was sent")
 	}
 }
@@ -418,7 +418,7 @@ func TestSendsKeepTheIdentifierOnAnError(t *testing.T) {
 		}
 		n.answers["sendrawtransaction"] = answer
 		n.answers["gettxout"] = txout(t, f, 6, "1.0", nil)
-		id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 3)
+		id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 3, nil)
 		claim, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
 		if wantID, _ := claim.ID(); err == nil || id != wantID {
 			t.Errorf("claim, %s: %s, %v", name, id, err)

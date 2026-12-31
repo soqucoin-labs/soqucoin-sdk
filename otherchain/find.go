@@ -17,19 +17,28 @@ var (
 
 // Found is an output that pays a contract, as a block holds it: the
 // outpoint, its value in the chain's base unit, and the height and hash of
-// its block.
+// its block. Raw is its transaction in hexadecimal as the node printed it in
+// the same read, with witness data where it has any, and empty when the node
+// printed none. The bytes are the node's and are not parsed: anyone can pay a
+// script with a transaction of any form.
 type Found struct {
 	OutPoint OutPoint
 	Value    int64
 	Height   int64
 	Block    string
+	Raw      string
 }
 
 // printed is a transaction as a node prints it, in getblock at verbosity 2
 // and in the verbose getrawtransaction. The node's own decoding is read, so
 // a form of transaction ParseTx does not read is no way past the readers.
+// Both forms carry the transaction's bytes as "hex" (Bitcoin Core v32.1
+// src/rpc/blockchain.cpp line 276, Litecoin Core v0.21.5.8 line 198 with
+// src/core_write.cpp line 280, Dogecoin Core v1.14.9
+// src/rpc/rawtransaction.cpp line 235).
 type printed struct {
 	TxID string `json:"txid"`
+	Hex  string `json:"hex"`
 	Vin  []struct {
 		TxID      string `json:"txid"`
 		Vout      uint32 `json:"vout"`
@@ -213,7 +222,7 @@ func FindLock(ctx context.Context, n Node, p Params, want Contract, amount, from
 			if _, err := txidBytes(t.TxID); err != nil {
 				return false, fmt.Errorf("otherchain: a transaction of block %d: %w", height, err)
 			}
-			f := Found{OutPoint: OutPoint{TxID: t.TxID, Index: uint32(i)}, Value: value, Height: height, Block: hash}
+			f := Found{OutPoint: OutPoint{TxID: t.TxID, Index: uint32(i)}, Value: value, Height: height, Block: hash, Raw: t.Hex}
 			if !found && place > 0 && value >= amount {
 				lock, found = f, true
 			} else {

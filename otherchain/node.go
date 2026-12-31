@@ -44,13 +44,15 @@ var (
 	ErrNodeSyncing = errors.New("otherchain: the node is in initial block download or behind its headers")
 	// ErrTipMoved reports a node whose answers were given at two different
 	// tips; ask again. To Initiate and Participate it reports a tip that was
-	// lower once the wallet had signed than before; nothing was sent.
+	// lower once the wallet had signed than before, and to Redeem one that
+	// was lower once the record had returned; nothing was sent.
 	ErrTipMoved = errors.New("otherchain: the node's tip moved between two answers")
 	// ErrLockTooNear reports a funding, an audit or a claim asked for when
 	// the tip leaves fewer blocks before the lock height than the call
 	// requires: MinDepth + 1 for Initiate and Participate, before the wallet
 	// signs and again before the funding is sent, Audit's blocksToLock, or
-	// MinDepth + inclusion for Redeem. It also
+	// MinDepth + inclusion for Redeem, before the claim is signed and again
+	// before it is sent. It also
 	// reports a blocksToLock below 1, an inclusion below the chain's
 	// lockpair.MinInclusion, and an inclusion whose sum with MinDepth leaves
 	// int64.
@@ -67,13 +69,16 @@ var (
 	// zero it also reports a replacement the node would take only above that
 	// ceiling. Nothing was built or sent; pass a rate.
 	ErrEstimate = errors.New("otherchain: the node gave no fee estimate the package uses")
-	// ErrRecord reports a funding the record refused. Nothing was sent.
-	ErrRecord = errors.New("otherchain: the record refused the funding")
+	// ErrRecord reports a transaction the record refused. Nothing was sent.
+	ErrRecord = errors.New("otherchain: the record refused the transaction")
 )
 
-// Record receives a signed funding before it is sent: the outpoint that
-// will hold the contract, and the transaction's bytes in hexadecimal. An
-// error stops the broadcast. Initiate and Participate call it at most once.
+// Record receives a signed transaction before it is sent, with its bytes in
+// hexadecimal. For a funding at is the outpoint that will hold the contract.
+// For a spend, which Redeem, RedeemPublicSecret, Refund and Raise send, at
+// names the spend and its one output, index 0. An error stops the broadcast
+// (ErrRecord). Each of those calls, and Initiate, InitiateByHash and
+// Participate, calls it at most once.
 type Record func(at OutPoint, rawHex string) error
 
 // Node is the JSON-RPC of a Bitcoin Core, Litecoin Core or Dogecoin Core node.
@@ -100,6 +105,19 @@ func Initiate(ctx context.Context, n Node, p Params, secret [32]byte, claimKeyHa
 		return Lock{}, errors.New("otherchain: the secret is 32 zero bytes")
 	}
 	return fund(ctx, n, p, sha256.Sum256(secret[:]), claimKeyHash, refundKeyHash, amount, lockHeight, nil, record)
+}
+
+// InitiateByHash is Initiate for a caller that holds the secret elsewhere
+// and hands over its SHA-256 alone, as a program does that keeps the secret
+// sealed until its claim. The secret is stored before the call, as for
+// Initiate: nothing here can tell whether the caller holds it. A hash of 32
+// zero bytes, the value of one never set, is refused before the node is
+// asked.
+func InitiateByHash(ctx context.Context, n Node, p Params, secretHash [32]byte, claimKeyHash, refundKeyHash [20]byte, amount int64, lockHeight uint32, record Record) (Lock, error) {
+	if secretHash == ([32]byte{}) {
+		return Lock{}, errors.New("otherchain: the secret's hash is 32 zero bytes")
+	}
+	return fund(ctx, n, p, secretHash, claimKeyHash, refundKeyHash, amount, lockHeight, nil, record)
 }
 
 // Participate funds a contract on secretHash from the wallet of the node:
@@ -354,7 +372,16 @@ func audit(ctx context.Context, n Node, p Params, want Contract, amount int64, a
 // and Dogecoin Raise spends the claim's output, so Redeem refuses there,
 // after signing and before sending, a payTo other than k's key-hash script
 // (ErrDestination).
-func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB, inclusion int64) (string, error) {
+//
+// record, when set, receives the claim before it is sent; its bytes hold the
+// secret. The record is the caller's code and is not bounded in time, so the
+// node is read a second time once it has returned, just before the
+// broadcast: every check of Audit for l's contract and value, a tip below
+// the first (ErrTipMoved), and the margin at that tip. A refusal there sends
+// nothing and returns no identifier. The bytes the record holds are then a
+// claim that was not sent, and they show the secret: send them later only
+// under these checks, or once a chain shows the secret.
+func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB, inclusion int64, record Record) (string, error) {
 	if _, ok := legs[p.chain]; !ok {
 		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
 	}
@@ -363,23 +390,38 @@ func Redeem(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Ke
 	if inclusion < least || inclusion > math.MaxInt64-depth {
 		return "", fmt.Errorf("%w: inclusion of %d blocks, want %d or more and a sum with the depth that int64 holds", ErrLockTooNear, inclusion, least)
 	}
+	margin := func(tip int64) error {
+		if left := int64(l.Contract.LockTime) - tip; left < depth+inclusion {
+			return fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, tip, depth+inclusion)
+		}
+		return nil
+	}
 	funded, tip, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)
+	if err == nil {
+		err = margin(tip)
+	}
 	if err != nil {
 		return "", err
-	}
-	if left := int64(l.Contract.LockTime) - tip; left < depth+inclusion {
-		return "", fmt.Errorf("%w: %d blocks from the tip at %d, want %d", ErrLockTooNear, left, tip, depth+inclusion)
 	}
 	if feePerKB, err = feeRate(ctx, n, p.chain, feePerKB); err != nil {
 		return "", err
 	}
-	return sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB)
+	return sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB, record, func() error {
+		_, again, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)
+		if err == nil && again < tip {
+			err = fmt.Errorf("%w: at %d, then at %d", ErrTipMoved, tip, again)
+		}
+		if err == nil {
+			err = margin(again)
+		}
+		return err
+	})
 }
 
 // sendClaim builds the claim of funded with BuildClaim at feePerKB and sends
-// it. On Litecoin and Dogecoin it refuses, after signing and before sending,
-// a payTo other than k's key-hash script (ErrDestination).
-func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (string, error) {
+// it (send). On Litecoin and Dogecoin it refuses, after signing and before
+// sending, a payTo other than k's key-hash script (ErrDestination).
+func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64, record Record, again func() error) (string, error) {
 	tx, err := BuildClaim(p, funded, secret, k, payTo, feePerKB)
 	if err != nil {
 		return "", err
@@ -387,7 +429,7 @@ func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]by
 	if p.chain != Bitcoin && !bytes.Equal(payTo, keyHashScript(k.KeyHash())) {
 		return "", fmt.Errorf("%w: on %s only a claim to it can be raised", ErrDestination, p.chain)
 	}
-	return send(ctx, n, tx)
+	return send(ctx, n, tx, record, again)
 }
 
 // RedeemPublicSecret is Redeem for a claimer whose secret is already public:
@@ -432,8 +474,9 @@ func sendClaim(ctx context.Context, n Node, p Params, funded Lock, secret [32]by
 // the refund's place or refuses it, and a refusal comes with the claim's
 // identifier, as Redeem's does. Call RedeemPublicSecret again while
 // the output is unspent and no claim of it waits. A negative feePerKB is
-// refused before the node is asked.
-func RedeemPublicSecret(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64) (string, error) {
+// refused before the node is asked. record, when set, receives the claim
+// before it is sent; no margin is kept, so the node is not read again.
+func RedeemPublicSecret(ctx context.Context, n Node, p Params, l Lock, secret [32]byte, k Key, payTo []byte, feePerKB int64, record Record) (string, error) {
 	rule, ok := legs[p.chain]
 	if !ok {
 		return "", errors.New("otherchain: the parameters did not come from ParamsFor")
@@ -492,7 +535,7 @@ func RedeemPublicSecret(ctx context.Context, n Node, p Params, l Lock, secret [3
 		}
 		feePerKB = needed
 	}
-	return sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB)
+	return sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB, record, nil)
 }
 
 // sendLimit is the rate above which a Bitcoin node refuses a transaction
@@ -547,8 +590,9 @@ func underSendLimit(p Params, funded Lock, secret [32]byte, k Key, payTo []byte,
 // question reads the caller's own node once, before the refund is built: a
 // claim that reaches the node after it, or that waits only at other nodes,
 // is still replaced there. On Litecoin and Dogecoin the node refuses such a
-// refund itself, since a claim does not signal.
-func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64) (string, error) {
+// refund itself, since a claim does not signal. record, when set, receives
+// the refund before it is sent.
+func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, feePerKB int64, record Record) (string, error) {
 	if l.Contract.LockUnit != Height {
 		return "", ErrNotHeight
 	}
@@ -591,7 +635,7 @@ func Refund(ctx context.Context, n Node, p Params, l Lock, k Key, payTo []byte, 
 	if err != nil {
 		return "", err
 	}
-	return send(ctx, n, tx)
+	return send(ctx, n, tx, record, nil)
 }
 
 // claimWaiting refuses with ErrClaimWaiting when the spend of l's output that
@@ -689,8 +733,31 @@ func ExtractSecret(ctx context.Context, n Node, p Params, spendTxID string, l Lo
 
 // nodeTip is the tip a node reported when its chain was checked.
 type nodeTip struct {
-	height int64
-	hash   string
+	height  int64
+	hash    string
+	genesis string
+}
+
+// NodeTip is the tip of a node that passed the chain check: the height and
+// the hash of its best block, and the hash of its genesis block, each hash as
+// the node prints it. The genesis hash tells apart the networks that one
+// Params accepts (GenesisHashes).
+type NodeTip struct {
+	Height  int64
+	Hash    string
+	Genesis string
+}
+
+// Tip asks the node which chain it is on and returns its tip. It refuses a
+// node of another chain or network than p (ErrWrongChain) and one that is
+// not synchronised (ErrNodeSyncing), as every function of the package that
+// reads a node does first, and returns no tip beside an error.
+func Tip(ctx context.Context, n Node, p Params) (NodeTip, error) {
+	tip, err := checkNode(ctx, n, p)
+	if err != nil {
+		return NodeTip{}, err
+	}
+	return NodeTip{Height: tip.height, Hash: tip.hash, Genesis: tip.genesis}, nil
 }
 
 // checkNode asks the node which chain it is on (getblockchaininfo and
@@ -726,9 +793,9 @@ func checkNode(ctx context.Context, n Node, p Params) (nodeTip, error) {
 		return nodeTip{}, fmt.Errorf("%w: the node reports chain %q with genesis %s; the parameters are %s %s", ErrWrongChain, info.Chain, genesis, p.chain, p.network)
 	}
 	if info.InitialBlockDownload == nil || *info.InitialBlockDownload || info.Headers > info.Blocks {
-		return nodeTip{height: info.Blocks, hash: info.BestBlockHash}, fmt.Errorf("%w (blocks %d, headers %d)", ErrNodeSyncing, info.Blocks, info.Headers)
+		return nodeTip{height: info.Blocks, hash: info.BestBlockHash, genesis: genesis}, fmt.Errorf("%w (blocks %d, headers %d)", ErrNodeSyncing, info.Blocks, info.Headers)
 	}
-	return nodeTip{height: info.Blocks, hash: info.BestBlockHash}, nil
+	return nodeTip{height: info.Blocks, hash: info.BestBlockHash, genesis: genesis}, nil
 }
 
 // txOut is a node's gettxout answer.
@@ -764,15 +831,28 @@ func unspent(ctx context.Context, n Node, at OutPoint, script []byte, tip nodeTi
 	return out, nil
 }
 
-// send sends a spend and returns its identifier, also with an error, since
-// a failed call may still have reached the node.
-func send(ctx context.Context, n Node, tx *Tx) (string, error) {
+// send hands a spend to the record, when one is set, then asks again, when
+// that is set, and sends the spend. It returns the spend's identifier, also
+// with an error of the broadcast, since a failed call may still have reached
+// the node. With an error of the record (ErrRecord) or of again nothing was
+// sent, and no identifier is returned.
+func send(ctx context.Context, n Node, tx *Tx, record Record, again func() error) (string, error) {
 	raw, err := tx.Bytes()
 	if err != nil {
 		return "", err
 	}
-	id := idOf(raw)
-	return id, broadcast(ctx, n, id, hex.EncodeToString(raw))
+	id, rawHex := idOf(raw), hex.EncodeToString(raw)
+	if record != nil {
+		if err := record(OutPoint{TxID: id}, rawHex); err != nil {
+			return "", fmt.Errorf("%w: %w", ErrRecord, err)
+		}
+	}
+	if again != nil {
+		if err := again(); err != nil {
+			return "", fmt.Errorf("%w, at the second read after the record; nothing was sent", err)
+		}
+	}
+	return id, broadcast(ctx, n, id, rawHex)
 }
 
 // broadcast sends a transaction whose identifier id is already known. A

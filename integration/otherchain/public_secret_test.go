@@ -94,7 +94,7 @@ func (c *caseRun) publicSecret(t *testing.T) {
 	r := c.r.on(t)
 	to := payTo(t, c.claimKey)
 	redeem := func(l otherchain.Lock, s [32]byte, rate int64) (string, error) {
-		return otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, to, rate)
+		return otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, to, rate, nil)
 	}
 	mined := func(what, id string, s [32]byte, l otherchain.Lock) {
 		t.Helper()
@@ -109,7 +109,7 @@ func (c *caseRun) publicSecret(t *testing.T) {
 
 	for _, short := range []int64{1, -2} {
 		s, l := c.atLockHeight(r, short)
-		if _, err := otherchain.Redeem(c.ctx, r.rpc, r.p, l, s, c.claimKey, to, c.rate, inclusion(c.chain)); !errors.Is(err, otherchain.ErrLockTooNear) {
+		if _, err := otherchain.Redeem(c.ctx, r.rpc, r.p, l, s, c.claimKey, to, c.rate, inclusion(c.chain), nil); !errors.Is(err, otherchain.ErrLockTooNear) {
 			t.Fatalf("Redeem %d blocks below the lock height: %v, want ErrLockTooNear", short, err)
 		}
 		id, err := redeem(l, s, c.rate)
@@ -161,7 +161,7 @@ func (c *caseRun) publicSecret(t *testing.T) {
 		t.Fatalf("RedeemPublicSecret over the waiting claim: %q, %v, want ErrClaimWaiting", again, err)
 	}
 	mined("over a waiting refund", id, s, l)
-	if _, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), 20*c.rate); !errors.Is(err, otherchain.ErrSpent) {
+	if _, err := otherchain.Refund(c.ctx, r.rpc, r.p, l, c.refundKey, payTo(t, c.refundKey), 20*c.rate, nil); !errors.Is(err, otherchain.ErrSpent) {
 		t.Fatalf("Refund after the claim is mined: %v, want ErrSpent", err)
 	}
 
@@ -238,7 +238,7 @@ func (c *caseRun) publicSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err = otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, multi, c.rate)
+	id, err = otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, multi, c.rate, nil)
 	if err != nil || r.inMempool(waiting) || !r.inMempool(id) {
 		t.Fatalf("RedeemPublicSecret to a multisig script over a waiting refund: %q, %v", id, err)
 	}
@@ -253,14 +253,14 @@ func (c *caseRun) publicSecret(t *testing.T) {
 	// by one unit of rate: the node's increment decides, 100 per 1,000 bytes
 	// for the 420 it counts.
 	s, l = c.atLockHeight(r, 1)
-	id, err = otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, multi, 2_000)
+	id, err = otherchain.RedeemPublicSecret(c.ctx, r.rpc, r.p, l, s, c.claimKey, multi, 2_000, nil)
 	if err != nil || !r.inMempool(id) {
 		t.Fatalf("RedeemPublicSecret to a multisig script at a low rate: %q, %v", id, err)
 	}
 	paid = l.Value - r.paid(id, multi)
 	var claim string
 	r.unmarshal(r.call("getrawtransaction", id), &claim)
-	raised, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, id, c.claimKey, paid*2000/int64(len(claim))+1)
+	raised, err := otherchain.Raise(c.ctx, r.rpc, r.p, l, id, c.claimKey, paid*2000/int64(len(claim))+1, nil)
 	if err != nil || r.inMempool(id) || !r.inMempool(raised) {
 		t.Fatalf("Raise of the claim to a multisig script: %q, %v", raised, err)
 	}
@@ -287,7 +287,7 @@ func (c *caseRun) publicSecret(t *testing.T) {
 	if got, err := otherchain.ExtractSecret(c.ctx, r.rpc, r.p, waiting, l); err != nil || got != s {
 		t.Fatalf("the refund does not carry the secret: %x, %v", got, err)
 	}
-	if id, err = otherchain.Raise(c.ctx, r.rpc, r.p, l, waiting, c.claimKey, 20*c.rate); !errors.Is(err, otherchain.ErrDescendants) || id != "" || !r.inMempool(waiting) {
+	if id, err = otherchain.Raise(c.ctx, r.rpc, r.p, l, waiting, c.claimKey, 20*c.rate, nil); !errors.Is(err, otherchain.ErrDescendants) || id != "" || !r.inMempool(waiting) {
 		t.Fatalf("Raise of a refund that carries the secret: %q, %v, want ErrDescendants", id, err)
 	}
 	if id, err = redeem(l, s, c.rate); err != nil || r.inMempool(waiting) || r.paid(id, to) <= 0 {

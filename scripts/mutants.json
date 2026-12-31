@@ -4381,8 +4381,8 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestSendsKeepTheIdentifierOnAnError",
-      "find": "\treturn id, broadcast(ctx, n, id, hex.EncodeToString(raw))\n",
-      "replace": "\tif err := broadcast(ctx, n, id, hex.EncodeToString(raw)); err != nil {\n\t\treturn \"\", err\n\t}\n\treturn id, nil\n",
+      "find": "\treturn id, broadcast(ctx, n, id, rawHex)\n",
+      "replace": "\tif err := broadcast(ctx, n, id, rawHex); err != nil {\n\t\treturn \"\", err\n\t}\n\treturn id, nil\n",
       "why": "A claim whose send answer is lost may have reached the node and shown the secret; without its identifier the caller cannot find it."
     },
     {
@@ -7513,7 +7513,7 @@
       "file": "otherchain/node.go",
       "package": "./otherchain",
       "test": "TestFindSpendReadsBlocksOnlyOnceTheOutputIsGone",
-      "find": "\t\treturn nodeTip{height: info.Blocks, hash: info.BestBlockHash}, fmt.Errorf(\"%w (blocks %d, headers %d)\", ErrNodeSyncing, info.Blocks, info.Headers)",
+      "find": "\t\treturn nodeTip{height: info.Blocks, hash: info.BestBlockHash, genesis: genesis}, fmt.Errorf(\"%w (blocks %d, headers %d)\", ErrNodeSyncing, info.Blocks, info.Headers)",
       "replace": "\t\treturn nodeTip{}, fmt.Errorf(\"%w (blocks %d, headers %d)\", ErrNodeSyncing, info.Blocks, info.Headers)",
       "why": "A spend reader reads the blocks a node that is behind does hold, since a secret is taken by its hash. With no tip it would read none, and a secret in those blocks would wait for the node to catch up."
     },
@@ -9928,6 +9928,159 @@
       "find": "return StateFunding, m.R.Fund(ctx, cr, &li, tipR, func(txid string, index uint32, raw string) error {",
       "replace": "return StateFunding, m.R.Fund(ctx, cr, &li, func() Tip { again, _ := m.R.Tip(ctx, r.Terms.Responder.Side); return again }(), func(txid string, index uint32, raw string) error {",
       "why": "The leg is handed the tip read before the search for lock R. A tip read after the search tells of no block that came between, and a funding that block took, which the record does not hold, is signed a second time."
+    },
+    {
+      "id": "otherchain-redeem-without-the-second-read",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesATipThatMovedWhileTheRecordRan",
+      "find": "\tif again != nil {\n",
+      "replace": "\tif again != nil && id == \"\" {\n",
+      "why": "The record is the caller's code and is not bounded in time. Without a second read of the node after it, a claim is sent with a block inside its margin and shows the secret with less than the depth and the inclusion left before the funder's refund is valid."
+    },
+    {
+      "id": "otherchain-redeem-second-read-without-the-margin",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesATipThatMovedWhileTheRecordRan",
+      "find": "\t\t\terr = margin(again)\n",
+      "replace": "\t\t\terr = margin(tip)\n",
+      "why": "The second read holds the margin at the tip it read. Held at the first tip again, a block that arrived while the record ran is not counted."
+    },
+    {
+      "id": "otherchain-redeem-margin-only-after-the-record",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesATipThatMovedWhileTheRecordRan",
+      "find": "\t\terr = margin(tip)\n",
+      "replace": "\t\terr = nil\n",
+      "why": "A margin that is gone at the first read is refused before anything is signed. Left to the second read, the caller's record would hold a signed claim that shows the secret and was never to be sent."
+    },
+    {
+      "id": "otherchain-redeem-second-read-takes-a-lower-tip",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesASecondReadItCannotUse",
+      "find": "\t\tif err == nil && again < tip {\n",
+      "replace": "\t\tif err == nil && again < 0 {\n",
+      "why": "A margin held against a lower height passes when the real tip is inside it. A node whose tip went back, or two nodes behind one address, is no ground to show the secret on."
+    },
+    {
+      "id": "otherchain-redeem-second-read-without-the-output",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestRedeemRefusesASecondReadItCannotUse",
+      "find": "\t\t_, again, err := audit(ctx, n, p, l.Contract, l.Value, l.OutPoint, true)\n",
+      "replace": "\t\thead, err := checkNode(ctx, n, p)\n\t\tagain := head.height\n",
+      "why": "The second read is every check of the audit and not the tip alone: an output that was spent, or that left its depth, while the record ran is no output to show the secret for."
+    },
+    {
+      "id": "otherchain-spend-sent-over-a-record-that-failed",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestARecordThatFailsSendsNoSpend",
+      "find": "\t\tif err := record(OutPoint{TxID: id}, rawHex); err != nil {\n\t\t\treturn \"\", fmt.Errorf(\"%w: %w\", ErrRecord, err)\n\t\t}\n",
+      "replace": "\t\t_ = record(OutPoint{TxID: id}, rawHex)\n",
+      "why": "A record that returned an error holds nothing the caller can find after a stop. A spend sent all the same is a claim or a refund the caller has no bytes of."
+    },
+    {
+      "id": "otherchain-spend-recorded-under-another-outpoint",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestTheRecordHoldsASpendBeforeItIsSent",
+      "find": "\t\tif err := record(OutPoint{TxID: id}, rawHex); err != nil {\n",
+      "replace": "\t\tif err := record(OutPoint{TxID: id, Index: 1}, rawHex); err != nil {\n",
+      "why": "The record names a spend by its identifier and its one output, index 0. A caller that stores the outpoint finds no output under another index."
+    },
+    {
+      "id": "otherchain-redeem-hands-no-record-on",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestARecordThatFailsSendsNoSpend",
+      "find": "\treturn sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB, record, func() error {\n",
+      "replace": "\treturn sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB, nil, func() error {\n",
+      "why": "Redeem hands its record to the send. Without it a claim that shows the secret goes out with no bytes held by the caller."
+    },
+    {
+      "id": "otherchain-public-claim-hands-no-record-on",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestARecordThatFailsSendsNoSpend",
+      "find": "\treturn sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB, record, nil)\n",
+      "replace": "\treturn sendClaim(ctx, n, p, funded, secret, k, payTo, feePerKB, nil, nil)\n",
+      "why": "RedeemPublicSecret hands its record to the send."
+    },
+    {
+      "id": "otherchain-refund-hands-no-record-on",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestARecordThatFailsSendsNoSpend",
+      "find": "\treturn send(ctx, n, tx, record, nil)\n",
+      "replace": "\treturn send(ctx, n, tx, nil, nil)\n",
+      "why": "Refund hands its record to the send."
+    },
+    {
+      "id": "otherchain-raise-replacement-hands-no-record-on",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestARecordThatFailsSendsNoSpend",
+      "find": "\treturn send(ctx, n, tx, record, nil)\n",
+      "replace": "\treturn send(ctx, n, tx, nil, nil)\n",
+      "why": "On Bitcoin Raise signs the claim again, and hands its record to the send of that claim."
+    },
+    {
+      "id": "otherchain-raise-child-hands-no-record-on",
+      "file": "otherchain/raise.go",
+      "package": "./otherchain",
+      "test": "TestARecordThatFailsSendsNoSpend",
+      "find": "\treturn send(ctx, n, child, record, nil)\n",
+      "replace": "\treturn send(ctx, n, child, nil, nil)\n",
+      "why": "On Litecoin and Dogecoin Raise sends a child, and hands its record to the send of that child."
+    },
+    {
+      "id": "otherchain-initiate-by-hash-takes-a-hash-never-set",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestInitiateByHashFundsOnTheHashItIsGiven",
+      "find": "\tif secretHash == ([32]byte{}) {\n",
+      "replace": "\tif secretHash == ([32]byte{1}) {\n",
+      "why": "A hash of 32 zero bytes is the value of one never set. A funding on it locks the amount under a hash nobody holds a secret for."
+    },
+    {
+      "id": "otherchain-initiate-by-hash-funds-another-hash",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestInitiateByHashFundsOnTheHashItIsGiven",
+      "find": "\treturn fund(ctx, n, p, secretHash, claimKeyHash, refundKeyHash, amount, lockHeight, nil, record)\n",
+      "replace": "\treturn fund(ctx, n, p, sha256.Sum256(secretHash[:]), claimKeyHash, refundKeyHash, amount, lockHeight, nil, record)\n",
+      "why": "The value handed over is the hash itself. Hashed once more, the contract is on a hash whose secret nobody holds."
+    },
+    {
+      "id": "otherchain-tip-beside-a-refusal",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestTipIsTheChainCheck",
+      "find": "\t\treturn NodeTip{}, err\n",
+      "replace": "\t\treturn NodeTip{Height: tip.height, Hash: tip.hash, Genesis: tip.genesis}, err\n",
+      "why": "Tip returns no tip beside a refusal of the chain check: a caller that reads the tip of a node that is behind, and passes the error over, acts at a height the chain has left."
+    },
+    {
+      "id": "otherchain-tip-without-the-genesis-hash",
+      "file": "otherchain/node.go",
+      "package": "./otherchain",
+      "test": "TestTipIsTheChainCheck",
+      "find": "\treturn nodeTip{height: info.Blocks, hash: info.BestBlockHash, genesis: genesis}, nil\n",
+      "replace": "\treturn nodeTip{height: info.Blocks, hash: info.BestBlockHash}, nil\n",
+      "why": "The genesis hash tells apart the networks one Params accepts. Without it a caller cannot hold a node to one of them."
+    },
+    {
+      "id": "otherchain-find-lock-without-the-bytes",
+      "file": "otherchain/find.go",
+      "package": "./otherchain",
+      "test": "TestFindLockPassesOverALowerValuePlacedFirst",
+      "find": "Block: hash, Raw: t.Hex}",
+      "replace": "Block: hash}",
+      "why": "An output comes with the bytes of its transaction from the same read, so a caller that records a lock asks no further call and needs no index for them."
     }
   ]
 }

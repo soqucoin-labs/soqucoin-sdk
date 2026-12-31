@@ -40,7 +40,7 @@ func (c *caseRun) findSpend(t *testing.T) {
 		t.Fatalf("WaitingSpend of an unspent lock: got %+v and %v, want ErrNoSpend", got, err)
 	}
 
-	id, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, secret, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain))
+	id, err := otherchain.Redeem(c.ctx, r.rpc, r.p, lock, secret, c.claimKey, payTo(t, c.claimKey), c.rate, inclusion(c.chain), nil)
 	if err != nil {
 		t.Fatalf("Redeem: %v", err)
 	}
@@ -78,7 +78,7 @@ func (c *caseRun) findSpend(t *testing.T) {
 
 	refunded := c.refundable(r, caseAmount)
 	from = r.height() - r.confs(refunded.OutPoint.TxID) + 1
-	rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, refunded, c.refundKey, payTo(t, c.refundKey), c.rate)
+	rid, err := otherchain.Refund(c.ctx, r.rpc, r.p, refunded, c.refundKey, payTo(t, c.refundKey), c.rate, nil)
 	if err != nil {
 		t.Fatalf("Refund: %v", err)
 	}

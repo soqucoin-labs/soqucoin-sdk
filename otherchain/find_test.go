@@ -161,10 +161,15 @@ func pay(txid string, script []byte, values ...int64) map[string]interface{} {
 	}
 	return map[string]interface{}{
 		"txid": txid,
+		"hex":  bytesOf(txid),
 		"vin":  []interface{}{map[string]interface{}{"txid": id(0xee), "vout": 0, "scriptSig": map[string]string{"hex": "00"}}},
 		"vout": vout,
 	}
 }
+
+// bytesOf is what the fake chain prints as the bytes of a transaction. No
+// reader parses them.
+func bytesOf(txid string) string { return "0200" + txid }
 
 // spendWith prints a transaction with the given identifier whose inputs
 // spend the outpoints with the scriptSigs, in order.
@@ -206,13 +211,16 @@ func TestFindLockPassesOverALowerValuePlacedFirst(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", chain, err)
 		}
-		if want := (Found{OutPoint: OutPoint{TxID: id(0x62), Index: 1}, Value: amount, Height: 6, Block: "hash-6"}); lock != want {
+		// Each output comes with the bytes of its transaction as the node
+		// printed them in the read: in the block on Bitcoin and Litecoin, in
+		// the transaction asked for by its identifier on Dogecoin.
+		if want := (Found{OutPoint: OutPoint{TxID: id(0x62), Index: 1}, Value: amount, Height: 6, Block: "hash-6", Raw: bytesOf(id(0x62))}); lock != want {
 			t.Errorf("%s: the lock is %+v, want %+v", chain, lock, want)
 		}
 		want := []Found{
-			{OutPoint{id(0x50), 0}, amount, 5, "hash-5"},     // a coinbase output, which Audit refuses
-			{OutPoint{id(0x51), 0}, amount - 1, 5, "hash-5"}, // the attack
-			{OutPoint{id(0x63), 0}, amount + 5, 6, "hash-6"}, // a second funding
+			{OutPoint{id(0x50), 0}, amount, 5, "hash-5", bytesOf(id(0x50))},     // a coinbase output, which Audit refuses
+			{OutPoint{id(0x51), 0}, amount - 1, 5, "hash-5", bytesOf(id(0x51))}, // the attack
+			{OutPoint{id(0x63), 0}, amount + 5, 6, "hash-6", bytesOf(id(0x63))}, // a second funding
 		}
 		if fmt.Sprint(others) != fmt.Sprint(want) {
 			t.Errorf("%s: the others are %+v, want %+v", chain, others, want)

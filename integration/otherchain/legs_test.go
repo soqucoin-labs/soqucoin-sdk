@@ -407,7 +407,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 			t.Fatal(err)
 		}
 		refused(t, r.send(before), "non-final")
-		if _, err := otherchain.Refund(ctx, r.rpc, r.p, audited, refundKey, payTo(t, refundKey), feePerKB); !errors.Is(err, otherchain.ErrLocked) {
+		if _, err := otherchain.Refund(ctx, r.rpc, r.p, audited, refundKey, payTo(t, refundKey), feePerKB, nil); !errors.Is(err, otherchain.ErrLocked) {
 			t.Fatalf("Refund before the lock height: got %v, want ErrLocked", err)
 		}
 	})
@@ -422,7 +422,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 	})
 
 	t.Run("the claim, then the secret from it", func(t *testing.T) {
-		txid, err := otherchain.Redeem(ctx, r.rpc, r.p, audited, secret, claimKey, payTo(t, claimKey), feePerKB, inclusion(chain))
+		txid, err := otherchain.Redeem(ctx, r.rpc, r.p, audited, secret, claimKey, payTo(t, claimKey), feePerKB, inclusion(chain), nil)
 		if err != nil {
 			t.Fatalf("redeem: %v", err)
 		}
@@ -464,7 +464,7 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 		if err != nil {
 			t.Fatalf("audit: %v", err)
 		}
-		if _, err := otherchain.Redeem(ctx, r.rpc, r.p, l, s, claimKey, payTo(t, claimKey), feePerKB, inclusion(chain)); !errors.Is(err, otherchain.ErrLockTooNear) {
+		if _, err := otherchain.Redeem(ctx, r.rpc, r.p, l, s, claimKey, payTo(t, claimKey), feePerKB, inclusion(chain), nil); !errors.Is(err, otherchain.ErrLockTooNear) {
 			t.Fatalf("a claim %d blocks before the lock height: got %v, want ErrLockTooNear", int64(mine)-r.height(), err)
 		}
 		if _, err := otherchain.Audit(ctx, r.rpc, r.p, l.Contract, amount, l.OutPoint, 1); err != nil {
@@ -478,11 +478,11 @@ func runChain(t *testing.T, chain otherchain.Chain) {
 			t.Fatal(err)
 		}
 		refused(t, r.send(before), "non-final")
-		if _, err := otherchain.Refund(ctx, r.rpc, r.p, l, refundKey, payTo(t, refundKey), feePerKB); !errors.Is(err, otherchain.ErrLocked) {
+		if _, err := otherchain.Refund(ctx, r.rpc, r.p, l, refundKey, payTo(t, refundKey), feePerKB, nil); !errors.Is(err, otherchain.ErrLocked) {
 			t.Fatalf("one block early: got %v, want ErrLocked", err)
 		}
 		r.mine(1)
-		if _, err := otherchain.Refund(ctx, r.rpc, r.p, l, refundKey, payTo(t, refundKey), feePerKB); err != nil {
+		if _, err := otherchain.Refund(ctx, r.rpc, r.p, l, refundKey, payTo(t, refundKey), feePerKB, nil); err != nil {
 			t.Fatalf("refund at the lock height: %v", err)
 		}
 		r.mine(1)

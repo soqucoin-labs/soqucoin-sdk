@@ -180,15 +180,15 @@ func TestEveryNodeCallChecksTheChainFirst(t *testing.T) {
 		},
 		"Audit": func(n Node) error { _, err := Audit(ctx, n, f.p, c, 1, f.lock.OutPoint, 1); return err },
 		"Redeem": func(n Node) error {
-			_, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 10)
+			_, err := Redeem(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, 10, nil)
 			return err
 		},
 		"RedeemPublicSecret": func(n Node) error {
-			_, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate)
+			_, err := RedeemPublicSecret(ctx, n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, nil)
 			return err
 		},
 		"Refund": func(n Node) error {
-			_, err := Refund(ctx, n, f.p, f.lock, f.refund, f.payTo, testRate)
+			_, err := Refund(ctx, n, f.p, f.lock, f.refund, f.payTo, testRate, nil)
 			return err
 		},
 		"ExtractSecret": func(n Node) error { _, err := ExtractSecret(ctx, n, f.p, "id", f.lock); return err },
@@ -208,13 +208,13 @@ func TestSpendsRefuseATimeLockBeforeAskingTheNode(t *testing.T) {
 	l := f.lock
 	l.Contract.LockUnit, l.Contract.LockTime = UnixTime, 1_700_000_000
 	n := onChain(&fakeNode{}, regtestAt(f, 900_000))
-	if _, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate); !errors.Is(err, ErrNotHeight) {
+	if _, err := Refund(context.Background(), n, f.p, l, f.refund, f.payTo, testRate, nil); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Refund: got %v, want the not-a-height refusal", err)
 	}
-	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 10); !errors.Is(err, ErrNotHeight) {
+	if _, err := Redeem(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, 10, nil); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("Redeem: got %v, want the not-a-height refusal", err)
 	}
-	if _, err := RedeemPublicSecret(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate); !errors.Is(err, ErrNotHeight) {
+	if _, err := RedeemPublicSecret(context.Background(), n, f.p, l, f.secret, f.claim, f.payTo, testRate, nil); !errors.Is(err, ErrNotHeight) {
 		t.Errorf("RedeemPublicSecret: got %v, want the not-a-height refusal", err)
 	}
 	if len(n.calls) != 0 {
@@ -234,7 +234,7 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 			"gettxout":           gettxout,
 			"sendrawtransaction": echoID,
 		}}, regtestAt(f, tip))
-		id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, inclusion)
+		id, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, inclusion, nil)
 		return n, id, err
 	}
 	atDepth := txout(t, f, 6, "1.0", nil)
@@ -281,7 +281,7 @@ func TestRedeemRefusesInsideTheLockMargin(t *testing.T) {
 		t.Errorf("inclusion MaxInt64 - MinDepth: got %v after %v, want ErrLockTooNear from the margin", err, n.calls)
 	}
 	n = onChain(&fakeNode{}, regtestAt(f, 100))
-	if _, err := Redeem(context.Background(), n, Params{}, f.lock, f.secret, f.claim, f.payTo, testRate, 3); err == nil || errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
+	if _, err := Redeem(context.Background(), n, Params{}, f.lock, f.secret, f.claim, f.payTo, testRate, 3, nil); err == nil || errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
 		t.Errorf("zero Params: %v after %v", err, n.calls)
 	}
 

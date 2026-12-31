@@ -100,20 +100,20 @@ func TestRefundOnBitcoinSendsNothingOverAWaitingClaim(t *testing.T) {
 
 	n := mempoolNode(t, f, lock, "1.0", nil, claim)
 	n.answers["gettxspendingprevout"] = spending(idOfTx(t, claim))
-	_, err = Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 20*testRate)
+	_, err = Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 20*testRate, nil)
 	if !errors.Is(err, ErrClaimWaiting) || called(n, "sendrawtransaction") {
 		t.Fatalf("a claim waits: got %v after %v, want ErrClaimWaiting and nothing sent", err, n.calls)
 	}
 
 	n = mempoolNode(t, f, lock, "1.0", nil, refund)
 	n.answers["gettxspendingprevout"] = spending(idOfTx(t, refund))
-	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 20*testRate); err != nil || !called(n, "sendrawtransaction") {
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, 20*testRate, nil); err != nil || !called(n, "sendrawtransaction") {
 		t.Fatalf("a refund waits: got %v after %v, want the new refund sent", err, n.calls)
 	}
 
 	n = mempoolNode(t, f, lock, "1.0", nil)
 	n.answers["gettxspendingprevout"] = spending("")
-	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); err != nil || !called(n, "sendrawtransaction") {
+	if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate, nil); err != nil || !called(n, "sendrawtransaction") {
 		t.Fatalf("nothing waits: got %v after %v", err, n.calls)
 	}
 
@@ -122,7 +122,7 @@ func TestRefundOnBitcoinSendsNothingOverAWaitingClaim(t *testing.T) {
 	for _, chain := range []Chain{Litecoin, Dogecoin} {
 		g := newFixture(t, chain)
 		n := mempoolNode(t, g, int64(g.lock.Contract.LockTime), "1.0", nil)
-		if _, err := Refund(context.Background(), n, g.p, g.lock, g.refund, g.payTo, testRate); err != nil || called(n, "gettxspendingprevout") {
+		if _, err := Refund(context.Background(), n, g.p, g.lock, g.refund, g.payTo, testRate, nil); err != nil || called(n, "gettxspendingprevout") {
 			t.Fatalf("%s: got %v after %v", chain, err, n.calls)
 		}
 	}
@@ -143,7 +143,7 @@ func TestRaiseReplacesAWaitingClaimOnBitcoin(t *testing.T) {
 
 	for _, tip := range []int64{lock - 42, lock, lock + 5} {
 		n := mempoolNode(t, f, tip, "1.0", nil, claim)
-		id, err := Raise(context.Background(), n, f.p, f.lock, waiting, f.claim, 10*testRate)
+		id, err := Raise(context.Background(), n, f.p, f.lock, waiting, f.claim, 10*testRate, nil)
 		if err != nil {
 			t.Fatalf("tip %d: %v", tip, err)
 		}
@@ -156,7 +156,7 @@ func TestRaiseReplacesAWaitingClaimOnBitcoin(t *testing.T) {
 	// A rate one per cent above the claim's: the node's incremental rate
 	// decides.
 	n := mempoolNode(t, f, lock, "1.0", nil, claim)
-	if _, err := Raise(context.Background(), n, f.p, f.lock, waiting, f.claim, testRate*101/100); err != nil {
+	if _, err := Raise(context.Background(), n, f.p, f.lock, waiting, f.claim, testRate*101/100, nil); err != nil {
 		t.Fatal(err)
 	}
 	sent := sentTx(t, n)
@@ -182,7 +182,7 @@ func TestRaiseReplacesAWaitingClaimOnBitcoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	n = mempoolNode(t, g, lock, "1.0", nil, multi)
-	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, multi), g.claim, testRate*101/100); err != nil {
+	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, multi), g.claim, testRate*101/100, nil); err != nil {
 		t.Fatal(err)
 	}
 	sent = sentTx(t, n)
@@ -205,7 +205,7 @@ func TestRaiseReplacesAWaitingClaimOnBitcoin(t *testing.T) {
 		if name == "a block spends the output" {
 			c.node.answers["gettxout"] = fixed(json.RawMessage("null"))
 		}
-		_, err := Raise(context.Background(), c.node, f.p, f.lock, waiting, f.claim, c.rate)
+		_, err := Raise(context.Background(), c.node, f.p, f.lock, waiting, f.claim, c.rate, nil)
 		if !errors.Is(err, c.want) || called(c.node, "sendrawtransaction") {
 			t.Errorf("%s: got %v after %v, want %v", name, err, c.node.calls, c.want)
 		}
@@ -214,7 +214,7 @@ func TestRaiseReplacesAWaitingClaimOnBitcoin(t *testing.T) {
 	// A refund in the mempool is not a claim to raise.
 	refund, _ := BuildRefund(f.p, f.lock, f.refund, f.payTo, testRate)
 	n = mempoolNode(t, f, lock, "1.0", nil, refund)
-	if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, refund), f.claim, 10*testRate); !errors.Is(err, ErrDescendants) || called(n, "sendrawtransaction") {
+	if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, refund), f.claim, 10*testRate, nil); !errors.Is(err, ErrDescendants) || called(n, "sendrawtransaction") {
 		t.Fatalf("a waiting refund: got %v after %v", err, n.calls)
 	}
 }
@@ -236,7 +236,7 @@ func TestRaiseSendsAChildOnLitecoinAndDogecoin(t *testing.T) {
 			rate := int64(2_000_003)
 
 			n := mempoolNode(t, f, lock-20, "1.0", nil, claim)
-			id, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, rate)
+			id, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, rate, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -263,7 +263,7 @@ func TestRaiseSendsAChildOnLitecoinAndDogecoin(t *testing.T) {
 
 			// The second raise spends the child and pays for all three.
 			n = mempoolNode(t, f, lock+3, "1.0", nil, claim, child)
-			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, child), f.claim, 2*rate); err != nil {
+			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, child), f.claim, 2*rate, nil); err != nil {
 				t.Fatal(err)
 			}
 			grandchild := sentTx(t, n)
@@ -278,7 +278,7 @@ func TestRaiseSendsAChildOnLitecoinAndDogecoin(t *testing.T) {
 
 			// At the rate already paid nothing is sent.
 			n = mempoolNode(t, f, lock, "1.0", nil, claim, child)
-			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, child), f.claim, testRate); !errors.Is(err, ErrRaised) || called(n, "sendrawtransaction") {
+			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, child), f.claim, testRate, nil); !errors.Is(err, ErrRaised) || called(n, "sendrawtransaction") {
 				t.Fatalf("at the paid rate: got %v after %v", err, n.calls)
 			}
 
@@ -287,13 +287,13 @@ func TestRaiseSendsAChildOnLitecoinAndDogecoin(t *testing.T) {
 			other = append(other, opEqual)
 			elsewhere, _ := BuildClaim(f.p, f.lock, f.secret, f.claim, other, testRate)
 			n = mempoolNode(t, f, lock, "1.0", nil, elsewhere)
-			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, elsewhere), f.claim, rate); !errors.Is(err, ErrDestination) || called(n, "sendrawtransaction") {
+			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, elsewhere), f.claim, rate, nil); !errors.Is(err, ErrDestination) || called(n, "sendrawtransaction") {
 				t.Fatalf("a claim to another script: got %v after %v", err, n.calls)
 			}
 
 			// A child that leaves less than the floor is refused.
 			n = mempoolNode(t, f, lock, "1.0", nil, claim)
-			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, 300_000_000); err == nil || called(n, "sendrawtransaction") {
+			if _, err := Raise(context.Background(), n, f.p, f.lock, idOfTx(t, claim), f.claim, 300_000_000, nil); err == nil || called(n, "sendrawtransaction") {
 				t.Fatalf("a child below the floor: got %v after %v", err, n.calls)
 			}
 		})
@@ -315,7 +315,7 @@ func TestRedeemDestinationAndInclusionFloor(t *testing.T) {
 			}}, regtestAt(f, 100))
 		}
 		n := node()
-		_, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, other, testRate, floor)
+		_, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, other, testRate, floor, nil)
 		if chain == Bitcoin {
 			if err != nil || !called(n, "sendrawtransaction") {
 				t.Errorf("%s: a claim to another script: %v", chain, err)
@@ -324,11 +324,11 @@ func TestRedeemDestinationAndInclusionFloor(t *testing.T) {
 			t.Errorf("%s: a claim to another script: got %v after %v, want ErrDestination", chain, err, n.calls)
 		}
 		n = node()
-		if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, floor-1); !errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
+		if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, floor-1, nil); !errors.Is(err, ErrLockTooNear) || len(n.calls) != 0 {
 			t.Errorf("%s: inclusion %d: got %v after %v, want ErrLockTooNear before the node", chain, floor-1, err, n.calls)
 		}
 		n = node()
-		if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, floor); err != nil {
+		if _, err := Redeem(context.Background(), n, f.p, f.lock, f.secret, f.claim, f.payTo, testRate, floor, nil); err != nil {
 			t.Errorf("%s: inclusion %d: %v", chain, floor, err)
 		}
 	}
@@ -392,7 +392,7 @@ func TestRaiseRefusalsSendNothing(t *testing.T) {
 		if c.setup != nil {
 			c.setup(c.node)
 		}
-		_, err := Raise(context.Background(), c.node, c.f.p, c.lock, c.id, c.k, c.rate)
+		_, err := Raise(context.Background(), c.node, c.f.p, c.lock, c.id, c.k, c.rate, nil)
 		if err == nil || (c.want != nil && !errors.Is(err, c.want)) || called(c.node, "sendrawtransaction") {
 			t.Errorf("%s: got %v after %v, want %v and nothing sent", name, err, c.node.calls, c.want)
 		}
@@ -431,7 +431,7 @@ func TestRaiseRefusalsSendNothing(t *testing.T) {
 	} {
 		n := mempoolNode(t, f, lock, "1.0", nil, claim)
 		setup(n)
-		if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); err == nil || called(n, "sendrawtransaction") {
+		if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate, nil); err == nil || called(n, "sendrawtransaction") {
 			t.Errorf("Refund, %s: got %v after %v", name, err, n.calls)
 		}
 	}
@@ -446,7 +446,7 @@ func TestRaiseChildKeyAndFloor(t *testing.T) {
 	lock := int64(g.lock.Contract.LockTime)
 	toRefund, _ := BuildClaim(g.p, g.lock, g.secret, g.claim, keyHashScript(g.refund.KeyHash()), testRate)
 	n := mempoolNode(t, g, lock, "1.0", nil, toRefund)
-	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, toRefund), g.refund, 10*testRate); err == nil || len(n.calls) != 0 {
+	if _, err := Raise(context.Background(), n, g.p, g.lock, idOfTx(t, toRefund), g.refund, 10*testRate, nil); err == nil || len(n.calls) != 0 {
 		t.Errorf("a child signed by another key: %v after %v", err, n.calls)
 	}
 
@@ -460,7 +460,7 @@ func TestRaiseChildKeyAndFloor(t *testing.T) {
 	n = mempoolNode(t, d, int64(d.lock.Contract.LockTime), string(coins(small.Value)), nil, claim)
 	// At 2,000,000 per 1,000 bytes the child's fee is below its input and
 	// leaves less than 1,000,000.
-	if _, err := Raise(context.Background(), n, d.p, small, idOfTx(t, claim), d.claim, 2_000_000); err == nil || called(n, "sendrawtransaction") {
+	if _, err := Raise(context.Background(), n, d.p, small, idOfTx(t, claim), d.claim, 2_000_000, nil); err == nil || called(n, "sendrawtransaction") {
 		t.Errorf("a child below the floor: %v after %v", err, n.calls)
 	}
 }

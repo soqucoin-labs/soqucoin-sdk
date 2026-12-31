@@ -21,7 +21,7 @@ func TestAuditRefusesALockWhoseHeightIsReached(t *testing.T) {
 			"gettxout":           txout(t, f, MinDepth(chain), "1.0", nil),
 			"sendrawtransaction": func(p []interface{}) (interface{}, error) { sent = p[0].(string); return echoID(p) },
 		}}, regtestAt(f, tip))
-		if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate); err != nil || sent == "" {
+		if _, err := Refund(context.Background(), n, f.p, f.lock, f.refund, f.payTo, testRate, nil); err != nil || sent == "" {
 			t.Fatalf("%s: the funder's refund at the lock height: %v", chain, err)
 		}
 		if _, err := Audit(context.Background(), n, f.p, f.lock.Contract, 100_000_000, f.lock.OutPoint, 1); !errors.Is(err, ErrLockTooNear) {
