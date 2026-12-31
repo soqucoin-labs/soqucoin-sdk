@@ -112,7 +112,7 @@ func spendOf(t *printed, l Lock) (spends bool, s Spent, err error) {
 		if err == nil || errors.Is(err, ErrNoSecret) {
 			var branch error
 			if s.Refund, branch = RefundFromScriptSig(script, l.Contract); branch != nil {
-				err = branch
+				s.Secret, err = [32]byte{}, branch // no secret beside an error
 			}
 		}
 		return true, s, err

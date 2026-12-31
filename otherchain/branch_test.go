@@ -110,6 +110,14 @@ func TestTheSpendReadersNameTheBranch(t *testing.T) {
 		if got, err := WaitingSpend(ctx, waits(neither), f.p, f.lock, nil); !errors.Is(err, ErrNoBranch) || errors.Is(err, ErrNoSecret) || got != (Spent{}) {
 			t.Errorf("%s: a spend that names neither key, waiting: %+v, %v; want ErrNoBranch", chain, got, err)
 		}
+		// A scriptSig that shows the secret and ends inside a later push: the error, and no secret beside it.
+		cut := append(pushData(f.secret[:]), 0x4c)
+		if got, err := FindSpend(ctx, blocks(cut), f.p, f.lock, 5); !errors.Is(err, ErrMalformedScript) || got.Secret != ([32]byte{}) {
+			t.Errorf("%s: a scriptSig that ends inside a push, in a block: %+v, %v", chain, got, err)
+		}
+		if got, err := WaitingSpend(ctx, waits(cut), f.p, f.lock, nil); !errors.Is(err, ErrMalformedScript) || got.Secret != ([32]byte{}) {
+			t.Errorf("%s: a scriptSig that ends inside a push, waiting: %+v, %v", chain, got, err)
+		}
 		// A scriptSig the node prints in no hexadecimal form is that error, from both readers.
 		unreadable := func(n *fakeChain, tx map[string]interface{}) *fakeChain {
 			tx["vin"].([]interface{})[0].(map[string]interface{})["scriptSig"] = map[string]string{"hex": "zz"}

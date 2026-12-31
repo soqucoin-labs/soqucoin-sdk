@@ -8503,8 +8503,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
-      "find": "sI, unspentI, err = m.I.spend(ctx, ci, own[1])\n\t}\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)",
-      "replace": "sI, unspentI, err = m.I.spend(ctx, ci, own[1])\n\t}\n\tif err != nil {\n\t\treturn \"\", err",
+      "find": "\t\t\treturn \"\", err\n\t\t}\n\t}\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)",
+      "replace": "\t\t\treturn \"\", err\n\t\t}\n\t}\n\tif err != nil {\n\t\treturn \"\", err",
       "why": "With the secret public and the party's claim gone from its node, a pass that ends on chain I's silence sends nothing for lock R: its height passes, the responder takes it back and takes lock I with the secret."
     },
     {
@@ -10699,8 +10699,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestTheInitiatorReadsTheBranchOfASpend",
-      "find": "\tif shownI.Secret == nil {\n\t\tshownI = passed\n",
-      "replace": "\tif false {\n\t\tshownI = passed\n",
+      "find": "if passed.Secret != nil && closed == nil && !r.public() {",
+      "replace": "if false {",
       "why": "A refund that took an output of lock I at its depth can carry the secret. The pass goes on to the next output, and the secret that refund showed is public all the same."
     },
     {
@@ -10738,6 +10738,24 @@
       "find": "\tif errors.Is(shows, ErrNoBranch) {\n\t\treturn Spent{}\n",
       "replace": "\tif false {\n\t\treturn Spent{}\n",
       "why": "ErrNoBranch names no spend. A spend returned beside it carries a secret beside an error and the zero value of Refund, which is a claim."
+    },
+    {
+      "id": "swap-branch-initiator-a-secret-left-behind-noted-after-the-failed-read",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "\t// The secret such a spend showed is public: the record holds it before the\n\t// pass reads or answers anything more.\n\tif passed.Secret != nil && closed == nil && !r.public() {\n\t\tif err := m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: passed.TxID}); err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t}\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)\n\t}\n",
+      "replace": "\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)\n\t}\n\t// The secret such a spend showed is public: the record holds it before the\n\t// pass reads or answers anything more.\n\tif passed.Secret != nil && closed == nil && !r.public() {\n\t\tif err := m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: passed.TxID}); err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t}\n",
+      "why": "The read of the next output can fail. The secret a refund of the output before it showed is public whatever that read answers, and the pass that cannot see lock I presses the claim of lock R only for a record that holds the secret as shown."
+    },
+    {
+      "id": "otherchain-branch-a-secret-beside-a-scriptsig-that-ends-inside-a-push",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "s.Secret, err = [32]byte{}, branch // no secret beside an error",
+      "replace": "err = branch",
+      "why": "A secret is set only when the reader returned no error. A scriptSig that shows the secret and ends inside a later push is an error."
     }
   ]
 }

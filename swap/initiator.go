@@ -200,6 +200,13 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		}
 		sI, unspentI, err = m.I.spend(ctx, ci, own[1])
 	}
+	// The secret such a spend showed is public: the record holds it before the
+	// pass reads or answers anything more.
+	if passed.Secret != nil && closed == nil && !r.public() {
+		if err := m.add(r, "", Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: passed.TxID}); err != nil {
+			return "", err
+		}
+	}
 	if err != nil {
 		return m.press(ctx, r, closed, err)
 	}
@@ -234,12 +241,8 @@ func (m *InitiatorMachine) Step(ctx context.Context, id ID) (State, error) {
 		return state, err
 	}
 
-	// A secret any output of lock I shows is public, whichever output the pass
-	// is on, an output a refund took at its depth among them.
+	// A secret any output of lock I shows is public, whichever output the pass is on.
 	shownI := sI
-	if shownI.Secret == nil {
-		shownI = passed
-	}
 	for _, other := range own[1:] {
 		if s, _, err := m.I.spend(ctx, ci, other); err == nil && s.Secret != nil && shownI.Secret == nil {
 			shownI = s

@@ -125,6 +125,20 @@ func TestTheInitiatorReadsTheBranchOfASpend(t *testing.T) {
 			t.Fatalf("the secret the first output's refund showed is not held as shown: %v", b.kinds())
 		}
 	})
+	t.Run("the same, and the read of the second output fails: held as shown all the same", func(t *testing.T) {
+		b, _ := stoppedAtClaim(t)
+		own := b.i.outs[LockI][0]
+		second := own
+		second.TxID = txFunding
+		b.i.outs[LockI] = append(b.i.outs[LockI], second)
+		b.i.tip = b.terms.Initiator.LockHeight
+		b.i.spends[outpoint(own)] = in(b.i, Spent{TxID: txRefund, Branch: BranchRefund, Secret: b.rec().Secret})
+		b.i.mine(b.i.depth)
+		b.m.I.Leg = failsAt{b.m.I.Leg, second.TxID}
+		if _, err := b.m.Step(context.Background(), b.id); !errors.Is(err, errScripted) || !b.rec().public() {
+			t.Fatalf("%v; the secret the first output's refund showed is not held as shown: %v", err, b.kinds())
+		}
+	})
 	t.Run("lock I, the party's refund with the secret: refunded, and no claim of the responder's", func(t *testing.T) {
 		b := newBench(t, lockpair.Soqucoin, lockpair.Litecoin)
 		own := b.locked()
@@ -354,4 +368,17 @@ func TestTheOtherchainLegNamesTheBranchOfASpend(t *testing.T) {
 			w.node.mine(1)
 		}
 	}
+}
+
+// failsAt is a leg whose read of the spend of one output fails.
+type failsAt struct {
+	Leg
+	txid string
+}
+
+func (f failsAt) Spend(ctx context.Context, c Contract, at Found) (Spent, error) {
+	if at.TxID == f.txid {
+		return Spent{}, errScripted
+	}
+	return f.Leg.Spend(ctx, c, at)
 }
