@@ -257,9 +257,7 @@ func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 	refused("a mempool entry that cannot be read", errScripted)
 	w.node.fail = map[string]error{"getrawmempool": errScripted}
 	refused("a mempool that cannot be read", errScripted)
-	w.node.fail, w.node.pool, w.node.ghosts = map[string]error{}, nil, []string{strings.Repeat("6b", 32)}
-	refused("a mempool entry the node serves no more", nil)
-	w.node.ghosts = nil
+	w.node.fail, w.node.pool = map[string]error{}, nil
 	// An entry in a form this SDK does not read is read for the script all the same.
 	w.pays([]byte{0x51}, 1)
 	w.node.bytes = func(*tx.Transaction) string { return "ff" + strings.ToUpper(hex.EncodeToString(w.script())) }
@@ -269,8 +267,8 @@ func TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits(t *testing.T) {
 		t.Fatalf("Fund with an entry that is no transaction the SDK reads: %v", err)
 	}
 	w.notes, w.node.sent, w.node.bytes, w.node.pool = w.notes[:1], w.node.sent[:1], nil, nil
-	for range mempoolRead + 1 {
-		w.pays([]byte{0x51}, 1)
+	for i := range mempoolRead + 1 { // each its own transaction: an entry is read once
+		w.spends([32]byte{0x55, byte(i >> 8), byte(i)}, []byte{0x51}, 1)
 	}
 	refused("more entries than are read", ErrFundingWaits)
 	w.node.pool = w.node.pool[1:]

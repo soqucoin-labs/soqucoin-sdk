@@ -57,12 +57,14 @@ func (o Otherchain) Leg() (Leg, error) {
 
 // other is the leg. Every check of a contract is package otherchain's. seen
 // holds, for a lock whose spend no block holds, the mempool entries read and
-// found not to spend it (otherchain.Seen).
+// found not to spend it (otherchain.Seen), and pool what Fund read of the
+// mempool for a script (mempool).
 type other struct {
 	Otherchain
 	params otherchain.Params
 	mu     sync.Mutex
 	seen   map[otherchain.OutPoint]*otherchain.Seen
+	pool   mempool
 }
 
 // asked is the node as one call of the leg asks it. Package otherchain asks a
@@ -239,8 +241,9 @@ func (l *other) Audit(ctx context.Context, c Contract, at Found, toLock int64) e
 // funding that waited at the machine's search of the blocks, and is in a
 // block by these reads, is in neither, and the tip tells of every such
 // block. A tip with no hash names no block and holds nothing. A mempool of
-// more entries than one call reads (mempoolRead) refuses too: the leg cannot
-// say that none of them pays the contract.
+// more entries than one call reads (mempoolRead) refuses until the calls
+// have read it whole (pooled): until then the leg cannot say that none of
+// them pays the contract.
 func (l *other) waits(ctx context.Context, n otherchain.Node, contract otherchain.Contract, read Tip) error {
 	address, err := contract.Address(l.params, otherchain.P2SH)
 	if err != nil {
@@ -266,7 +269,7 @@ func (l *other) waits(ctx context.Context, n otherchain.Node, contract otherchai
 			return fmt.Errorf("%w: the wallet holds %s", ErrFundingWaits, t.TxID)
 		}
 	}
-	if err := pooled(ctx, n, script); err != nil {
+	if err := l.pool.pooled(ctx, n, script); err != nil {
 		return err
 	}
 	var best string

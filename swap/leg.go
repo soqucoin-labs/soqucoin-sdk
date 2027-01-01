@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
@@ -23,7 +24,9 @@ var (
 	ErrOtherChain = errors.New("swap: the leg is of another chain or network")
 	// ErrFundingWaits is the refusal of Leg.Fund while its node, or the wallet
 	// of its node, holds in no block yet a transaction that pays the lock's
-	// script, or a mempool of more entries than the leg reads for one.
+	// script, or a mempool whose entries the leg has not all read for one.
+	// That last refusal is otherchain.ErrMempoolUnread too: a call reads so
+	// many entries and keeps them, and the next call reads on.
 	ErrFundingWaits = errors.New("swap: a transaction that pays the lock's script waits at the node")
 )
 
@@ -31,9 +34,40 @@ var (
 // name none.
 const DefaultLimit = time.Minute
 
-// mempoolRead is the most entries of a mempool that Fund reads for a funding
-// that waits. With more it refuses: it cannot say that none pays the script.
+// mempoolRead is the most entries of a mempool that one call of Fund reads
+// for a funding that waits. A mempool of more is read over several calls.
 const mempoolRead = 5_000
+
+// mempoolKept is how long a leg keeps what it read of the mempool for a
+// script that no call of Fund names again.
+const mempoolKept = 10 * time.Minute
+
+// mempool is what a leg keeps of its node's mempool between calls of Fund:
+// for each script, in hex, the entries read and found not to hold it.
+type mempool struct {
+	mu   sync.Mutex
+	read map[string]*cleared
+}
+
+// cleared holds the identifiers of the entries read for one script, found
+// not to hold its bytes and still listed at the last call, and the time of
+// that call. An identifier names one set of outputs for ever, so such an
+// entry is not read again.
+type cleared struct {
+	ids  map[[32]byte]struct{}
+	used time.Time
+}
+
+// identifier returns the 32 bytes of an identifier as a node lists it.
+func identifier(id string) (key [32]byte, err error) {
+	if len(id) != 2*len(key) {
+		return key, fmt.Errorf("the node's mempool lists %q, which is no identifier", id)
+	}
+	if _, err := hex.Decode(key[:], []byte(id)); err != nil {
+		return key, fmt.Errorf("the node's mempool lists %q, which is no identifier", id)
+	}
+	return key, nil
+}
 
 // served returns the bytes of a transaction as the node serves them, in hex, and
 // none for one it serves no more: one whose outputs are all spent, on a node
@@ -55,9 +89,39 @@ func served(ctx context.Context, n otherchain.Node, txid string) (string, error)
 
 // pooled refuses while an entry of the node's mempool holds the script's
 // bytes: a record put back to before its funding holds no outpoint to ask
-// for, and the read of the blocks sees no funding that waits. An entry the
-// node no longer gives may be in a block by now, so it is an error too.
-func pooled(ctx context.Context, n otherchain.Node, script []byte) error {
+// for, and the read of the blocks sees no funding that waits. It reads at
+// most mempoolRead entries in one call and keeps the ones that do not hold
+// the script, so a mempool of any size is read over several calls, and it
+// refuses with ErrFundingWaits and otherchain.ErrMempoolUnread until one call
+// has left no entry of its list unread. Every call takes the list anew and
+// reads each entry not kept, wherever the node lists it, so an entry that
+// came between two calls is read by the next. What a call read is kept when
+// the call ends in an error too. An entry the node serves no more waits no
+// longer and is passed over: when a block took it, the tip the caller reads
+// after this is not the tip of its search.
+func (m *mempool) pooled(ctx context.Context, n otherchain.Node, script []byte) error {
+	want := hex.EncodeToString(script)
+	m.mu.Lock()
+	for s, c := range m.read {
+		if time.Since(c.used) > mempoolKept {
+			delete(m.read, s)
+		}
+	}
+	kept := m.read[want]
+	delete(m.read, want) // a second call on the script while this one runs shares nothing with it
+	m.mu.Unlock()
+	if kept == nil {
+		kept = &cleared{}
+	}
+	defer func() {
+		kept.used = time.Now()
+		m.mu.Lock()
+		if m.read == nil {
+			m.read = map[string]*cleared{}
+		}
+		m.read[want] = kept
+		m.mu.Unlock()
+	}()
 	reply, err := n.Call(ctx, "getrawmempool")
 	if err != nil {
 		return err
@@ -66,20 +130,36 @@ func pooled(ctx context.Context, n otherchain.Node, script []byte) error {
 	if err := json.Unmarshal(reply, &ids); err != nil {
 		return fmt.Errorf("the node's mempool: %w", err)
 	}
-	if len(ids) > mempoolRead {
-		return fmt.Errorf("%w: the mempool holds %d entries and %d are read", ErrFundingWaits, len(ids), mempoolRead)
-	}
+	// The entries kept that the mempool lists no more are kept no longer.
+	listed, unread := make(map[[32]byte]struct{}, len(kept.ids)), []string(nil)
 	for _, id := range ids {
+		key, err := identifier(id)
+		if err != nil {
+			return err
+		}
+		if _, ok := kept.ids[key]; ok {
+			listed[key] = struct{}{}
+		} else {
+			unread = append(unread, id)
+		}
+	}
+	kept.ids = listed
+	for _, id := range unread[:min(len(unread), mempoolRead)] {
 		raw, err := served(ctx, n, id)
 		if err != nil {
 			return fmt.Errorf("the mempool entry %s: %w", id, err)
 		}
 		if raw == "" {
-			return fmt.Errorf("the mempool entry %s is served no more", id)
+			continue
 		}
-		if strings.Contains(strings.ToLower(raw), hex.EncodeToString(script)) {
+		if strings.Contains(strings.ToLower(raw), want) {
 			return fmt.Errorf("%w: %s", ErrFundingWaits, id)
 		}
+		key, _ := identifier(id)
+		kept.ids[key] = struct{}{}
+	}
+	if left := len(unread) - mempoolRead; left > 0 {
+		return fmt.Errorf("%w: %w: %d of the mempool's %d entries are left to read", ErrFundingWaits, otherchain.ErrMempoolUnread, left, len(ids))
 	}
 	return nil
 }

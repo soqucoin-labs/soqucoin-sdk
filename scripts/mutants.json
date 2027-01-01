@@ -9705,31 +9705,112 @@
       "why": "A node without a transaction index serves no transaction whose outputs are all spent. Find still names such an output, with no bytes: a spent output of the party's own lock is how a pass reads its refund."
     },
     {
-      "id": "swap-leg-soqucoin-mempool-larger-than-read",
+      "id": "swap-leg-mempool-not-read-whole-refuses",
       "file": "swap/leg.go",
       "package": "./swap",
-      "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
-      "find": "if len(ids) > mempoolRead {",
-      "replace": "if len(ids) > 2*mempoolRead {",
-      "why": "Fund reads a bounded number of mempool entries in the time of one call. With more it cannot say that none pays the script, and it refuses."
+      "test": "TestFundFindsAFundingBehindMoreEntriesThanOneCallReads",
+      "find": "if left := len(unread) - mempoolRead; left > 0 {",
+      "replace": "if left := len(unread) - mempoolRead; left > 1 {",
+      "why": "Until one call has left no entry of its list unread, the leg cannot say that none pays the script. A call that funds beside one unread entry funds beside a funding that waits there."
+    },
+    {
+      "id": "swap-leg-mempool-one-call-reads-so-many",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestFundFindsAFundingBehindMoreEntriesThanOneCallReads",
+      "find": "for _, id := range unread[:min(len(unread), mempoolRead)] {",
+      "replace": "for _, id := range unread[:min(len(unread), 2*mempoolRead)] {",
+      "why": "One call reads a bounded number of entries, so that it ends in the time of one call."
+    },
+    {
+      "id": "swap-leg-mempool-entries-read-are-kept",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestFundFindsAFundingBehindMoreEntriesThanOneCallReads",
+      "find": "\t\tkey, _ := identifier(id)\n\t\tkept.ids[key] = struct{}{}\n",
+      "replace": "\t\t_, _ = identifier(id)\n",
+      "why": "With the entries read not kept, every call reads the same first entries, and a mempool of more entries than one call reads refuses a funding for ever."
+    },
+    {
+      "id": "swap-leg-mempool-no-place-in-the-list",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestFundFindsAFundingThatEntersBetweenTwoCalls",
+      "find": "if _, ok := kept.ids[key]; ok {",
+      "replace": "if _, ok := kept.ids[key]; ok || (len(kept.ids) > 0 && len(listed)+len(unread) == 0) {",
+      "why": "An entry is passed over by its identifier alone. A read that held a place in the list would take a funding that entered before that place as read."
+    },
+    {
+      "id": "swap-leg-mempool-entries-that-left-are-kept-no-more",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestALegKeepsTheEntriesItReadWhileTheMempoolListsThem",
+      "find": "listed, unread := make(map[[32]byte]struct{}, len(kept.ids)), []string(nil)",
+      "replace": "listed, unread := kept.ids, []string(nil)\n\tif listed == nil {\n\t\tlisted = map[[32]byte]struct{}{}\n\t}",
+      "why": "What is kept for a script is bounded by the mempool as it is now. Kept after they left, the identifiers of every entry ever read would stay in the leg."
+    },
+    {
+      "id": "swap-leg-mempool-a-script-not-named-is-kept-no-more",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestALegKeepsTheEntriesItReadWhileTheMempoolListsThem",
+      "find": "if time.Since(c.used) > mempoolKept {",
+      "replace": "if time.Since(c.used) > 100*mempoolKept {",
+      "why": "A swap that ends before its funding never names its script again. Its entries would stay in a leg that runs many swaps."
+    },
+    {
+      "id": "swap-leg-mempool-a-call-that-fails-keeps-what-it-read",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestACallThatEndsInAnErrorKeepsWhatItRead",
+      "find": "return fmt.Errorf(\"the mempool entry %s: %w\", id, err)",
+      "replace": "kept.ids = map[[32]byte]struct{}{}\n\t\t\treturn fmt.Errorf(\"the mempool entry %s: %w\", id, err)",
+      "why": "The time of one call ends the call and not the read. A call that lost what it read when its time ran out would never finish a mempool its node serves slowly."
+    },
+    {
+      "id": "swap-leg-mempool-entry-served-no-more-is-passed-over",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestFundPassesAnEntryThatLeftAndRefusesOnceABlockTookIt",
+      "find": "\t\tif raw == \"\" {\n\t\t\tcontinue\n\t\t}",
+      "replace": "\t\tif raw == \"\" {\n\t\t\treturn fmt.Errorf(\"the mempool entry %s is served no more\", id)\n\t\t}",
+      "why": "An entry that left the mempool waits no longer, and the tip read after the mempool answers for a block that took it. Were it an error, anyone who replaces an entry at every call would hold a funding back for ever."
+    },
+    {
+      "id": "swap-leg-mempool-identifier-of-another-length",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestFundPassesAnEntryThatLeftAndRefusesOnceABlockTookIt",
+      "find": "if len(id) != 2*len(key) {",
+      "replace": "if len(id) > 2*len(key) {",
+      "why": "Entries are kept by 32 bytes. A list that names something shorter is not a list of transactions, and the leg signs nothing on it."
+    },
+    {
+      "id": "swap-leg-mempool-identifier-not-in-hex",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestFundPassesAnEntryThatLeftAndRefusesOnceABlockTookIt",
+      "find": "if _, err := hex.Decode(key[:], []byte(id)); err != nil {",
+      "replace": "if _, err := hex.Decode(key[:], []byte(id)); err != nil && len(id) == 0 {",
+      "why": "Entries are kept by 32 bytes. A list that names something that is no hexadecimal is not a list of transactions, and the leg signs nothing on it."
+    },
+    {
+      "id": "swap-leg-mempool-unread-says-call-again",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestFundReadsAMempoolThatNeverStandsStill",
+      "find": "ErrFundingWaits, otherchain.ErrMempoolUnread, left, len(ids))",
+      "replace": "ErrFundingWaits, otherchain.ErrNoSpend, left, len(ids))",
+      "why": "A caller tells a mempool still being read from a funding that waits by this error, and calls again at once. Without it the read of a large mempool takes one pass an entry batch."
     },
     {
       "id": "swap-leg-soqucoin-funding-that-waits",
       "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
-      "find": "if strings.Contains(strings.ToLower(raw), hex.EncodeToString(script)) {",
-      "replace": "if strings.HasPrefix(strings.ToLower(raw), hex.EncodeToString(script)) {",
+      "find": "if strings.Contains(strings.ToLower(raw), want) {",
+      "replace": "if strings.HasPrefix(strings.ToLower(raw), want) {",
       "why": "A record put back to before its funding holds no outpoint, and the read of the blocks does not see a funding that waits. Any waiting entry that holds the script refuses a second funding, whatever its form."
-    },
-    {
-      "id": "swap-leg-soqucoin-mempool-entry-served-no-more",
-      "file": "swap/leg.go",
-      "package": "./swap",
-      "test": "TestTheLegFundsWithTheNoteFirstAndNotWhileAFundingWaits",
-      "find": "return fmt.Errorf(\"the mempool entry %s is served no more\", id)",
-      "replace": "continue",
-      "why": "An entry that left the mempool between the two reads may be in a block by now, where the read of the blocks made before does not show it. Fund refuses, and the next pass reads the blocks again."
     },
     {
       "id": "swap-leg-soqucoin-lock-margin-of-the-depth",
@@ -9862,8 +9943,8 @@
       "file": "swap/leg_soqucoin.go",
       "package": "./swap",
       "test": "TestTheLegFundsNothingOnceABlockFollowedTheSearch",
-      "find": "\tif err := pooled(ctx, l.Node, script); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}",
-      "replace": "\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := pooled(ctx, l.Node, script); err != nil {\n\t\treturn nothingSent(err)\n\t}",
+      "find": "\tif err := l.pool.pooled(ctx, l.Node, script); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}",
+      "replace": "\tif err := l.unmoved(ctx, read); err != nil {\n\t\treturn nothingSent(err)\n\t}\n\tif err := l.pool.pooled(ctx, l.Node, script); err != nil {\n\t\treturn nothingSent(err)\n\t}",
       "why": "The node's tip is asked for after the mempool is read. Asked for before, a block that comes between the two answers is not seen, and the funding it took is in neither read."
     },
     {
@@ -10276,8 +10357,8 @@
       "file": "swap/leg_otherchain.go",
       "package": "./swap",
       "test": "TestTheOtherchainLegFundsNothingOnceABlockFollowedTheSearch",
-      "find": "\tif err := pooled(ctx, n, script); err != nil {\n\t\treturn err\n\t}\n\tvar best string\n\tif err := ask(ctx, n, &best, \"getbestblockhash\"); err != nil {\n\t\treturn err\n\t}",
-      "replace": "\tvar best string\n\tif err := ask(ctx, n, &best, \"getbestblockhash\"); err != nil {\n\t\treturn err\n\t}\n\tif err := pooled(ctx, n, script); err != nil {\n\t\treturn err\n\t}",
+      "find": "\tif err := l.pool.pooled(ctx, n, script); err != nil {\n\t\treturn err\n\t}\n\tvar best string\n\tif err := ask(ctx, n, &best, \"getbestblockhash\"); err != nil {\n\t\treturn err\n\t}",
+      "replace": "\tvar best string\n\tif err := ask(ctx, n, &best, \"getbestblockhash\"); err != nil {\n\t\treturn err\n\t}\n\tif err := l.pool.pooled(ctx, n, script); err != nil {\n\t\treturn err\n\t}",
       "why": "The tip is asked for after the wallet and the mempool are read. Asked for before, a block that comes between the answers takes a waiting funding out of the mempool unseen, and the leg funds a second time."
     },
     {
