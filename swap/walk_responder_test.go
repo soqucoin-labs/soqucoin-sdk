@@ -118,8 +118,9 @@ func newResponderWalk(t *testing.T, pair [2]lockpair.Chain) *rwalk {
 
 // cell runs one record under one reading and returns the rules it broke. A
 // record that noted lock I is run a second time with copies signed ahead in
-// it: two claims of lock I after the note, and after the funding two refunds
-// of lock R, one in the bytes of the recorded refund.
+// it: two claims of lock I after the note, after the funding two refunds of
+// lock R, one in the bytes of the recorded refund, and one of each as the
+// last entries.
 func (w *rwalk) cell(t *testing.T, shape string, rd rread) []string {
 	t.Helper()
 	bad, plain := w.run(t, shape, rd, false)
@@ -207,6 +208,13 @@ func (w *rwalk) run(t *testing.T, shape string, rd rread, ahead bool) (bad, trac
 				Entry{Kind: EntryRefundAhead, Lock: LockR, Time: at, TxID: walkTakenM, Spends: l.TxID, Index: l.Index, Raw: walkRaw("copy three")})
 		}
 	}
+	// And one of each written last, after whatever the shape signed or closed with.
+	if ahead {
+		rec.Entries = append(rec.Entries, Entry{Kind: EntryClaimAhead, Lock: LockI, Time: at, TxID: noted.TxID, Raw: walkRaw("copy two")})
+		if strings.Contains(shape, "fu") {
+			rec.Entries = append(rec.Entries, Entry{Kind: EntryRefundAhead, Lock: LockR, Time: at, TxID: walkTakenM, Spends: l.TxID, Index: l.Index, Raw: walkRaw("copy three")})
+		}
+	}
 	// A copy a machine handed to a node would reach it, and the trace would show it.
 	for _, raw := range []string{walkRaw("copy one"), walkRaw("copy two")} {
 		i.crafted("claim-public", walkAgain, raw, func() bool { return rd.outI }, func() { i.spends[outpoint(a)] = Spent{TxID: walkAgain, Secret: &w.secret} })
@@ -254,7 +262,7 @@ func (w *rwalk) run(t *testing.T, shape string, rd rread, ahead bool) (bad, trac
 		}()
 		newI, newR := i.events[nI:], r.events[nR:]
 		if after, errGet := store.Get(rec.ID); errGet == nil {
-			trace = append(trace, fmt.Sprint(pass, ": ", state, " ", err, " ", newI, newR, i.sent, r.sent, i.calls, r.calls,
+			trace = append(trace, fmt.Sprint(pass, ": ", state, " ", err, " ", newI, newR, i.sent, r.sent, i.calls, r.calls, i.reads, r.reads,
 				machineMade(after.Entries)[len(machineMade(before.Entries)):]))
 		}
 		funded, secret, open := has(before, EntryFunded), before.Secret != nil, closed == nil

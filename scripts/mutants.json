@@ -7810,8 +7810,8 @@
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestNoPublicFieldHoldsTheSecret",
-      "find": "; e.Kind != EntryLockSeen {",
-      "replace": "; true {",
+      "find": "\t\tcase EntryLockSeen:\n",
+      "replace": "\t\tcase \"\":\n",
       "why": "The other party writes its own funding. With the secret in those bytes a record could not be written again, and the party could not record its claim or raise it."
     },
     {
@@ -11181,13 +11181,31 @@
       "why": "Ahead answers with copies alone. A wallet that hands its answer to a helper would hand over a funding or a refund the machine signed."
     },
     {
-      "id": "swap-store-does-not-read-a-copys-bytes",
+      "id": "swap-store-does-not-read-a-claim-copy-for-the-key",
       "file": "swap/store.go",
       "package": "./swap",
       "test": "TestACopyHoldsNoKeyAndNoSecretOfAnInitiator",
-      "find": "\t\tif open = append(open, e.TxID, e.Spends, e.Block); e.Kind != EntryLockSeen {",
-      "replace": "\t\tif open = append(open, e.TxID, e.Spends, e.Block); e.Kind != EntryLockSeen && e.Kind != EntryClaimAhead && e.Kind != EntryRefundAhead {",
-      "why": "A copy is a transaction the party signed and is readable in the file. Its bytes are searched for the key, the sealed claims and an initiator's secret as every such transaction is."
+      "find": "strings.Contains(strings.Join(copies, \" \"), sec.Key) ||\n\t\t",
+      "replace": "",
+      "why": "A claim signed ahead is readable in the file. Its bytes are searched for the record's key as every transaction the party signed is."
+    },
+    {
+      "id": "swap-store-does-not-read-a-refund-copys-bytes",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestACopyHoldsNoKeyAndNoSecretOfAnInitiator",
+      "find": "\t\tcase EntryLockSeen:\n",
+      "replace": "\t\tcase EntryLockSeen, EntryRefundAhead:\n",
+      "why": "A refund signed ahead is readable in the file. Its bytes are searched for the key, the sealed claims and an initiator's secret as a refund's are."
+    },
+    {
+      "id": "swap-store-reads-a-claim-copy-for-the-sealed-claims",
+      "file": "swap/store.go",
+      "package": "./swap",
+      "test": "TestACopyHoldsNoKeyAndNoSecretOfAnInitiator",
+      "find": "\t\t\tcopies = append(copies, e.Raw)",
+      "replace": "\t\t\tcopies, open = append(copies, e.Raw), append(open, e.Raw)",
+      "why": "A finished claim kept as a copy can be the bytes the machine signs later. Searched for sealed claims, that copy would keep the machine's own claim out of the record."
     },
     {
       "id": "swap-machine-reads-a-claim-copy-as-a-signed-claim",
@@ -11206,6 +11224,24 @@
       "find": "\t\tif e := &r.Entries[i]; e.Kind == EntryRefund && e.Spends == at.TxID && e.Index == at.Index {",
       "replace": "\t\tif e := &r.Entries[i]; (e.Kind == EntryRefund || e.Kind == EntryRefundAhead) && e.Spends == at.TxID && e.Index == at.Index {",
       "why": "The refund a machine sends again is one it signed and sent. A copy signed ahead was sent by nobody, and its bytes are not the refund a node holds."
+    },
+    {
+      "id": "swap-machine-reads-a-claim-copy-as-a-raise",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestACopyWrittenAfterAClaimChangesNoRaise",
+      "find": "\t\tcase e.Kind != EntryRaise || out == nil:",
+      "replace": "\t\tcase (e.Kind != EntryRaise && e.Kind != EntryClaimAhead) || out == nil:",
+      "why": "What goes to a node before a raise is the claim and its raises. A copy read as one of them takes the claim's place, and the raise names a transaction no node holds."
+    },
+    {
+      "id": "swap-responder-reads-a-claim-copy-as-its-newest-claim",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestACopyWrittenAfterAClaimChangesNoRaise",
+      "find": "\tnewest, held := r.last(LockI, EntryClaim, EntryRaise), r.claimOf(LockI, sI.TxID)",
+      "replace": "\tnewest, held := r.last(LockI, EntryClaim, EntryRaise, EntryClaimAhead), r.claimOf(LockI, sI.TxID)",
+      "why": "A claim is raised once a block, counted from the newest claim or raise the party signed. A copy carries no such height, and read as the newest it lets a second raise go in one block."
     }
   ]
 }

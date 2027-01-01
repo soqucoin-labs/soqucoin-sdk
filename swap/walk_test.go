@@ -360,7 +360,8 @@ func silence(l *scripted, call string) {
 // cell runs one record under one reading of each node and returns the rules
 // it broke, each named by its number. A record with a funding is run a second
 // time with refunds signed ahead in it, of both outputs of lock I and in the
-// bytes the scripted node takes as their refunds.
+// bytes the scripted node takes as their refunds: two after the funding and
+// one as the last entry.
 func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR) []string {
 	t.Helper()
 	bad, plain := w.run(t, store, shape, ri, rr, false)
@@ -395,8 +396,8 @@ func (w *walk) differs(t *testing.T, plain, ahead []string) {
 }
 
 // run is one run of a cell. trace holds, for each pass, the state, the error,
-// what reached each node, the bytes each was handed again, the calls counted
-// and the entries the pass wrote.
+// what reached each node, the bytes each was handed again, the count of every
+// call of each leg by its name and the entries the pass wrote.
 func (w *walk) run(t *testing.T, store *Store, shape string, ri readI, rr readR, ahead bool) (bad, trace []string) {
 	t.Helper()
 	b := &bench{t: t, clock: w.clock, i: newScripted(w.pair[0], 0), r: newScripted(w.pair[1], 0), id: w.base.ID, terms: w.base.Terms}
@@ -521,6 +522,8 @@ func (w *walk) run(t *testing.T, store *Store, shape string, ri readI, rr readR,
 		rec.Entries = slices.Insert(rec.Entries, at,
 			Entry{Kind: EntryRefundAhead, Lock: LockI, Time: w.clock.Unix(), TxID: walkRefundA, Spends: fa.TxID, Index: fa.Index, Raw: walkRaw("refund A")},
 			Entry{Kind: EntryRefundAhead, Lock: LockI, Time: w.clock.Unix(), TxID: walkRefundB, Spends: fb.TxID, Index: fb.Index, Raw: walkRaw("refund B")})
+		// And one written last, after whatever the shape signed or closed with.
+		rec.Entries = append(rec.Entries, rec.Entries[at])
 	}
 	// Sealed and written as Create does, without its reading of the directory.
 	data, err := store.seal(&rec)
@@ -600,7 +603,7 @@ func (w *walk) run(t *testing.T, store *Store, shape string, ri readI, rr readR,
 		stepErr = err
 		r1 = get()
 		newI, newR := b.i.events[eventsI:], b.r.events[eventsR:]
-		trace = append(trace, fmt.Sprint(when, ": ", state, " ", err, " ", newI, newR, b.i.sent[sentI:], b.r.sent[sentR:], b.i.calls, b.r.calls,
+		trace = append(trace, fmt.Sprint(when, ": ", state, " ", err, " ", newI, newR, b.i.sent[sentI:], b.r.sent[sentR:], b.i.calls, b.r.calls, b.i.reads, b.r.reads,
 			machineMade(r1.Entries)[len(machineMade(r0.Entries)):]))
 		reached := b.secrets() > secrets || slices.ContainsFunc(b.r.sent[sentR:], func(raw string) bool {
 			return slices.ContainsFunc(r1.Entries, func(e Entry) bool { return e.Kind == EntryClaim && strings.HasSuffix(raw, r1.Claims[e.TxID]) })

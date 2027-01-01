@@ -75,7 +75,8 @@ func copied(t testing.TB) *Record {
 // party's lock for good: the copy is with a helper, nothing of it is sent, and
 // the party's coin stays in its lock past the height. Each machine is stepped
 // to its lock height with copies in the record and without, and sends the same
-// refund, in the same state, with the same calls and the same entries.
+// refund, in the same state, with the same count of every call and the same
+// entries.
 func TestTheRefundAtTheLockHeightGoesWithCopiesInTheRecord(t *testing.T) {
 	var plain string
 	for _, ahead := range []bool{false, true} {
@@ -90,7 +91,7 @@ func TestTheRefundAtTheLockHeightGoesWithCopiesInTheRecord(t *testing.T) {
 		if !slices.Equal(b.r.events, []string{"fund", "refund"}) || len(b.i.events) != 0 || len(b.r.misused) != 0 {
 			t.Fatalf("copies %v: at lock R's height chain R was sent %v and chain I %v (%v)", ahead, b.r.events, b.i.events, b.r.misused)
 		}
-		got := fmt.Sprint(b.i.calls, b.r.calls, b.r.sent, machineMade(b.rec().Entries))
+		got := fmt.Sprint(b.i.calls, b.r.calls, b.i.reads, b.r.reads, b.r.sent, machineMade(b.rec().Entries))
 		if !ahead {
 			plain = got
 		} else if got != plain {
@@ -108,7 +109,7 @@ func TestTheRefundAtTheLockHeightGoesWithCopiesInTheRecord(t *testing.T) {
 		if !slices.Equal(b.i.events, []string{"fund", "refund"}) || len(b.r.events) != 0 || len(b.i.misused) != 0 || b.secrets() != 0 {
 			t.Fatalf("copies %v: at lock I's height chain I was sent %v and chain R %v (%v)", ahead, b.i.events, b.r.events, b.i.misused)
 		}
-		got := fmt.Sprint(b.i.calls, b.r.calls, b.i.sent, machineMade(b.rec().Entries))
+		got := fmt.Sprint(b.i.calls, b.r.calls, b.i.reads, b.r.reads, b.i.sent, machineMade(b.rec().Entries))
 		if !ahead {
 			plain = got
 		} else if got != plain {
@@ -135,11 +136,6 @@ func TestACopyHoldsNoKeyAndNoSecretOfAnInitiator(t *testing.T) {
 			t.Fatalf("the key in %s signed ahead: %v, want ErrRecord", name, err)
 		}
 	}
-	sealedToo := responded(t)
-	sealedToo.Entries = append(sealedToo.Entries, Entry{Kind: EntryClaimAhead, Lock: LockI, TxID: txFunding, Raw: rawClaim})
-	if err := newStore(t).Create(sealedToo); !errors.Is(err, ErrRecord) {
-		t.Fatalf("a sealed claim's bytes as a claim signed ahead: %v, want ErrRecord", err)
-	}
 
 	// The attack on a responder. The initiator draws the secret after it holds
 	// the request, which names the responder's claim key hash: 32 bytes on
@@ -148,16 +144,19 @@ func TestACopyHoldsNoKeyAndNoSecretOfAnInitiator(t *testing.T) {
 	// responder's copies for the secret would take them, and then refuse every
 	// write from the moment the responder read the secret: it could record
 	// neither the secret nor its claim, and the initiator would take both coins.
+	//
+	// The second claim copy is a finished claim, kept as a copy by mistake, in
+	// the very bytes the machine signs later. The record takes that claim too.
 	s := newStore(t)
 	r := copied(t)
-	r.Entries[1].Raw, r.Entries[5].Raw = "0200"+secret+"ac", "0100"+secret+"ffffffff"
+	r.Entries[1].Raw, r.Entries[2].Raw, r.Entries[5].Raw = "0200"+secret+"ac", rawClaim, "0100"+secret+"ffffffff"
 	create(t, s, r)
 	shown := [32]byte(fill(0x21, 32))
 	r.Secret, r.Claims = &shown, map[string]string{txClaim: rawClaim}
 	r.Entries = append(r.Entries, Entry{Kind: EntrySecretSeen, Lock: LockR, Time: 6, TxID: txRefund},
 		Entry{Kind: EntryClaimIntent, Lock: LockI, Time: 7, TxID: txFunding}, Entry{Kind: EntryClaim, Lock: LockI, Time: 8, TxID: txClaim})
 	if err := s.Put(r); err != nil {
-		t.Fatalf("a responder whose copies hold the bytes of the secret cannot write its claim: %v", err)
+		t.Fatalf("a responder whose copies hold the bytes of the secret, or of its claim, cannot write its claim: %v", err)
 	}
 
 	// A copy is there to read, and its bytes are in no sealed value.
@@ -165,7 +164,7 @@ func TestACopyHoldsNoKeyAndNoSecretOfAnInitiator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(data, []byte(rawAhead2)) || !bytes.Contains(data, []byte(`"claim-ahead"`)) || !bytes.Contains(data, []byte(`"refund-ahead"`)) {
+	if !bytes.Contains(data, []byte(rawBack[:0]+"0100"+secret)) || !bytes.Contains(data, []byte(`"claim-ahead"`)) || !bytes.Contains(data, []byte(`"refund-ahead"`)) {
 		t.Fatal("the file does not show a copy signed ahead")
 	}
 }
@@ -332,5 +331,48 @@ func TestACopyThatDoesNotFitIsRefused(t *testing.T) {
 	}
 	if again, err := s.Get(r.ID); err != nil || !sameRecord(again, r) {
 		t.Fatalf("the record with copies is not read back as written: %v", err)
+	}
+}
+
+// A copy written after a signed claim, and after a raise of it, is no claim
+// and no raise. The raise still names the transaction the node holds, goes
+// once a block, and the claim with its raises goes again in its order.
+func TestACopyWrittenAfterAClaimChangesNoRaise(t *testing.T) {
+	for _, chain := range []lockpair.Chain{lockpair.Litecoin, lockpair.Soqucoin} {
+		other := map[lockpair.Chain]lockpair.Chain{lockpair.Litecoin: lockpair.Soqucoin, lockpair.Soqucoin: lockpair.Litecoin}[chain]
+		var plain string
+		for _, ahead := range []bool{false, true} {
+			b, lockI, lockR := atTheClaim(t, [2]lockpair.Chain{chain, other})
+			copies := func(raw string) {
+				if ahead {
+					keep(t, b.m.Store, b.id, claimAhead(LockI, lockI, raw), refundAhead(LockR, lockR, txBack, rawBack))
+				}
+			}
+			b.i.stuck = true
+			b.want(StateClaimed)
+			copies(rawAhead) // after the claim
+			b.i.mine(1)
+			b.want(StateClaimed) // the first raise
+			copies(rawAhead2)    // after the raise, in its block
+			b.want(StateClaimed)
+			b.i.mine(1)
+			b.want(StateClaimed) // the second raise
+			b.i.evict(lockI)     // the node lost the claim and its raises
+			clear(b.i.held)
+			b.want(StateClaiming) // the recorded claim goes again
+			b.i.mine(1)
+			b.want(StateClaimed) // its raises go again in order, then the third
+			if len(b.i.raised) != 3 || b.i.calls["signed:raise"] != 3 {
+				t.Fatalf("%s, copies %v: %d raises were asked for in three blocks and %d signed", chain, ahead, len(b.i.raised), b.i.calls["signed:raise"])
+			}
+			// Each run drew a secret of its own, and a claim's bytes hold it.
+			got := fmt.Sprint(b.i.raised, b.i.sent, b.i.events, b.r.events, b.i.calls, b.r.calls, b.i.reads, b.r.reads, machineMade(b.rec().Entries))
+			got = strings.ReplaceAll(got, hex.EncodeToString(b.secret[:]), "the secret")
+			if !ahead {
+				plain = got
+			} else if got != plain {
+				t.Fatalf("%s: the passes differ with copies in the record:\n%s\n%s", chain, got, plain)
+			}
+		}
 	}
 }

@@ -79,6 +79,8 @@ type scripted struct {
 	// transaction of a kind. events is what reached the node, in order.
 	effects map[string]func()
 	calls   map[string]int
+	// reads counts the calls that read the node, by name.
+	reads map[string]int
 	// held are the transactions that reached the node. Sent again they change
 	// nothing; a case that drops one from the node deletes it here.
 	held   map[string]bool
@@ -177,7 +179,7 @@ func (c counting) Spend(ctx context.Context, k Contract, at Found) (Spent, error
 
 func newScripted(chain lockpair.Chain, tip int64) *scripted {
 	return &scripted{chain: chain, tip: tip, depth: figures[chain][0], outs: map[Which][]Found{}, spends: map[string]Spent{},
-		fail: map[string]error{}, stop: map[string]bool{}, lost: map[string]string{}, effects: map[string]func(){}, calls: map[string]int{}, held: map[string]bool{},
+		fail: map[string]error{}, stop: map[string]bool{}, lost: map[string]string{}, effects: map[string]func(){}, calls: map[string]int{}, reads: map[string]int{}, held: map[string]bool{},
 		refunds: map[string]string{}, parents: map[string]string{}, ids: map[string]string{}}
 }
 
@@ -256,6 +258,7 @@ func (l *scripted) sign(what string, index uint32, extra []byte, note Note, effe
 }
 
 func (l *scripted) Tip(_ context.Context, of Side) (Tip, error) {
+	l.reads["tip"]++
 	if of.Chain != l.chain || of.Network != genesis[l.chain] {
 		return Tip{}, errOtherChain
 	}
@@ -271,6 +274,7 @@ func (l *scripted) evict(at Found) {
 func (l *scripted) KeyHash(context.Context) ([]byte, error) { return fill(0x40, 32), l.fail["keyhash"] }
 
 func (l *scripted) Find(_ context.Context, c Contract, _ int64) ([]Found, error) {
+	l.reads["find"]++
 	if err := l.refuse("find"); err != nil {
 		return nil, err
 	}
@@ -287,6 +291,7 @@ func (l *scripted) Find(_ context.Context, c Contract, _ int64) ([]Found, error)
 }
 
 func (l *scripted) Holds(_ context.Context, txid string, index uint32) (bool, error) {
+	l.reads["holds"]++
 	for _, p := range l.pool {
 		if p.found.TxID == txid && p.found.Index == index {
 			return true, l.refuse("holds")
@@ -296,6 +301,7 @@ func (l *scripted) Holds(_ context.Context, txid string, index uint32) (bool, er
 }
 
 func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) error {
+	l.reads["audit"]++
 	l.calls["audit"]++
 	_, spent := l.spends[outpoint(at)]
 	switch lock := lockOf(c); {
@@ -435,6 +441,7 @@ func (l *scripted) Refund(_ context.Context, c Contract, at Found, last string, 
 }
 
 func (l *scripted) Spend(_ context.Context, c Contract, at Found) (Spent, error) {
+	l.reads["spend"]++
 	if err := l.refuse("spend"); err != nil {
 		return Spent{}, err
 	}
