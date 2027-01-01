@@ -673,7 +673,7 @@ The other party checks the pair with its own figures. It may wait a larger depth
 
 `Fund`, `Claim`, `Refund` and `RefundAgain` take the node's estimate when you pass a rate of zero. They ask `estimatesmartfee` for two blocks. They never pay less than 1,000 shors a virtual byte. From node 2.7.0 the estimate covers the rate the next block's standard lane asks of a claim. A lane bid one step above a fixed rate keeps a claim out of a default producer's blocks. The estimate is therefore the default of `soq-htlc` as well.
 
-A claim and a refund keep the limits of package `tx` unless you set `Spend.Bulk`, or `-bulk` on the command. With it they may pay up to `htlc.BulkFeeRate`, 1,000,000 shors a virtual byte. That is a default producer's bulk rate. A spend at that rate leaves the lane and goes into any block with room. At it the largest claim pays 16.76 SOQ and a refund 16.67 SOQ. An estimate above the ceiling in force is held to the ceiling. The child that raises a claim takes the same ceiling as the raise. Payments and the funding keep the limits of package `tx`.
+A claim and a refund keep the limits of package `tx` unless you set `Spend.Bulk`, or `-bulk` on the command. A claim signed ahead of its secret has [limits of its own](#sign-a-claim-before-the-secret-is-public). With it they may pay up to `htlc.BulkFeeRate`, 1,000,000 shors a virtual byte. That is a default producer's bulk rate. A spend at that rate leaves the lane and goes into any block with room. At it the largest claim pays 16.76 SOQ and a refund 16.67 SOQ. An estimate above the ceiling in force is held to the ceiling. The child that raises a claim takes the same ceiling as the raise. Payments and the funding keep the limits of package `tx`.
 
 ### Claim with a margin
 
@@ -762,6 +762,18 @@ Does a claim of yours wait on Bitcoin? `RedeemPublicSecret` then refuses with `o
 Litecoin Core and Dogecoin Core have no call that names the spend of an output. `RedeemPublicSecret` can't price a replacement there, and it refuses whatever spend waits. A claim of yours that waits is raised with `Raise`. `otherchain.WaitingSpend` reads a waiting spend there from the mempool's entries.
 
 `RedeemPublicSecret` reads the mempool of your own node, once. A refund that waits only at other nodes isn't counted. On Bitcoin it needs Bitcoin Core 24.0 or later, for `gettxspendingprevout`.
+
+### Sign a claim before the secret is public
+
+You can sign your claim while the secret is unknown, and add the secret later without the key. `htlc.BuildClaimAhead` and `otherchain.BuildClaimAhead` return the signed claim with an empty place for the secret. No signature covers that place. No node accepts the claim while it is empty.
+
+`AddSecret` in the same package completes the claim. Give it the copy, the terms, the output and the secret. It refuses a secret that doesn't hash to the contract's hash. It refuses a copy of another contract, of another output or with a second output, and a signature that doesn't cover the terms. It doesn't judge the destination or the fee. Check both before you store the copy. The destination and the amount it gets are in the copy. The value of the output it spends is not, so the copy alone doesn't show its fee. Take that value from your own audit of the funding, and subtract the amount the copy pays. On Bitcoin, Litecoin and Dogecoin the signature doesn't cover the value. With a `Lock.Value` below the real one, `otherchain.BuildClaimAhead` and `otherchain.AddSecret` pass, and the difference goes to the miner.
+
+Anyone who holds the copy and learns the secret can send the claim. It pays the address you signed for and no other. Nobody can change its fee without the key. Sign at a rate that is still enough on the day you need it. On Soqucoin a copy may pay up to `htlc.MaxAheadFeeRate`, 1,000,000 shors a virtual byte, and up to `htlc.MaxAheadFeeShors`, 100 SOQ. At that rate the largest claim pays 16.76 SOQ. The limits of package `tx` don't apply to it. On the other chains, sign one copy for each fee you may need, and choose before you send. Litecoin and Dogecoin don't replace a claim that waits with another copy.
+
+The claim keeps its transaction id on Soqucoin when the secret is added. On Bitcoin, Litecoin and Dogecoin the id changes. Package `swap` keeps no record of a copy. Once the lock height is reached a refund can take the output, so the claim still has to be mined before that.
+
+These functions ask no node. Just before you send a completed claim, audit the funding again with `htlc.Audit` or `otherchain.Audit`. Is the secret still private? Then pass the depth you wait for and the blocks you allow for inclusion, added together, as the blocks that must remain before the lock height. Don't send when the audit refuses. The claim shows the secret, and nearer the lock height the funder can refund before your claim is deep. When the secret is already public that margin protects nothing.
 
 ### Keep a record of each transaction
 

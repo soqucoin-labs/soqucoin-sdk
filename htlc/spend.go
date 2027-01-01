@@ -46,6 +46,9 @@ const (
 	claimItems  = 6
 	refundItems = 5
 
+	// secretItem is the place of the secret among the items of a claim.
+	secretItem = 2
+
 	// A signature item is the 2,420-byte signature and the hash type byte.
 	signatureItemSize = types.SignatureSize + 1
 
@@ -111,11 +114,20 @@ func BuildRefund(p Params, funded types.UTXO, payToAddress string, feeRate int64
 // With bulk the fee rate may reach BulkFeeRate and the fee is held by that
 // rate alone; without it the limits of package tx hold both.
 func buildSpend(p Params, funded types.UTXO, preimage *[32]byte, payToAddress string, feeRate int64, bulk bool, signer tx.Signer, signerAddress string) (*tx.Transaction, error) {
+	limit := func(fee, feeRate int64) error { return checkSpendFee(fee, feeRate, bulk) }
+	return signSpend(p, funded, preimage, false, limit, payToAddress, feeRate, signer, signerAddress)
+}
+
+// signSpend holds every step the spends share. limit is the ceiling of the
+// fee and its rate. With ahead it returns a claim signed ahead: preimage then
+// holds the place of the secret while the fee is measured, its bytes are not
+// read, and the item is empty in what is returned.
+func signSpend(p Params, funded types.UTXO, preimage *[32]byte, ahead bool, limit func(fee, feeRate int64) error, payToAddress string, feeRate int64, signer tx.Signer, signerAddress string) (*tx.Transaction, error) {
 	script, err := p.Script()
 	if err != nil {
 		return nil, err
 	}
-	if preimage != nil && sha256.Sum256(preimage[:]) != p.Hash {
+	if preimage != nil && !ahead && sha256.Sum256(preimage[:]) != p.Hash {
 		return nil, ErrPreimage
 	}
 	outputScript, err := p.OutputScript()
@@ -179,7 +191,7 @@ func buildSpend(p Params, funded types.UTXO, preimage *[32]byte, payToAddress st
 	if feeRate <= 0 {
 		return nil, fmt.Errorf("%w: fee rate %d shors/vB", tx.ErrInvalidAmount, feeRate)
 	}
-	if err := checkSpendFee(fee, feeRate, bulk); err != nil {
+	if err := limit(fee, feeRate); err != nil {
 		return nil, err
 	}
 	value := funded.Value - fee
@@ -206,7 +218,12 @@ func buildSpend(p Params, funded types.UTXO, preimage *[32]byte, payToAddress st
 	signatureItem = append(signatureItem, tx.SigHashAll)
 	t.Inputs[0].WitnessData = witness(signatureItem, publicKey, preimage, script)
 
-	if err := VerifySpend(t, p, funded.Value); err != nil {
+	verify := VerifySpend
+	if ahead {
+		t.Inputs[0].WitnessData[secretItem] = []byte{}
+		verify = verifyAhead
+	}
+	if err := verify(t, p, funded.Value); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -301,6 +318,12 @@ func destinationScript(payToAddress, signerAddress string) ([]byte, error) {
 // the output exists and is unspent, whether witness version 6 is enforced,
 // and whether the tip has reached the lock height.
 func VerifySpend(t *tx.Transaction, p Params, value int64) error {
+	return verifySpend(t, p, value, false)
+}
+
+// verifySpend is VerifySpend. With ahead it takes a claim alone, and that with
+// an empty item where the secret goes.
+func verifySpend(t *tx.Transaction, p Params, value int64, ahead bool) error {
 	script, err := p.Script()
 	if err != nil {
 		return err
@@ -337,6 +360,9 @@ func VerifySpend(t *tx.Transaction, p Params, value int64) error {
 	default:
 		return fmt.Errorf("%w: %d witness items", ErrSpendForm, len(w))
 	}
+	if ahead && !claim {
+		return fmt.Errorf("%w: a refund where a claim signed ahead is asked for", ErrSpendForm)
+	}
 	signatureItem, publicKey := w[0], w[1]
 	gotSelector, gotScript, trailer := w[len(w)-3], w[len(w)-2], w[len(w)-1]
 
@@ -347,11 +373,14 @@ func VerifySpend(t *tx.Transaction, p Params, value int64) error {
 		return fmt.Errorf("%w: key item is %d bytes, want %d", ErrSpendForm, len(publicKey), types.PublicKeySize)
 	}
 	if claim {
-		preimage := w[2]
-		if len(preimage) != sha256.Size {
-			return fmt.Errorf("%w: preimage item is %d bytes, want %d", ErrSpendForm, len(preimage), sha256.Size)
+		preimage, size := w[secretItem], sha256.Size
+		if ahead {
+			size = 0
 		}
-		if sha256.Sum256(preimage) != p.Hash {
+		if len(preimage) != size {
+			return fmt.Errorf("%w: preimage item is %d bytes, want %d", ErrSpendForm, len(preimage), size)
+		}
+		if !ahead && sha256.Sum256(preimage) != p.Hash {
 			return ErrPreimage
 		}
 		if t.LockTime != 0 || in.Sequence != ClaimSequence {
