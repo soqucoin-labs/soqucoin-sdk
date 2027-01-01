@@ -763,6 +763,16 @@ Litecoin Core and Dogecoin Core have no call that names the spend of an output. 
 
 `RedeemPublicSecret` reads the mempool of your own node, once. A refund that waits only at other nodes isn't counted. On Bitcoin it needs Bitcoin Core 24.0 or later, for `gettxspendingprevout`.
 
+### Sign a claim before the secret is public
+
+You can sign your claim while the secret is unknown, and add the secret later without the key. `htlc.BuildClaimAhead` and `otherchain.BuildClaimAhead` return the signed claim with an empty place for the secret. No signature covers that place. No node accepts the claim while it is empty.
+
+`AddSecret` in the same package completes the claim. Give it the copy, the terms, the output and the secret. It refuses a secret that doesn't hash to the contract's hash. It refuses a copy of another contract, of another output or with a second output, and a signature that doesn't cover the terms. It doesn't judge the destination or the fee. Read both from the copy before you store it.
+
+Anyone who holds the copy and learns the secret can send the claim. It pays the address you signed for and no other. Nobody can change its fee without the key. Sign at a rate that is still enough on the day you need it. On Soqucoin a copy may pay up to `htlc.MaxAheadFeeRate`, 1,000,000 shors a virtual byte, and up to `htlc.MaxAheadFeeShors`, 100 SOQ. At that rate the largest claim pays 16.76 SOQ. The limits of package `tx` don't apply to it. On the other chains, sign one copy for each fee you may need.
+
+The claim keeps its transaction id on Soqucoin when the secret is added. On Bitcoin, Litecoin and Dogecoin the id changes. Package `swap` keeps no record of a copy. Once the lock height is reached a refund can take the output, so the claim still has to be mined before that.
+
 ### Keep a record of each transaction
 
 `Fund`, `Claim`, `Refund` and `RefundAgain` pass the signed transaction to your `Record` function. The node gets it after that. Store the bytes. After `rpc.ErrUnknownOutcome`, send the same bytes again. Don't call `Fund` a second time. A second call builds a second funding. Its amount stays locked until the lock height. The record of a claim holds the secret.

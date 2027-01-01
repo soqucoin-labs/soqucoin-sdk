@@ -1698,7 +1698,7 @@
       "file": "htlc/spend.go",
       "package": "./htlc",
       "test": "TestBuildersRefuseBeforeTheSignerIsAsked",
-      "find": "\tif preimage != nil && sha256.Sum256(preimage[:]) != p.Hash {\n\t\treturn nil, ErrPreimage\n\t}\n",
+      "find": "\tif preimage != nil && !ahead && sha256.Sum256(preimage[:]) != p.Hash {\n\t\treturn nil, ErrPreimage\n\t}\n",
       "replace": "",
       "why": "A claim is refused before a signature exists for it. A signed claim with a wrong preimage is a transaction that can leave the process by another path, and the builder's contract is that nothing is signed for a spend the script refuses."
     },
@@ -10756,6 +10756,231 @@
       "find": "s.Secret, err = [32]byte{}, branch // no secret beside an error",
       "replace": "err = branch",
       "why": "A secret is set only when the reader returned no error. A scriptSig that shows the secret and ends inside a later push is an error."
+    },
+    {
+      "id": "htlc-ahead-adds-what-is-not-the-secret",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestAddSecretRefusesWhatIsNotTheSecret",
+      "find": "if len(secret) != sha256.Size || sha256.Sum256(secret) != p.Hash {",
+      "replace": "if false && (len(secret) != sha256.Size || sha256.Sum256(secret) != p.Hash) {",
+      "why": "What is not the 32-byte secret of the terms is refused with ErrPreimage before the copy is read."
+    },
+    {
+      "id": "htlc-ahead-spends-another-output",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if in.TxID != want.Inputs[0].TxID || in.Vout != want.Inputs[0].Vout {",
+      "replace": "if false {",
+      "why": "The signature covers the output the copy names, whichever it is. Only the comparison ties the copy to the funded output."
+    },
+    {
+      "id": "htlc-ahead-second-output",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if len(t.Outputs) != 1 {",
+      "replace": "if len(t.Outputs) < 1 {",
+      "why": "A claim pays one output. A second one, signed by the right key, passes every check of VerifySpend."
+    },
+    {
+      "id": "htlc-ahead-pays-nothing",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "paid < 1 || paid > value",
+      "replace": "paid < 0 || paid > value",
+      "why": "A copy that pays 0 would leave the whole contract to the fee."
+    },
+    {
+      "id": "htlc-ahead-pays-more-than-it-spends",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "paid < 1 || paid > value",
+      "replace": "paid < 1",
+      "why": "No node accepts a claim that pays more than the output it spends holds."
+    },
+    {
+      "id": "htlc-ahead-holds-the-caller-secret",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestAClaimSignedAheadIsTheClaimWithoutItsSecret",
+      "find": "= bytes.Clone(secret)",
+      "replace": "= bytes.TrimSuffix(secret, nil)",
+      "why": "The claim keeps its own copy of the secret, so a caller that clears its slice does not change the claim."
+    },
+    {
+      "id": "htlc-ahead-rate-limit",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestTheAheadFeeLimitIsForBuildClaimAheadAlone",
+      "find": "if feeRate > MaxAheadFeeRate {",
+      "replace": "if false {",
+      "why": "The rate of a claim signed ahead has a ceiling of its own."
+    },
+    {
+      "id": "htlc-ahead-fee-limit",
+      "file": "htlc/ahead.go",
+      "package": "./htlc",
+      "test": "TestTheAheadFeeLimitIsForBuildClaimAheadAlone",
+      "find": "if fee > MaxAheadFeeShors {",
+      "replace": "if false {",
+      "why": "The fee of a claim signed ahead has a ceiling of its own, whatever the size."
+    },
+    {
+      "id": "htlc-ahead-limit-on-every-spend",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestTheAheadFeeLimitIsForBuildClaimAheadAlone",
+      "find": "limit := func(fee, feeRate int64) error { return checkSpendFee(fee, feeRate, bulk) }",
+      "replace": "_, limit := bulk, checkAheadFee",
+      "why": "The higher limit is for a claim signed ahead alone. Every other spend keeps the limits of package tx."
+    },
+    {
+      "id": "htlc-ahead-returned-unchecked",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestBuildClaimAheadRefusesBeforeTheSignerIsAsked",
+      "find": "if err := verify(t, p, funded.Value); err != nil {",
+      "replace": "if err := verify(t, p, funded.Value); err != nil && !ahead {",
+      "why": "A copy whose signature does not hold is not handed out: it would be found out when the claim is due."
+    },
+    {
+      "id": "htlc-ahead-refund-taken-for-a-claim",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if ahead && !claim {",
+      "replace": "if false {",
+      "why": "A refund is no claim signed ahead."
+    },
+    {
+      "id": "htlc-ahead-place-not-empty",
+      "file": "htlc/spend.go",
+      "package": "./htlc",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "\t\t\tsize = 0\n",
+      "replace": "\t\t\tsize = len(preimage)\n",
+      "why": "A copy whose place for the secret is filled is no claim signed ahead."
+    },
+    {
+      "id": "otherchain-ahead-adds-what-is-not-the-secret",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesWhatIsNotTheSecret",
+      "find": "if len(secret) != secretSize || sha256.Sum256(secret) != l.Contract.SecretHash {",
+      "replace": "if false && (len(secret) != secretSize || sha256.Sum256(secret) != l.Contract.SecretHash) {",
+      "why": "What is not the 32-byte secret of the contract is refused before the copy is read. Nothing after it reads the hash."
+    },
+    {
+      "id": "otherchain-ahead-adds-a-wrong-secret",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesWhatIsNotTheSecret",
+      "find": "if len(secret) != secretSize || sha256.Sum256(secret) != l.Contract.SecretHash {",
+      "replace": "if len(secret) != secretSize || (false && sha256.Sum256(secret) != l.Contract.SecretHash) {",
+      "why": "A secret of the right length with another hash makes a claim no node accepts."
+    },
+    {
+      "id": "otherchain-ahead-second-output",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "len(tx.Outputs) != 1 {",
+      "replace": "len(tx.Outputs) < 1 {",
+      "why": "A claim pays one output."
+    },
+    {
+      "id": "otherchain-ahead-spends-another-output",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "err != nil || got != want || in.Prev.Index != l.OutPoint.Index {",
+      "replace": "err != nil || (got != want && false) {",
+      "why": "The signature covers the output the copy names, whichever it is. Only the comparison ties the copy to the lock."
+    },
+    {
+      "id": "otherchain-ahead-version-lock-time-and-sequence",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if tx.Version != spendVersion || tx.LockTime != 0 || in.Sequence != claimSequence {",
+      "replace": "if false {",
+      "why": "A signed lock time would hold the claim back until the refund is open."
+    },
+    {
+      "id": "otherchain-ahead-pays-nothing",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "paid < 1 || paid > l.Value",
+      "replace": "paid < 0 || paid > l.Value",
+      "why": "A copy that pays 0 would leave the whole lock to the fee."
+    },
+    {
+      "id": "otherchain-ahead-pays-more-than-it-spends",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "paid < 1 || paid > l.Value",
+      "replace": "paid < 1",
+      "why": "No node accepts a claim that pays more than the output it spends holds."
+    },
+    {
+      "id": "otherchain-ahead-scriptsig-of-another-form",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if !bytes.Equal(in.ScriptSig, scriptSig(sig, pub, secretBranch(secret), contract)) {",
+      "replace": "if false {",
+      "why": "A push written longer than it need be is not relayed."
+    },
+    {
+      "id": "otherchain-ahead-key-of-another",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if hash160(pub) != l.Contract.ClaimKeyHash {",
+      "replace": "if false {",
+      "why": "The contract takes the claim key alone. Another key can sign for itself."
+    },
+    {
+      "id": "otherchain-ahead-hash-type",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if hashType != sigHashAll {",
+      "replace": "if false {",
+      "why": "A node computes another digest for another hash type, and the signature fails there."
+    },
+    {
+      "id": "otherchain-ahead-higher-s",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if err != nil || !bytes.Equal(signature.Serialize(), der) {",
+      "replace": "if err != nil {",
+      "why": "The higher S verifies, and no node relays it."
+    },
+    {
+      "id": "otherchain-ahead-signature-not-verified",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesASignatureOverOtherTerms",
+      "find": "if !signature.Verify(digest[:], key) {",
+      "replace": "if false && !signature.Verify(digest[:], key) {",
+      "why": "A signature over other terms has the right form and key."
+    },
+    {
+      "id": "otherchain-ahead-time-lock",
+      "file": "otherchain/ahead.go",
+      "package": "./otherchain",
+      "test": "TestAddSecretRefusesEachOtherCopy",
+      "find": "if l.Contract.LockUnit != Height {",
+      "replace": "if false {",
+      "why": "This package spends height locks alone."
     }
   ]
 }
