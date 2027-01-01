@@ -53,7 +53,9 @@ import (
 //	   record holding the secret as shown, a signed claim of lock R, or an
 //	   intent that names another output of lock R than the one noted last.
 //	   Every record of the walk with such an intent holds a signed claim too;
-//	   TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned steps one with none.
+//	   TestNoFundingOnceTheSecretIsShownOrAClaimIsSigned steps one with none;
+//	9. a record with refunds signed ahead gives, pass by pass, the state, the
+//	   error, the calls, the sends and the entries of the record without them.
 //
 // A cell runs its reading for a pass the store takes no write on, then for
 // four passes. Then what was read leaves: the order of the outputs turns, the
@@ -183,6 +185,7 @@ type walk struct {
 	pair    [2]lockpair.Chain
 	files   sync.Map
 	refused sync.Map
+	parted  sync.Once
 }
 
 // held is a record in memory as the store's stat sees it: a file of mode 0600.
@@ -355,8 +358,47 @@ func silence(l *scripted, call string) {
 }
 
 // cell runs one record under one reading of each node and returns the rules
-// it broke, each named by its number.
-func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR) (bad []string) {
+// it broke, each named by its number. A record with a funding is run a second
+// time with refunds signed ahead in it, of both outputs of lock I and in the
+// bytes the scripted node takes as their refunds: two after the funding and
+// one as the last entry.
+func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR) []string {
+	t.Helper()
+	bad, plain := w.run(t, store, shape, ri, rr, false)
+	if !strings.Contains(shape, "fu") {
+		return bad
+	}
+	again, ahead := w.run(t, store, shape, ri, rr, true)
+	if !slices.Equal(plain, ahead) {
+		again = append(again, "9: a record with copies signed ahead took another pass than the record without")
+		w.differs(t, plain, ahead)
+	}
+	for _, rule := range again {
+		if !slices.Contains(bad, rule) {
+			bad = append(bad, rule)
+		}
+	}
+	return bad
+}
+
+// differs logs, once a walk, the first pass two runs of a cell part at.
+func (w *walk) differs(t *testing.T, plain, ahead []string) {
+	t.Helper()
+	w.parted.Do(func() {
+		for n := range min(len(plain), len(ahead)) {
+			if plain[n] != ahead[n] {
+				t.Logf("the first pass that differs:\n\twith copies: %s\n\twithout:     %s", ahead[n], plain[n])
+				return
+			}
+		}
+		t.Logf("%d passes with copies and %d without", len(ahead), len(plain))
+	})
+}
+
+// run is one run of a cell. trace holds, for each pass, the state, the error,
+// what reached each node, the bytes each was handed again, the count of every
+// call of each leg by its name and the entries the pass wrote.
+func (w *walk) run(t *testing.T, store *Store, shape string, ri readI, rr readR, ahead bool) (bad, trace []string) {
 	t.Helper()
 	b := &bench{t: t, clock: w.clock, i: newScripted(w.pair[0], 0), r: newScripted(w.pair[1], 0), id: w.base.ID, terms: w.base.Terms}
 	fi, fr := figures[w.pair[0]], figures[w.pair[1]]
@@ -475,6 +517,14 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 
 	rec := w.base
 	rec.Entries, rec.Claims = w.entries(shape, fa, fb, fl, fm)
+	if ahead {
+		at := slices.IndexFunc(rec.Entries, func(e Entry) bool { return e.Kind == EntryFunded }) + 1
+		rec.Entries = slices.Insert(rec.Entries, at,
+			Entry{Kind: EntryRefundAhead, Lock: LockI, Time: w.clock.Unix(), TxID: walkRefundA, Spends: fa.TxID, Index: fa.Index, Raw: walkRaw("refund A")},
+			Entry{Kind: EntryRefundAhead, Lock: LockI, Time: w.clock.Unix(), TxID: walkRefundB, Spends: fb.TxID, Index: fb.Index, Raw: walkRaw("refund B")})
+		// And one written last, after whatever the shape signed or closed with.
+		rec.Entries = append(rec.Entries, rec.Entries[at])
+	}
 	// Sealed and written as Create does, without its reading of the directory.
 	data, err := store.seal(&rec)
 	if err == nil {
@@ -553,6 +603,8 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 		stepErr = err
 		r1 = get()
 		newI, newR := b.i.events[eventsI:], b.r.events[eventsR:]
+		trace = append(trace, fmt.Sprint(when, ": ", state, " ", err, " ", newI, newR, b.i.sent[sentI:], b.r.sent[sentR:], b.i.calls, b.r.calls, b.i.reads, b.r.reads,
+			machineMade(r1.Entries)[len(machineMade(r0.Entries)):]))
 		reached := b.secrets() > secrets || slices.ContainsFunc(b.r.sent[sentR:], func(raw string) bool {
 			return slices.ContainsFunc(r1.Entries, func(e Entry) bool { return e.Kind == EntryClaim && strings.HasSuffix(raw, r1.Claims[e.TxID]) })
 		})
@@ -688,7 +740,7 @@ func (w *walk) cell(t *testing.T, store *Store, shape string, ri readI, rr readR
 			broke("3: a withdrawal wrote to a closed record")
 		}
 	}
-	return bad
+	return bad, trace
 }
 
 // store opens a store of the walk's own.

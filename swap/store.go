@@ -95,10 +95,11 @@ type sealed struct {
 }
 
 // Store keeps a party's swaps, one file a swap, in one directory. The secret, the
-// key and every signed claim are sealed under a key Argon2id stretches from the
-// passphrase; the rest is readable and bound to the seal. A file is replaced whole
-// and synced. One program uses a directory, through one Store: Put refuses the
-// later of two writers of one Store, and holds no two programs apart.
+// key and every claim a machine signed are sealed under a key Argon2id stretches
+// from the passphrase; the rest, a copy signed ahead included, is readable and
+// bound to the seal. A file is replaced whole and synced. One program uses a directory,
+// through one Store: Put refuses the later of two writers of one Store, and
+// holds no two programs apart.
 type Store struct {
 	dir string
 	mu  sync.Mutex
@@ -228,12 +229,22 @@ func (s *Store) seal(r *Record) ([]byte, error) {
 	if r.Role == Initiator {
 		hidden = append(hidden, sec.Secret)
 	}
+	// A claim signed ahead is a responder's, and is searched for the key alone.
+	// Finished by mistake and kept as a copy, it can be the very bytes the
+	// machine signs later, and the record must still take that claim.
+	var copies []string
 	for _, e := range r.Entries {
-		if open = append(open, e.TxID, e.Spends, e.Block); e.Kind != EntryLockSeen {
+		open = append(open, e.TxID, e.Spends, e.Block)
+		switch e.Kind {
+		case EntryLockSeen:
+		case EntryClaimAhead:
+			copies = append(copies, e.Raw)
+		default:
 			open = append(open, e.Raw)
 		}
 	}
-	if text := strings.Join(open, " "); slices.ContainsFunc(hidden, func(h string) bool { return h != "" && strings.Contains(text, h) }) {
+	if text := strings.Join(open, " "); strings.Contains(strings.Join(copies, " "), sec.Key) ||
+		slices.ContainsFunc(hidden, func(h string) bool { return h != "" && strings.Contains(text, h) }) {
 		return nil, fmt.Errorf("%w %s: a readable field holds a sealed value", ErrRecord, r.ID)
 	}
 	f.Sealed = a.Seal(nil, f.Nonce, plain, aad)

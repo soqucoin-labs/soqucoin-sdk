@@ -53,9 +53,14 @@ const (
 	EntrySecretSeen = "secret-seen"
 	EntryRefund     = "refund" // a signed refund of the party's lock
 	// EntryRaise holds a signed transaction that raises a fee and is no claim.
-	EntryRaise     = "raise"
-	EntryWithdrawn = "withdrawn" // the party gave the swap up before it funded
-	EntryClosed    = "closed"    // the outcome and the block of the last spend
+	EntryRaise = "raise"
+	// EntryClaimAhead holds a responder's claim of lock I signed ahead of its
+	// secret, and EntryRefundAhead a refund of the party's lock signed ahead of
+	// its height: copies for another to send. No machine reads or sends one.
+	EntryClaimAhead  = "claim-ahead"
+	EntryRefundAhead = "refund-ahead"
+	EntryWithdrawn   = "withdrawn" // the party gave the swap up before it funded
+	EntryClosed      = "closed"    // the outcome and the block of the last spend
 )
 
 // The outcomes of a closed swap.
@@ -73,7 +78,10 @@ const (
 // a claim, a raise or a refund the party signed, Height is the tip it was signed
 // at. A refund names the output it spends: Spends is that output's funding
 // transaction and Index its index. A raise names the transaction it spends:
-// Spends is the claim's identifier, or that of the raise before it.
+// Spends is the claim's identifier, or that of the raise before it. A refund
+// signed ahead names its output as a refund does. A claim signed ahead names
+// the output it spends with TxID and Index and holds no identifier of its own:
+// on Bitcoin, Litecoin and Dogecoin that changes with the secret.
 type Entry struct {
 	Kind   string `json:"kind"`
 	Lock   Which  `json:"lock,omitempty"`
@@ -84,7 +92,9 @@ type Entry struct {
 	Value  int64  `json:"value,omitempty"`
 	Height int64  `json:"height,omitempty"`
 	Block  string `json:"block,omitempty"`
-	// Raw is a transaction in lowercase hex, and never a claim.
+	// Raw is a transaction in lowercase hex. A claim a machine signed is never
+	// here: its bytes are sealed. A claim signed ahead stands here, readable,
+	// and nothing checks that its place for the secret is empty.
 	Raw     string `json:"raw,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
 }
@@ -104,7 +114,7 @@ type Record struct {
 	// Soqucoin, 32 bytes, made for this swap.
 	Secret *[32]byte `json:"-"`
 	Key    []byte    `json:"-"`
-	// Claims holds each signed claim in hex, by its transaction identifier.
+	// Claims holds each finished claim in hex, by its transaction identifier.
 	Claims map[string]string `json:"-"`
 	// read counts the entries the store last read or wrote for this copy.
 	read int
@@ -118,6 +128,28 @@ func (r Record) Format(f fmt.State, _ rune) {
 // Closed reports whether an entry closed the swap. A later entry does not open it.
 func (r *Record) Closed() bool {
 	return slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Kind == EntryClosed })
+}
+
+// MaxAhead is how many copies of each kind a record takes, and MaxAheadBytes
+// the longest transaction a copy holds. A file has a ceiling, and past it no
+// write passes, a refund's entry included: copies at both limits leave the
+// file to the machines' entries.
+const (
+	MaxAhead      = 24
+	MaxAheadBytes = 16 << 10
+)
+
+// Ahead returns the copies of a kind, EntryClaimAhead or EntryRefundAhead,
+// that the record holds, in the order written. A wallet names a claim copy
+// to a helper by the SHA-256 of the bytes in Raw.
+func (r *Record) Ahead(kind string) []Entry {
+	var out []Entry
+	for _, e := range r.Entries {
+		if e.Kind == kind && (kind == EntryClaimAhead || kind == EntryRefundAhead) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // kinds holds, for each kind of entry, the lock it names (the party's own, the
@@ -134,6 +166,8 @@ var kinds = map[string]struct {
 	EntryClaim:       {"their", true, false},
 	EntrySecretSeen:  {"either", true, false},
 	EntryRaise:       {"their", true, true},
+	EntryClaimAhead:  {"their", true, true},
+	EntryRefundAhead: {"own", true, true},
 	EntryWithdrawn:   {"", false, false},
 	EntryClosed:      {"", false, false},
 }
@@ -181,6 +215,7 @@ func (r *Record) check() error {
 
 	var fundIntent, funded, withdrawn, secretSeen, closed bool
 	seen, claimed, raised, claimAt := map[string]bool{}, map[string]bool{}, map[string]bool{}, ""
+	copies := map[string]int{}
 	for i, e := range r.Entries {
 		k, known := kinds[e.Kind]
 		if !known {
@@ -191,7 +226,8 @@ func (r *Record) check() error {
 		if !named[k.lock] {
 			return bad("entry %d, %s, names the wrong lock", i, e.Kind)
 		}
-		spends := e.Kind == EntryRefund || e.Kind == EntryRaise // the kinds that name what they spend
+		// The kinds that name what they spend.
+		spends := e.Kind == EntryRefund || e.Kind == EntryRaise || e.Kind == EntryRefundAhead
 		if k.txid != (e.TxID != "") || k.raw != (e.Raw != "") || (k.txid && !isHex(e.TxID, 32)) ||
 			!isHex(e.Raw, 0) || !isHex(e.Block, 0) || (e.Kind == EntryClosed) != (e.Outcome != "") ||
 			spends != isHex(e.Spends, 32) || (!spends && e.Spends != "") {
@@ -206,8 +242,13 @@ func (r *Record) check() error {
 			fundIntent = true
 		case EntryFunded:
 			follows, funded = fundIntent && !funded && !closed, true
-		case EntryRefund:
+		case EntryRefund, EntryRefundAhead:
 			follows = funded
+		case EntryClaimAhead:
+			// Of an output the record noted, and a responder's alone: an initiator
+			// holds the secret, and a copy of its claim serves only someone it
+			// gave the secret to. It is no intent and no signed claim.
+			follows = r.Role == Responder && seen[at]
 		case EntryLockSeen:
 			// At the amount or more, in a block a reorganisation shows against.
 			follows = e.Value >= theirs.Amount && e.Height > 0 && isHex(e.Block, 32)
@@ -233,6 +274,17 @@ func (r *Record) check() error {
 		}
 		if !follows {
 			return bad("entry %d, %s, does not follow from the entries before it", i, e.Kind)
+		}
+		if e.Kind == EntryClaimAhead || e.Kind == EntryRefundAhead {
+			if e.Block != "" {
+				return bad("entry %d, %s, names a block, and a copy names none", i, e.Kind)
+			}
+			if len(e.Raw) > 2*MaxAheadBytes {
+				return bad("entry %d, %s, is longer than the %d bytes a copy takes", i, e.Kind, MaxAheadBytes)
+			}
+			if copies[e.Kind]++; copies[e.Kind] > MaxAhead {
+				return bad("entry %d, %s, is one more than the %d copies of a kind a record takes", i, e.Kind, MaxAhead)
+			}
 		}
 	}
 	if len(claimed) != len(r.Claims) {
