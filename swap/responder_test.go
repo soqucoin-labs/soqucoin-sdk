@@ -36,7 +36,10 @@ type keyed struct {
 	hash []byte
 }
 
-func (k keyed) KeyHash(context.Context) ([]byte, error) { return k.hash, k.fail["keyhash"] }
+func (k keyed) KeyHash(context.Context) ([]byte, error) {
+	k.calls["keyhash"]++
+	return k.hash, k.fail["keyhash"]
+}
 
 // newResponder returns a responder that gives half a coin of one chain for
 // 250 coins of another, both on regtest, with no swap yet.

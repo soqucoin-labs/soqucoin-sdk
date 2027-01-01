@@ -76,7 +76,9 @@ type scripted struct {
 	stuck bool
 	// effects is what sending a transaction's bytes does. calls counts by
 	// name: "secret" every call that was handed the secret, "signed:x" every
-	// transaction of a kind. events is what reached the node, in order.
+	// transaction of a kind, and "fund", "send", "raise", "refund" and "keyhash"
+	// every call of that method, refused or not. events is what reached the
+	// node, in order.
 	effects map[string]func()
 	calls   map[string]int
 	// reads counts the calls that read the node, by name.
@@ -271,7 +273,10 @@ func (l *scripted) evict(at Found) {
 	delete(l.spends, outpoint(at))
 }
 
-func (l *scripted) KeyHash(context.Context) ([]byte, error) { return fill(0x40, 32), l.fail["keyhash"] }
+func (l *scripted) KeyHash(context.Context) ([]byte, error) {
+	l.calls["keyhash"]++
+	return fill(0x40, 32), l.fail["keyhash"]
+}
 
 func (l *scripted) Find(_ context.Context, c Contract, _ int64) ([]Found, error) {
 	l.reads["find"]++
@@ -321,6 +326,7 @@ func (l *scripted) Audit(_ context.Context, c Contract, at Found, toLock int64) 
 // the node's tip is not the one handed over, as the legs of the SDK check
 // before they sign.
 func (l *scripted) Fund(_ context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error {
+	l.calls["fund"]++
 	l.pairs = append(l.pairs, pair)
 	if slices.ContainsFunc(l.pool, func(p pending) bool { return p.lock == c.Lock }) {
 		return fmt.Errorf("%w: %w", ErrUnsent, ErrFundingWaits)
@@ -347,6 +353,7 @@ func (l late) Find(ctx context.Context, c Contract, from int64) ([]Found, error)
 }
 
 func (l *scripted) Send(_ context.Context, raw string) error {
+	l.calls["send"]++
 	if err := l.refuse("send"); err != nil {
 		return err
 	}
@@ -390,6 +397,7 @@ func (l *scripted) ClaimPublic(_ context.Context, c Contract, at Found, secret [
 }
 
 func (l *scripted) Raise(_ context.Context, _ Contract, at Found, waiting string, note Note) error {
+	l.calls["raise"]++
 	l.raised = append(l.raised, waiting)
 	if !l.held[waiting] {
 		return errNotWaiting
@@ -422,6 +430,7 @@ func (l *scripted) Raise(_ context.Context, _ Contract, at Found, waiting string
 }
 
 func (l *scripted) Refund(_ context.Context, c Contract, at Found, last string, note Note) error {
+	l.calls["refund"]++
 	if last != "" && l.refunds[last] != outpoint(at) {
 		l.misused = append(l.misused, fmt.Sprintf("a refund of %.8s was handed to the refund of %.8s", l.refunds[last], outpoint(at)))
 	}
