@@ -51,8 +51,9 @@ func BuildClaimAhead(p Params, l Lock, k Key, payTo []byte, feePerKB int64) (*Tx
 // l. The copy itself is not changed.
 //
 // A secret that is not 32 bytes or does not hash to the contract's secret hash
-// is refused with ErrWrongSecret. Everything else is refused with
-// ErrClaimForm: a copy of another form or of another contract, one that spends
+// is refused with ErrWrongSecret, and a lock to a time with ErrNotHeight. Any
+// other fault of l is the error of the contract or of the outpoint. A fault of
+// the copy is ErrClaimForm: a copy of another form or of another contract, one that spends
 // another output, one that holds a secret already, one that has not exactly
 // one output of 1 base unit or more and no more than l's value, and one whose
 // signature is not the claim key's over the transaction and l's contract, in

@@ -306,7 +306,7 @@ func TestBuildClaimAheadRefusesBeforeTheSignerIsAsked(t *testing.T) {
 		"the payer's key":    {w.p, w.funded, w.payer.addr, w.payer.addr, testFeeRate, ErrWrongKey},
 		"another network":    {w.p, w.funded, w.elsewhere.addr, w.payee.addr, testFeeRate, ErrDestination},
 		"a rate of zero":     {w.p, w.funded, w.payee.addr, w.payee.addr, 0, tx.ErrInvalidAmount},
-		"a value of one fee": {w.p, poor, w.payee.addr, w.payee.addr, testFeeRate, tx.ErrInsufficientFunds},
+		"less than the fee":  {w.p, poor, w.payee.addr, w.payee.addr, testFeeRate, tx.ErrInsufficientFunds},
 		"no lock height":     {bad, w.funded, w.payee.addr, w.payee.addr, testFeeRate, nil},
 	} {
 		s := &counting{inner: w.m}

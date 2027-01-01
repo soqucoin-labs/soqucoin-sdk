@@ -52,8 +52,9 @@ func BuildClaimAhead(p Params, funded types.UTXO, payToAddress string, feeRate i
 // ErrPreimage. Refused with ErrSpendForm: a copy of another form or of another
 // contract, one that spends another output, one whose place for the secret is
 // not empty, and one that has not exactly one output of 1 shor or more and no
-// more than the funded value. A signature that does not cover these terms is
-// refused with tx.ErrSignature. The claim is then checked with VerifySpend.
+// more than the funded value. A key that is not the payee's is refused with
+// ErrWrongKey, and a signature that does not cover these terms with
+// tx.ErrSignature. The claim is then checked with VerifySpend.
 //
 // The destination and the fee are not judged: they are in the output, and the
 // signature fixes them.
