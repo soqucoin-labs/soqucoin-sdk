@@ -366,9 +366,11 @@ func prevID(in tx.TxInput) string {
 // from any node. Every other answer is given only by a synchronised node of
 // the leg's network: the block of a spend while the node still holds that
 // block at that height, a spend that shows no secret, and ErrNoSpend at the
-// tip the output was read at. A spend that shows the secret is read as a
-// claim: the branch it took is not told here. A spend the node prints with no
-// witness is an error, htlc.ErrNoWitness, and no refund: it may be a claim.
+// tip the output was read at. The branch is the one the witness names by its
+// key (htlc.RefundFromWitness), whether or not the spend shows the secret; a
+// witness that names neither key is an error, htlc.ErrNoBranch. A spend the
+// node prints with no witness is an error, htlc.ErrNoWitness, and no refund:
+// it may be a claim.
 func (l *soqucoin) Spend(ctx context.Context, c Contract, at Found) (Spent, error) {
 	terms, err := l.terms(c)
 	if err != nil {
@@ -379,9 +381,9 @@ func (l *soqucoin) Spend(ctx context.Context, c Contract, at Found) (Spent, erro
 		return Spent{}, err
 	}
 	if out != nil { // no block spends it
-		secret, txid, err := htlc.WaitingSecret(ctx, l.Node, terms.Params, at.TxID, at.Index)
+		s, err := htlc.FindWaiting(ctx, l.Node, terms.Params, at.TxID, at.Index)
 		if err == nil {
-			return Spent{TxID: txid, Secret: &secret}, nil
+			return Spent{TxID: s.TxID, Branch: branchOf(s.Refund), Secret: &s.Secret}, nil
 		}
 		if !errors.Is(err, htlc.ErrNoSecret) && !errors.Is(err, htlc.ErrNoSpend) {
 			return Spent{}, err
@@ -391,7 +393,7 @@ func (l *soqucoin) Spend(ctx context.Context, c Contract, at Found) (Spent, erro
 		case syncErr != nil:
 			return Spent{}, syncErr
 		case errors.Is(err, htlc.ErrNoSecret):
-			return Spent{TxID: txid}, nil
+			return Spent{TxID: s.TxID, Branch: branchOf(s.Refund)}, nil
 		case info.BestBlockHash != out.BestBlock:
 			return Spent{}, fmt.Errorf("%w: the output was read at another tip than the node's", htlc.ErrTipMoved)
 		}
@@ -402,7 +404,7 @@ func (l *soqucoin) Spend(ctx context.Context, c Contract, at Found) (Spent, erro
 	if !shown && !errors.Is(err, htlc.ErrNoSecret) {
 		return Spent{}, err
 	}
-	spent := Spent{TxID: s.TxID}
+	spent := Spent{TxID: s.TxID, Branch: branchOf(s.Refund)}
 	if shown {
 		spent.Secret = &s.Secret
 	}

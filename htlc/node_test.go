@@ -1077,7 +1077,7 @@ func TestFindSpendNamesTheBlockOfTheSpend(t *testing.T) {
 	b.node.blocks[7], b.node.blocks[6] = block(), block([3]any{refund.TxID(), b.funded, refund.Inputs[0].WitnessData})
 	hash6, _ := b.node.GetBlockHash(ctx, 6)
 	s, err = FindSpend(ctx, b.node, b.p, b.funded.TxID, b.funded.Vout, 5)
-	if want := (Spent{TxID: refund.TxID(), Height: 6, Block: hash6}); !errors.Is(err, ErrNoSecret) || s != want {
+	if want := (Spent{TxID: refund.TxID(), Height: 6, Block: hash6, Refund: true}); !errors.Is(err, ErrNoSecret) || s != want {
 		t.Fatalf("a refund in block 6: %+v, %v", s, err)
 	}
 	// A refund read in a block the node has replaced since names no spend.

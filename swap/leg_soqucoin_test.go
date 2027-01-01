@@ -512,7 +512,7 @@ func TestTheLegRefundsAndRefundsAgain(t *testing.T) {
 	}
 	w.node.stuck = true
 	first := w.refunded(lock)
-	if s, err := w.payee.Spend(bg, w.contract, lock); err != nil || s != (Spent{TxID: first}) {
+	if s, err := w.payee.Spend(bg, w.contract, lock); err != nil || s != (Spent{TxID: first, Branch: BranchRefund}) {
 		t.Fatalf("Spend of a refund that waits: %+v, %v", s, err)
 	}
 	// A raise is of a claim. The refund that waits is none, and nothing is signed.
@@ -533,7 +533,7 @@ func TestTheLegRefundsAndRefundsAgain(t *testing.T) {
 	}
 	w.node.stuck = false
 	w.node.mine(1)
-	if s, err := w.payee.Spend(bg, w.contract, lock); err != nil || s != (Spent{TxID: w.notes[2], Height: w.node.tip(), Block: w.node.blocks[w.node.tip()].hash}) {
+	if s, err := w.payee.Spend(bg, w.contract, lock); err != nil || s != (Spent{TxID: w.notes[2], Height: w.node.tip(), Block: w.node.blocks[w.node.tip()].hash, Branch: BranchRefund}) {
 		t.Fatalf("Spend of a refund in a block: %+v, %v", s, err)
 	}
 }

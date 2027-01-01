@@ -6955,8 +6955,8 @@
       "file": "htlc/refund_again.go",
       "package": "./htlc",
       "test": "TestAWaitingClaimWithTheContractInputSecond",
-      "find": "secret, err = SecretFromWitness(t.Inputs[index].WitnessData, p)",
-      "replace": "secret, err = SecretFromWitness(t.Inputs[0*index].WitnessData, p)",
+      "find": "if s.Secret, err = SecretFromWitness(t.Inputs[index].WitnessData, p); err != nil {",
+      "replace": "if s.Secret, err = SecretFromWitness(t.Inputs[0*index].WitnessData, p); err != nil {",
       "why": "The payee orders a claim's inputs. Read from input 0, a claim whose contract input is another one is reported as showing no secret."
     },
     {
@@ -7558,8 +7558,8 @@
       "file": "otherchain/find_spend.go",
       "package": "./otherchain",
       "test": "TestWaitingSpendReadsAMempoolEntryOnceAndAtMostFiveThousandACall",
-      "find": "\t\tif err != nil {\n\t\t\treturn Spent{}, err\n\t\t}\n\t\tspends, secret, err := spendOf(t, l)",
-      "replace": "\t\tif err != nil {\n\t\t\tunread = err\n\t\t\tcontinue\n\t\t}\n\t\tspends, secret, err := spendOf(t, l)",
+      "find": "\t\tif err != nil {\n\t\t\treturn Spent{}, err\n\t\t}\n\t\tspends, s, err := spendOf(t, l)",
+      "replace": "\t\tif err != nil {\n\t\t\tunread = err\n\t\t\tcontinue\n\t\t}\n\t\tspends, s, err := spendOf(t, l)",
       "why": "A node that is down fails every entry. Read on, one call is 5,000 failed requests, each as long as its timeout, and the failure is answered as entries left unread."
     },
     {
@@ -8116,8 +8116,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestRow08TheResponderIsAwayPastTheLockHeight",
-      "find": "claimedR := spentR && sR.Secret != nil",
-      "replace": "claimedR := spentR && sR.Secret != nil && false",
+      "find": "claimedR := spentR && sR.Branch == BranchClaim",
+      "replace": "claimedR := spentR && sR.Branch == BranchClaim && false",
       "why": "With its claim of lock R waiting the initiator would refund lock I at its height and hold both coins."
     },
     {
@@ -8125,8 +8125,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestASecretAChainShowsIsUsedAtOnce",
-      "find": "takenI := !unspentI && sI.Secret != nil",
-      "replace": "takenI := !unspentI && sI.Secret != nil && false",
+      "find": "takenI := !unspentI && sI.Branch == BranchClaim",
+      "replace": "takenI := !unspentI && sI.Branch == BranchClaim && false",
       "why": "Once anyone claims lock I the secret is public, and a claim of lock R that waits for a margin loses to the refund."
     },
     {
@@ -8305,8 +8305,8 @@
       "file": "swap/machine.go",
       "package": "./swap",
       "test": "TestASecretThatIsNotTheSwapsIsRefused",
-      "find": "if err == nil && s.Secret != nil && sha256.Sum256(s.Secret[:]) != k.Terms.Hash {",
-      "replace": "if err == nil && s.Secret != nil && sha256.Sum256(s.Secret[:]) != k.Terms.Hash && false {",
+      "find": "case s.Secret != nil && sha256.Sum256(s.Secret[:]) != k.Terms.Hash:",
+      "replace": "case s.Secret != nil && sha256.Sum256(s.Secret[:]) != k.Terms.Hash && false:",
       "why": "A leg that reports any secret on lock I would make the swap's own look public, and the claim of lock R would go with no margin."
     },
     {
@@ -8386,7 +8386,7 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestTwoOutputsOfLockIAreBothTakenBack",
-      "find": "for ; err == nil && len(own) > 1 && !unspentI && (sI.Secret == nil || closed != nil) && m.I.deep(tipI, sI.Height); own = own[1:] {",
+      "find": "for ; err == nil && len(own) > 1 && !unspentI && (sI.Branch == BranchRefund || closed != nil) && m.I.deep(tipI, sI.Height); own = own[1:] {",
       "replace": "for ; false; own = own[1:] {",
       "why": "With two outputs of lock I the swap closed once the first was back, and the second, which can be the party's own funding, was left on the chain."
     },
@@ -8404,7 +8404,7 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestASecretAChainShowedStaysPublic",
-      "find": "if seen := (Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: sR.TxID}); !public && (shownI.Secret != nil || claimedR) {",
+      "find": "if seen := (Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: sR.TxID}); !public && (shownI.Secret != nil || (spentR && sR.Secret != nil)) {",
       "replace": "if seen := (Entry{Kind: EntrySecretSeen, Lock: LockR, TxID: sR.TxID}); false {",
       "why": "A spend that showed the secret can leave the node. The responder has read it. Without the note the machine treats the secret as private again and stops claiming past the margin."
     },
@@ -8476,8 +8476,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestTheSecondOutputOfLockIIsTakenBackAfterACompletedSwap",
-      "find": "(sI.Secret == nil || closed != nil)",
-      "replace": "sI.Secret == nil",
+      "find": "(sI.Branch == BranchRefund || closed != nil)",
+      "replace": "sI.Branch == BranchRefund",
       "why": "After a completed swap the responder claims one of two outputs of lock I. The pass stayed on that output, and the other, which can be the party's own second funding, was never taken back."
     },
     {
@@ -8503,8 +8503,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
-      "find": "sI, unspentI, err = m.I.spend(ctx, ci, own[1])\n\t}\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)",
-      "replace": "sI, unspentI, err = m.I.spend(ctx, ci, own[1])\n\t}\n\tif err != nil {\n\t\treturn \"\", err",
+      "find": "\t\t\treturn \"\", err\n\t\t}\n\t}\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)",
+      "replace": "\t\t\treturn \"\", err\n\t\t}\n\t}\n\tif err != nil {\n\t\treturn \"\", err",
       "why": "With the secret public and the party's claim gone from its node, a pass that ends on chain I's silence sends nothing for lock R: its height passes, the responder takes it back and takes lock I with the secret."
     },
     {
@@ -8539,7 +8539,7 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
-      "find": "case !unspentR && sR.Secret != nil && m.R.deep(tipR, sR.Height):",
+      "find": "case !unspentR && sR.Branch == BranchClaim && m.R.deep(tipR, sR.Height):",
       "replace": "case false:",
       "why": "A lock I that left the chain for good would leave a swap whose claim of lock R is at its depth open for ever, and its offer held."
     },
@@ -8548,7 +8548,7 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicSecretClaimsLockRWhateverChainIAnswers",
-      "find": "case err != nil || (!unspentR && sR.Secret == nil && sR.Height > 0):",
+      "find": "case err != nil || (!unspentR && sR.Branch == BranchRefund && sR.Height > 0):",
       "replace": "case err != nil:",
       "why": "A claim of an output a block already spends cannot confirm: each pass would send bytes every node refuses."
     },
@@ -8557,8 +8557,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestAPublicClaimWaitsForNodeR",
-      "find": "case err != nil || (!unspentR && sR.Secret == nil && sR.Height > 0):",
-      "replace": "case !unspentR && sR.Secret == nil && sR.Height > 0:",
+      "find": "case err != nil || (!unspentR && sR.Branch == BranchRefund && sR.Height > 0):",
+      "replace": "case !unspentR && sR.Branch == BranchRefund && sR.Height > 0:",
       "why": "A pass that read no tip and no spend of lock R knows nothing of it: a claim signed on it carries a height of zero into the record, and is raised on every pass after."
     },
     {
@@ -8791,7 +8791,7 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestASignedClaimHoldsTheRefundAfterAClosingEntry",
-      "find": "!unspentR && sR.Secret == nil && m.R.deep(tipR, sR.Height), err",
+      "find": "!unspentR && sR.Branch == BranchRefund && m.R.deep(tipR, sR.Height), err",
       "replace": "!unspentR && m.R.deep(tipR, sR.Height), err",
       "why": "A spend of lock R that shows the secret is the party's claim. Read as another's spend, it lets a closed swap refund lock I beside a claim that landed."
     },
@@ -8800,8 +8800,8 @@
       "file": "swap/initiator.go",
       "package": "./swap",
       "test": "TestASignedClaimHoldsTheRefundAfterAClosingEntry",
-      "find": "sR.Secret == nil && m.R.deep(tipR, sR.Height), err",
-      "replace": "sR.Secret == nil && (sR.Height > 0 || m.R.deep(tipR, sR.Height)), err",
+      "find": "sR.Branch == BranchRefund && m.R.deep(tipR, sR.Height), err",
+      "replace": "sR.Branch == BranchRefund && (sR.Height > 0 || m.R.deep(tipR, sR.Height)), err",
       "why": "Another's spend of lock R below the depth can leave the chain, and the party's signed claim then confirms. Read as final, it lets a closed swap refund lock I while that claim can land."
     },
     {
@@ -9214,8 +9214,8 @@
       "file": "swap/responder.go",
       "package": "./swap",
       "test": "TestRow10And18AClaimAndARefundOfLockR",
-      "find": "case !unspentI && sI.Secret == nil && m.I.deep(tipI, sI.Height):",
-      "replace": "case !unspentI && sI.Secret == nil && sI.Height > 0:",
+      "find": "case !unspentI && sI.Branch == BranchRefund && m.I.deep(tipI, sI.Height):",
+      "replace": "case !unspentI && sI.Branch == BranchRefund && sI.Height > 0:",
       "why": "A refund of lock I one block deep can leave the chain again; closed lost, the claim is never sent again."
     },
     {
@@ -9223,8 +9223,8 @@
       "file": "swap/responder.go",
       "package": "./swap",
       "test": "TestRow07BothMachines",
-      "find": "case !unspentI && sI.Secret != nil && m.I.deep(tipI, sI.Height):",
-      "replace": "case !unspentI && sI.Secret != nil && sI.Height > 0:",
+      "find": "case !unspentI && sI.Branch == BranchClaim && m.I.deep(tipI, sI.Height):",
+      "replace": "case !unspentI && sI.Branch == BranchClaim && sI.Height > 0:",
       "why": "A claim one block deep can leave the chain again; closed complete, the machine reads no node."
     },
     {
@@ -10468,6 +10468,294 @@
       "find": "\tif s.Block == \"\" && !errors.Is(err, otherchain.ErrNoSpend) {\n",
       "replace": "\tif s.Block == \"\" {\n",
       "why": "Nothing of the mempool is read for an output that stands. An entry kept for each such lock would stay in a leg that runs many swaps."
+    },
+    {
+      "id": "swap-branch-initiator-lock-i-read-from-the-secret",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "takenI := !unspentI && sI.Branch == BranchClaim",
+      "replace": "takenI := !unspentI && sI.Secret != nil",
+      "why": "The party's own refund of lock I that carries the secret is a refund. Read by the secret it is the responder's claim, and the swap closes lost where the party has its coin back."
+    },
+    {
+      "id": "swap-branch-initiator-lock-r-read-from-the-secret",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "claimedR := spentR && sR.Branch == BranchClaim",
+      "replace": "claimedR := spentR && sR.Secret != nil",
+      "why": "The responder's refund of lock R that carries the secret is no claim of the party's. Read by the secret the swap closes complete and the refund of lock I waits the period."
+    },
+    {
+      "id": "swap-branch-initiator-a-secret-in-a-refund-not-held-as-shown",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "(shownI.Secret != nil || (spentR && sR.Secret != nil))",
+      "replace": "(shownI.Secret != nil || claimedR)",
+      "why": "A refund of lock R that carries the secret shows it to everyone. A record that does not hold it as shown keeps the margin of a first show on a secret that is public."
+    },
+    {
+      "id": "swap-branch-initiator-closed-swap-lock-r-read-from-the-secret",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "!unspentR && sR.Branch == BranchRefund && m.R.deep(tipR, sR.Height), err",
+      "replace": "!unspentR && sR.Secret == nil && m.R.deep(tipR, sR.Height), err",
+      "why": "After a closing entry a refund that took lock R at its depth frees the refund of lock I, whether or not it carries the secret. Read by the secret an output of lock I is never taken back."
+    },
+    {
+      "id": "swap-branch-initiator-without-chain-i-a-refund-read-from-the-secret",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "case err != nil || (!unspentR && sR.Branch == BranchRefund && sR.Height > 0):",
+      "replace": "case err != nil || (!unspentR && sR.Secret == nil && sR.Height > 0):",
+      "why": "On a pass that cannot read chain I, a refund in a block that carries the secret took lock R. Read by the secret the pass hands the secret to a claim of a spent output."
+    },
+    {
+      "id": "swap-branch-initiator-without-chain-i-a-waiting-refund-read-as-the-claim",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "case !unspentR && sR.Branch == BranchClaim:",
+      "replace": "case !unspentR && sR.Secret != nil:",
+      "why": "A waiting refund that carries the secret is not the party's claim. Read as one, the pass raises nothing and sends no claim while the secret is public."
+    },
+    {
+      "id": "swap-branch-responder-lock-i-refund-read-from-the-secret",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheResponderReadsTheBranchOfASpend",
+      "find": "case !unspentI && sI.Branch == BranchRefund && m.I.deep(tipI, sI.Height):",
+      "replace": "case !unspentI && sI.Secret == nil && m.I.deep(tipI, sI.Height):",
+      "why": "The initiator's refund of lock I that carries the secret is a refund: the swap is lost and lock R is taken back. Read by the secret the swap never closes lost."
+    },
+    {
+      "id": "swap-branch-responder-lock-i-waiting-refund-read-as-the-claim",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheResponderReadsTheBranchOfASpend",
+      "find": "case !unspentI && sI.Branch == BranchClaim:",
+      "replace": "case !unspentI && sI.Secret != nil:",
+      "why": "A waiting refund of lock I that carries the secret is not the party's claim. Read as one, the party sends no claim of its own."
+    },
+    {
+      "id": "swap-branch-responder-lock-r-read-from-the-secret",
+      "file": "swap/responder.go",
+      "package": "./swap",
+      "test": "TestTheResponderReadsTheBranchOfASpend",
+      "find": "open := unspentR || (sR.Branch == BranchRefund && sR.Height == 0)",
+      "replace": "open := unspentR || (sR.Secret == nil && sR.Height == 0)",
+      "why": "The party's own refund of lock R that waits is its refund when it carries the secret too. Read by the secret it is the initiator's claim, and the refund is never sent again."
+    },
+    {
+      "id": "swap-branch-a-claim-with-no-secret-taken",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestASpendALegCannotMeanIsRefused",
+      "find": "case s.Branch != BranchRefund && (s.Branch != BranchClaim || s.Secret == nil):",
+      "replace": "case s.Branch != BranchRefund && s.Branch != BranchClaim:",
+      "why": "No chain holds a claim that shows no secret. A machine that took one from a leg would close on a spend it cannot have read."
+    },
+    {
+      "id": "swap-branch-a-spend-with-no-branch-taken",
+      "file": "swap/machine.go",
+      "package": "./swap",
+      "test": "TestASpendALegCannotMeanIsRefused",
+      "find": "case s.Branch != BranchRefund && (s.Branch != BranchClaim || s.Secret == nil):",
+      "replace": "case s.Branch == BranchClaim && s.Secret == nil:",
+      "why": "A leg that names no branch has not read the spend. Every reader of the branch would take such a spend for neither a claim nor a refund."
+    },
+    {
+      "id": "swap-branch-soqucoin-leg-a-waiting-spend-with-the-secret-is-a-claim",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheSoqucoinLegNamesTheBranchOfASpend",
+      "find": "return Spent{TxID: s.TxID, Branch: branchOf(s.Refund), Secret: &s.Secret}, nil",
+      "replace": "return Spent{TxID: s.TxID, Branch: BranchClaim, Secret: &s.Secret}, nil",
+      "why": "The reading before the change: a waiting spend that shows the secret is a claim. A refund whose trailer is the secret shows it."
+    },
+    {
+      "id": "swap-branch-soqucoin-leg-a-mined-spend-with-the-secret-is-a-claim",
+      "file": "swap/leg_soqucoin.go",
+      "package": "./swap",
+      "test": "TestTheSoqucoinLegNamesTheBranchOfASpend",
+      "find": "spent := Spent{TxID: s.TxID, Branch: branchOf(s.Refund)}",
+      "replace": "spent := Spent{TxID: s.TxID, Branch: branchOf(!shown)}",
+      "why": "The reading before the change, for a spend in a block: the branch from whether the secret shows."
+    },
+    {
+      "id": "swap-branch-otherchain-leg-a-spend-with-the-secret-is-a-claim",
+      "file": "swap/leg_otherchain.go",
+      "package": "./swap",
+      "test": "TestTheOtherchainLegNamesTheBranchOfASpend",
+      "find": "spent := Spent{TxID: s.TxID, Branch: branchOf(s.Refund), Secret: &s.Secret}",
+      "replace": "spent := Spent{TxID: s.TxID, Branch: BranchClaim, Secret: &s.Secret}",
+      "why": "The reading before the change: a spend that shows the secret is a claim. A refund with the secret pushed under its signature shows it."
+    },
+    {
+      "id": "htlc-branch-a-preimage-read-as-a-key",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestTheBranchIsReadFromTheKeyAndNotFromTheSecret",
+      "find": "return len(key) == types.PublicKeySize && sha256.Sum256(key) == hash",
+      "replace": "return sha256.Sum256(key) == hash",
+      "why": "A payer can set its key hash to the hash of the secret. Without the length a claim's preimage reads as the payer's key and every claim of that contract as a refund."
+    },
+    {
+      "id": "htlc-branch-the-key-item-with-its-zero-byte-not-read",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestTheBranchIsReadFromTheKeyAndNotFromTheSecret",
+      "find": "if len(key) == types.PublicKeySize+1 && key[0] == 0x00 {",
+      "replace": "if false {",
+      "why": "The node takes the key item as 0x00 and the key and hashes it without the byte. Anyone who relays a spend can put that form in place, and a read that refused it would fail on every pass."
+    },
+    {
+      "id": "htlc-branch-any-byte-before-the-key-taken",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestTheBranchIsReadFromTheKeyAndNotFromTheSecret",
+      "find": "if len(key) == types.PublicKeySize+1 && key[0] == 0x00 {",
+      "replace": "if len(key) == types.PublicKeySize+1 {",
+      "why": "The node strips a leading 0x00 alone. A key behind another byte names nothing the script accepts."
+    },
+    {
+      "id": "htlc-branch-a-claim-named-without-its-secret",
+      "file": "htlc/funding.go",
+      "package": "./htlc",
+      "test": "TestTheBranchIsReadFromTheKeyAndNotFromTheSecret",
+      "find": "case names(under-1, p.PayeeKeyHash) && len(items[under]) == sha256.Size && sha256.Sum256(items[under]) == p.Hash:",
+      "replace": "case names(under-1, p.PayeeKeyHash):",
+      "why": "A claim is the payee's key under the secret. The key under another item is no spend a node holds, and is not named a claim."
+    },
+    {
+      "id": "htlc-branch-find-spend-names-a-spend-it-could-not-read",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSpendAndFindWaitingNameTheBranch",
+      "find": "\tif branch != nil {\n\t\treturn Spent{}, fmt.Errorf(\"%w: %s in block %d\", branch, spender, s.Height)",
+      "replace": "\tif false {\n\t\treturn Spent{}, fmt.Errorf(\"%w: %s in block %d\", branch, spender, s.Height)",
+      "why": "A spend whose witness names neither key is an error. Returned as a spend it would read as a claim, the zero value of Refund."
+    },
+    {
+      "id": "htlc-branch-find-waiting-names-a-spend-it-could-not-read",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestFindSpendAndFindWaitingNameTheBranch",
+      "find": "if branch != nil && (err == nil || errors.Is(err, ErrNoSecret)) {",
+      "replace": "if false {",
+      "why": "As FindSpend, for the spend that waits."
+    },
+    {
+      "id": "htlc-branch-find-spend-drops-the-branch",
+      "file": "htlc/node.go",
+      "package": "./htlc",
+      "test": "TestFindSpendAndFindWaitingNameTheBranch",
+      "find": "where.Refund, *branch = RefundFromWitness(items, p)",
+      "replace": "_, *branch = RefundFromWitness(items, p)",
+      "why": "FindSpend returns the branch it read. Without it every spend in a block is a claim to the leg."
+    },
+    {
+      "id": "otherchain-branch-a-secret-read-as-a-key",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestTheBranchIsReadFromTheKeyAndNotFromTheSecret",
+      "find": "return at >= 0 && (len(items[at]) == 33 || len(items[at]) == 65) && hash160(items[at]) == hash",
+      "replace": "return at >= 0 && hash160(items[at]) == hash",
+      "why": "A funder that knows the secret can set its refund key hash to the HASH160 of the secret. Without the length every claim of that lock reads as a refund."
+    },
+    {
+      "id": "otherchain-branch-a-claim-named-without-its-secret",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestTheBranchIsReadFromTheKeyAndNotFromTheSecret",
+      "find": "case names(under-1, c.ClaimKeyHash) && len(items[under]) == secretSize && sha256.Sum256(items[under]) == c.SecretHash:",
+      "replace": "case names(under-1, c.ClaimKeyHash):",
+      "why": "A claim is the claim key under the secret. The key under another push is no spend a node holds, and is not named a claim."
+    },
+    {
+      "id": "otherchain-branch-a-spend-it-could-not-read-is-named",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "if s.Refund, branch = RefundFromScriptSig(script, l.Contract); branch != nil {",
+      "replace": "if s.Refund, branch = RefundFromScriptSig(script, l.Contract); false {",
+      "why": "A spend whose scriptSig names neither key is an error. Returned as a spend it would read as a claim, the zero value of Refund."
+    },
+    {
+      "id": "otherchain-branch-the-refund-key-not-read",
+      "file": "otherchain/secret.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "case names(under, c.RefundKeyHash):",
+      "replace": "case false:",
+      "why": "A refund is named by the refund key under the selector, with or without the secret among its pushes."
+    },
+    {
+      "id": "swap-branch-initiator-a-secret-of-an-output-left-behind-dropped",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "if passed.Secret != nil && closed == nil && !r.public() {",
+      "replace": "if false {",
+      "why": "A refund that took an output of lock I at its depth can carry the secret. The pass goes on to the next output, and the secret that refund showed is public all the same."
+    },
+    {
+      "id": "htlc-branch-refund-again-reads-a-waiting-refund-as-a-claim",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestRefundAgainReplacesAWaitingRefundThatCarriesTheSecret",
+      "find": "if refund, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || !refund {",
+      "replace": "if _, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || true {",
+      "why": "A refund of the payer's that waits with the secret as its trailer is no claim. Read as one, the payer's next refund is never sent while it waits."
+    },
+    {
+      "id": "htlc-branch-refund-again-replaces-a-waiting-claim",
+      "file": "htlc/refund_again.go",
+      "package": "./htlc",
+      "test": "TestRefundAgainReturnsTheSecretOfAWaitingClaim",
+      "find": "if refund, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || !refund {",
+      "replace": "if refund, err := RefundFromWitness(t.Inputs[index].WitnessData, p); err != nil || refund {",
+      "why": "A claim that waits is answered with its secret and nothing is sent."
+    },
+    {
+      "id": "otherchain-branch-the-id-of-an-unreadable-spend-dropped",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "return true, Spent{TxID: t.TxID}, fmt.Errorf(\"otherchain: the scriptSig of %s: %w\", t.TxID, err)",
+      "replace": "return true, Spent{}, fmt.Errorf(\"otherchain: the scriptSig of %s: %w\", t.TxID, err)",
+      "why": "Both readers give the error of a spend only when the spend has an identifier. Without it a scriptSig in no hexadecimal form is answered as an output that nothing spends."
+    },
+    {
+      "id": "otherchain-branch-a-spend-returned-beside-no-branch",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "\tif errors.Is(shows, ErrNoBranch) {\n\t\treturn Spent{}\n",
+      "replace": "\tif false {\n\t\treturn Spent{}\n",
+      "why": "ErrNoBranch names no spend. A spend returned beside it carries a secret beside an error and the zero value of Refund, which is a claim."
+    },
+    {
+      "id": "swap-branch-initiator-a-secret-left-behind-noted-after-the-failed-read",
+      "file": "swap/initiator.go",
+      "package": "./swap",
+      "test": "TestTheInitiatorReadsTheBranchOfASpend",
+      "find": "\t// The secret such a spend showed is public: the record holds it before the\n\t// pass reads or answers anything more.\n\tif passed.Secret != nil && closed == nil && !r.public() {\n\t\tif err := m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: passed.TxID}); err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t}\n\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)\n\t}\n",
+      "replace": "\tif err != nil {\n\t\treturn m.press(ctx, r, closed, err)\n\t}\n\t// The secret such a spend showed is public: the record holds it before the\n\t// pass reads or answers anything more.\n\tif passed.Secret != nil && closed == nil && !r.public() {\n\t\tif err := m.add(r, \"\", Entry{Kind: EntrySecretSeen, Lock: LockI, TxID: passed.TxID}); err != nil {\n\t\t\treturn \"\", err\n\t\t}\n\t}\n",
+      "why": "The read of the next output can fail. The secret a refund of the output before it showed is public whatever that read answers, and the pass that cannot see lock I presses the claim of lock R only for a record that holds the secret as shown."
+    },
+    {
+      "id": "otherchain-branch-a-secret-beside-a-scriptsig-that-ends-inside-a-push",
+      "file": "otherchain/find_spend.go",
+      "package": "./otherchain",
+      "test": "TestTheSpendReadersNameTheBranch",
+      "find": "s.Secret, err = [32]byte{}, branch // no secret beside an error",
+      "replace": "err = branch",
+      "why": "A secret is set only when the reader returned no error. A scriptSig that shows the secret and ends inside a later push is an error."
     }
   ]
 }

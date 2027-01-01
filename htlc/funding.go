@@ -17,6 +17,11 @@ import (
 // contract's hash, as the witness of a refund does not.
 var ErrNoSecret = errors.New("htlc: the witness shows no secret of this contract")
 
+// ErrNoBranch marks a witness that names neither key of the contract at the
+// place where its script reads one. No spend of the contract that a node
+// holds is such a witness.
+var ErrNoBranch = errors.New("htlc: the witness names neither key of this contract where the script reads one")
+
 // MinDepth returns the least number of confirmations a swap of the given
 // amount waits for on Soqucoin, by the party's own two value lines in shors:
 // 30 for an amount at or below line30, 120 at or below line120, and 288, the
@@ -110,4 +115,37 @@ func SecretFromWitness(items [][]byte, p Params) ([32]byte, error) {
 		}
 	}
 	return [32]byte{}, ErrNoSecret
+}
+
+// RefundFromWitness reports which branch of the contract the witness of a
+// spend took: true for the refund, false for the claim. The branch is read
+// from the key, at the place where the script reads one: the witness ends in
+// the selector, the witnessScript and the trailer, the key of a refund stands
+// under the selector, and the key of a claim under the preimage, which stands
+// there in a claim and nowhere else decides. A key is the raw public key, or
+// 0x00 and the key, which the node hashes without the byte, and its SHA-256
+// is p.PayerKeyHash for a refund and p.PayeeKeyHash for a claim. An item of
+// another length is no key, so a preimage is never read as one. Neither the
+// number of items nor the selector is read, and a secret elsewhere says
+// nothing: no signature covers the trailer, and a refund whose trailer is the
+// secret is a refund. A witness that names neither key gives ErrNoBranch.
+func RefundFromWitness(items [][]byte, p Params) (bool, error) {
+	names := func(at int, hash [32]byte) bool {
+		if at < 0 {
+			return false
+		}
+		key := items[at]
+		if len(key) == types.PublicKeySize+1 && key[0] == 0x00 {
+			key = key[1:]
+		}
+		return len(key) == types.PublicKeySize && sha256.Sum256(key) == hash
+	}
+	under := len(items) - 4 // the item under the selector
+	switch {
+	case names(under, p.PayerKeyHash):
+		return true, nil
+	case names(under-1, p.PayeeKeyHash) && len(items[under]) == sha256.Size && sha256.Sum256(items[under]) == p.Hash:
+		return false, nil
+	}
+	return false, ErrNoBranch
 }

@@ -840,12 +840,12 @@ func TestTheOtherchainLegReadsTheSpendOfAnOutput(t *testing.T) {
 
 		w, lock = fresh()
 		refund := w.refunded(lock)
-		if s, err := w.leg.Spend(bg, w.claimer, lock); err != nil || s != (Spent{TxID: refund}) {
+		if s, err := w.leg.Spend(bg, w.claimer, lock); err != nil || s != (Spent{TxID: refund, Branch: BranchRefund}) {
 			t.Errorf("%s: a refund that waits: %+v, %v", chain, s, err)
 		}
 		w.node.mine(1)
 		at := w.node.tip()
-		if s, err := w.leg.Spend(bg, w.claimer, lock); err != nil || s != (Spent{TxID: refund, Height: at, Block: w.node.blocks[at].hash}) {
+		if s, err := w.leg.Spend(bg, w.claimer, lock); err != nil || s != (Spent{TxID: refund, Height: at, Block: w.node.blocks[at].hash, Branch: BranchRefund}) {
 			t.Errorf("%s: a refund in block %d: %+v, %v", chain, at, s, err)
 		}
 	}

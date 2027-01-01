@@ -75,13 +75,28 @@ type Found struct {
 	Raw    string
 }
 
+// Branch names the branch of a lock's script that a spend took. The zero value
+// names none.
+type Branch int
+
+const (
+	// BranchClaim is the branch of the claimer's key, which opens with the secret.
+	BranchClaim Branch = iota + 1
+	// BranchRefund is the branch of the funder's key, from the lock height on.
+	BranchRefund
+)
+
 // Spent is the spend of a lock's output. Height and Block name its block, and
-// are zero and empty for a spend that waits in a mempool. Secret is the secret
-// the spend shows, and nil for one that shows none, which is a refund.
+// are zero and empty for a spend that waits in a mempool. Branch is the branch
+// it took, by the key it names where the script reads one. Secret is the
+// secret the spend shows, and nil for one that shows none. A claim shows it. A
+// refund can carry it too, where no signature covers it, so the secret says
+// that it is public and never which branch a spend took.
 type Spent struct {
 	TxID   string
 	Height int64
 	Block  string
+	Branch Branch
 	Secret *[32]byte
 }
 
@@ -146,7 +161,8 @@ type Leg interface {
 	// that waits. A spend that shows the secret is taken by the hash alone and
 	// returned from any node; its Height and Block are set only when a
 	// synchronised node holds that block at that height. A spend that shows none
-	// is answered only by such a node. An unspent output is ErrNoSpend.
+	// is answered only by such a node. An unspent output is ErrNoSpend. Every
+	// spend names its branch, and one whose branch the leg cannot read is an error.
 	Spend(ctx context.Context, c Contract, at Found) (Spent, error)
 }
 
@@ -165,13 +181,19 @@ func (c Chain) deep(tip Tip, height int64) bool {
 
 // spend reads the spend of a lock's output; unspent is the leg's ErrNoSpend. A
 // machine acts on a secret a spend shows, so one that is not the secret of the
-// terms' hash is refused here, whatever the leg checked.
+// terms' hash is refused here, whatever the leg checked. It acts on the branch
+// too: a spend that names neither branch is refused, and so is a claim that
+// shows no secret, which no chain holds.
 func (c Chain) spend(ctx context.Context, k Contract, at Found) (s Spent, unspent bool, err error) {
 	if s, err = c.Spend(ctx, k, at); errors.Is(err, ErrNoSpend) {
 		return Spent{}, true, nil
 	}
-	if err == nil && s.Secret != nil && sha256.Sum256(s.Secret[:]) != k.Terms.Hash {
+	switch {
+	case err != nil:
+	case s.Secret != nil && sha256.Sum256(s.Secret[:]) != k.Terms.Hash:
 		err = fmt.Errorf("%w: a spend of lock %d shows a secret that is not the swap's", ErrLeg, k.Lock)
+	case s.Branch != BranchRefund && (s.Branch != BranchClaim || s.Secret == nil):
+		err = fmt.Errorf("%w: a spend of lock %d names no branch, or is a claim that shows no secret", ErrLeg, k.Lock)
 	}
 	return s, false, err
 }

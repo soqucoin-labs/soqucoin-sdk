@@ -419,7 +419,7 @@ func (l *scripted) Refund(_ context.Context, c Contract, at Found, last string, 
 	if last != "" && l.refunds[last] != outpoint(at) {
 		l.misused = append(l.misused, fmt.Sprintf("a refund of %.8s was handed to the refund of %.8s", l.refunds[last], outpoint(at)))
 	}
-	if s, spent := l.spends[outpoint(at)]; (spent && (s.Height > 0 || s.Secret != nil)) || l.missing(c, at) {
+	if s, spent := l.spends[outpoint(at)]; (spent && (s.Height > 0 || named(s).Branch == BranchClaim)) || l.missing(c, at) {
 		return errNotFunded
 	}
 	if l.tip < lockOf(c).LockHeight {
@@ -445,7 +445,19 @@ func (l *scripted) Spend(_ context.Context, c Contract, at Found) (Spent, error)
 	if !spent {
 		return Spent{}, ErrNoSpend
 	}
-	return s, nil
+	return named(s), nil
+}
+
+// named is a spend as a leg answers it: with its branch. A spend a test set
+// with no branch is a claim when it shows the secret and a refund when it
+// shows none; a test of a spend whose branch and secret disagree names both.
+func named(s Spent) Spent {
+	if s.Branch == 0 && s.Secret != nil {
+		s.Branch = BranchClaim
+	} else if s.Branch == 0 {
+		s.Branch = BranchRefund
+	}
+	return s
 }
 
 // bench is an initiator with its two scripted chains, its store on disk and
