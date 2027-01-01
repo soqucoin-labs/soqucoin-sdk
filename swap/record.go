@@ -276,6 +276,9 @@ func (r *Record) check() error {
 			return bad("entry %d, %s, does not follow from the entries before it", i, e.Kind)
 		}
 		if e.Kind == EntryClaimAhead || e.Kind == EntryRefundAhead {
+			if e.Block != "" {
+				return bad("entry %d, %s, names a block, and a copy names none", i, e.Kind)
+			}
 			if len(e.Raw) > 2*MaxAheadBytes {
 				return bad("entry %d, %s, is longer than the %d bytes a copy takes", i, e.Kind, MaxAheadBytes)
 			}

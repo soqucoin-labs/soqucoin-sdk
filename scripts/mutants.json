@@ -11251,6 +11251,15 @@
       "find": "\t\t\tif len(e.Raw) > 2*MaxAheadBytes {",
       "replace": "\t\t\tif len(e.Raw) > 4*MaxAheadBytes {",
       "why": "A file has a ceiling, and past it no write passes, a refund's entry included. A record only grows, so one long copy would stay in it for good."
+    },
+    {
+      "id": "swap-record-takes-a-copy-that-names-a-block",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestCopiesAtTheirLimitsLeaveTheFileToTheMachines",
+      "find": "\t\t\tif e.Block != \"\" {",
+      "replace": "\t\t\tif false {",
+      "why": "An entry's block is hex of any length. A copy is written by a wallet and needs none, and a long one would stay in a record that only grows."
     }
   ]
 }

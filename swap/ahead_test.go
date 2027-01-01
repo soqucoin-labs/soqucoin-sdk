@@ -282,8 +282,11 @@ func TestCopiesAtTheirLimitsLeaveTheFileToTheMachines(t *testing.T) {
 	}
 	create(t, s, r)
 	info, err := os.Stat(s.path(r.ID))
-	if err != nil || info.Size() >= maxRecordBytes/8 {
-		t.Fatalf("the file of a record with every copy at its limit is %d bytes of %d: %v", info.Size(), maxRecordBytes, err)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if info.Size() >= maxRecordBytes/8 {
+		t.Fatalf("the file of a record with every copy at its limit is %d bytes of %d", info.Size(), maxRecordBytes)
 	}
 	keep(t, s, r.ID, Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Spends: txLockR, Index: 1, Raw: rawPublic})
 	for name, at := range map[string]int{"a claim": 1, "a refund": 5} {
@@ -291,6 +294,12 @@ func TestCopiesAtTheirLimitsLeaveTheFileToTheMachines(t *testing.T) {
 		over.Entries[at].Raw = long(0x41, 1)
 		if err := newStore(t).Create(over); !errors.Is(err, ErrRecord) {
 			t.Fatalf("%s signed ahead of %d bytes: %v, want ErrRecord", name, MaxAheadBytes+1, err)
+		}
+		// A copy names no block: that field has no length of its own.
+		named := copied(t)
+		named.Entries[at].Block = block
+		if err := newStore(t).Create(named); !errors.Is(err, ErrRecord) {
+			t.Fatalf("%s signed ahead that names a block: %v, want ErrRecord", name, err)
 		}
 	}
 }
