@@ -9745,7 +9745,7 @@
       "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestALegKeepsTheEntriesItReadWhileTheMempoolListsThem",
-      "find": "listed, unread := make(map[[32]byte]struct{}, len(kept.ids)), []string(nil)",
+      "find": "listed, unread := make(map[[32]byte]struct{}, min(len(kept.ids), len(ids))), []string(nil)",
       "replace": "listed, unread := kept.ids, []string(nil)\n\tif listed == nil {\n\t\tlisted = map[[32]byte]struct{}{}\n\t}",
       "why": "What is kept for a script is bounded by the mempool as it is now. Kept after they left, the identifiers of every entry ever read would stay in the leg."
     },
@@ -9766,6 +9766,15 @@
       "find": "delete(m.read, want) //",
       "replace": "_ = want //",
       "why": "A call takes what is kept for its script out of the leg while it runs. Two calls at one time that held one set would each write it while the other reads it."
+    },
+    {
+      "id": "swap-leg-mempool-a-call-keeps-what-one-beside-it-read",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestCallsOnOneScriptAtOneTimeShareNothing",
+      "find": "maps.Copy(kept.ids, beside.ids)",
+      "replace": "maps.Copy(kept.ids, map[[32]byte]struct{}{})",
+      "why": "A call that ends after one that ran beside it would write its own set over what the other read. Calls that overlap again and again would then never finish a large mempool."
     },
     {
       "id": "swap-leg-mempool-a-call-that-fails-keeps-what-it-read",

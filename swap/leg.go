@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -111,7 +112,7 @@ func (m *mempool) pooled(ctx context.Context, n otherchain.Node, script []byte) 
 		}
 	}
 	kept := m.read[want]
-	delete(m.read, want) // a second call on the script while this one runs shares nothing with it
+	delete(m.read, want) // a second call on the script while this one runs reads for itself
 	m.mu.Unlock()
 	if kept == nil {
 		kept = &cleared{}
@@ -121,6 +122,14 @@ func (m *mempool) pooled(ctx context.Context, n otherchain.Node, script []byte) 
 		m.mu.Lock()
 		if m.read == nil {
 			m.read = map[string]*cleared{}
+		}
+		// A call that ran beside this one read entries too, and what it found
+		// holds as well as what this one did.
+		if beside := m.read[want]; beside != nil {
+			if kept.ids == nil {
+				kept.ids = map[[32]byte]struct{}{}
+			}
+			maps.Copy(kept.ids, beside.ids)
 		}
 		m.read[want] = kept
 		m.mu.Unlock()
@@ -134,7 +143,7 @@ func (m *mempool) pooled(ctx context.Context, n otherchain.Node, script []byte) 
 		return fmt.Errorf("the node's mempool: %w", err)
 	}
 	// The entries kept that the mempool lists no more are kept no longer.
-	listed, unread := make(map[[32]byte]struct{}, len(kept.ids)), []string(nil)
+	listed, unread := make(map[[32]byte]struct{}, min(len(kept.ids), len(ids))), []string(nil)
 	for _, id := range ids {
 		key, err := identifier(id)
 		if err != nil {

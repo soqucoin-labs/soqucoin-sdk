@@ -382,11 +382,13 @@ func TestACallThatEndsInAnErrorKeepsWhatItRead(t *testing.T) {
 
 // listed is a node whose mempool lists identifiers and serves two bytes for
 // each. It counts the entries it was asked for. With hold set it says in
-// held that a call waits for the list, and gives the list once hold closes.
+// held that a call waits for the list, and gives the list, or fail, once
+// hold closes.
 type listed struct {
 	ids        []string
 	reads      atomic.Int64
 	hold, held chan struct{}
+	fail       error
 }
 
 func (l *listed) Call(_ context.Context, method string, _ ...interface{}) (json.RawMessage, error) {
@@ -398,30 +400,55 @@ func (l *listed) Call(_ context.Context, method string, _ ...interface{}) (json.
 		close(l.held)
 		<-l.hold
 	}
+	if l.fail != nil {
+		return nil, l.fail
+	}
 	return json.Marshal(l.ids)
 }
 
-// Calls on one script at one time share no entries: a call takes what is
-// kept out of the leg while it runs, so a call that starts beside it finds
-// nothing kept and reads every entry.
+// Calls on one script at one time share no entries while they run: a call
+// takes what is kept out of the leg, so a call that starts beside it finds
+// nothing kept and reads every entry. When a call ends, what a call beside
+// it read meanwhile is kept with its own, whatever its own list held and
+// however it ended.
 func TestCallsOnOneScriptAtOneTimeShareNothing(t *testing.T) {
 	var ids []string
 	for i := range 300 {
 		ids = append(ids, fmt.Sprintf("%064x", i))
 	}
+	for _, fail := range []error{nil, errScripted} {
+		var m mempool
+		script, plain := []byte{0x51, 0x52}, &listed{ids: ids}
+		if err := m.pooled(bg, plain, script); err != nil || plain.reads.Load() != 300 {
+			t.Fatalf("the first call: %v after %d reads", err, plain.reads.Load())
+		}
+		// A node that lists fewer entries, as an older list would.
+		slow, done := &listed{ids: ids[:100], hold: make(chan struct{}), held: make(chan struct{}), fail: fail}, make(chan error)
+		go func() { done <- m.pooled(bg, slow, script) }()
+		<-slow.held // it holds what the first call kept, and waits for its list
+		if err := m.pooled(bg, plain, script); err != nil || plain.reads.Load() != 600 {
+			t.Fatalf("a call beside one that runs: %v after %d reads; want every entry read, since it shares nothing", err, plain.reads.Load()-300)
+		}
+		close(slow.hold)
+		if err := <-done; !errors.Is(err, fail) || (fail == nil && err != nil) || slow.reads.Load() != 0 {
+			t.Fatalf("the call that ran meanwhile: %v after %d reads", err, slow.reads.Load())
+		}
+		if err := m.pooled(bg, plain, script); err != nil || plain.reads.Load() != 600 || len(m.read) != 1 || len(m.read["5152"].ids) != len(ids) {
+			t.Fatalf("the call after both: %v after %d reads, %d scripts kept; want nothing read again", err, plain.reads.Load()-600, len(m.read))
+		}
+	}
+	// A call with nothing kept that fails at its list keeps what the call
+	// beside it read.
 	var m mempool
 	script, plain := []byte{0x51, 0x52}, &listed{ids: ids}
-	if err := m.pooled(bg, plain, script); err != nil || plain.reads.Load() != 300 {
-		t.Fatalf("the first call: %v after %d reads", err, plain.reads.Load())
-	}
-	slow, done := &listed{ids: ids, hold: make(chan struct{}), held: make(chan struct{})}, make(chan error)
+	slow, done := &listed{hold: make(chan struct{}), held: make(chan struct{}), fail: errScripted}, make(chan error)
 	go func() { done <- m.pooled(bg, slow, script) }()
-	<-slow.held // it holds what the first call kept, and waits for its list
-	if err := m.pooled(bg, plain, script); err != nil || plain.reads.Load() != 600 {
-		t.Fatalf("a call beside one that runs: %v after %d reads; want every entry read, since it shares nothing", err, plain.reads.Load()-300)
+	<-slow.held
+	if err := m.pooled(bg, plain, script); err != nil {
+		t.Fatal(err)
 	}
 	close(slow.hold)
-	if err := <-done; err != nil || slow.reads.Load() != 0 || len(m.read) != 1 || len(m.read["5152"].ids) != len(ids) {
-		t.Fatalf("the call that ran meanwhile: %v after %d reads; %d scripts kept", err, slow.reads.Load(), len(m.read))
+	if err := <-done; !errors.Is(err, errScripted) || len(m.read["5152"].ids) != len(ids) {
+		t.Fatalf("a first call that failed at its list beside one that read %d entries: %v, %d kept", len(ids), err, len(m.read["5152"].ids))
 	}
 }
