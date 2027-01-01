@@ -95,10 +95,11 @@ type sealed struct {
 }
 
 // Store keeps a party's swaps, one file a swap, in one directory. The secret, the
-// key and every signed claim are sealed under a key Argon2id stretches from the
-// passphrase; the rest is readable and bound to the seal. A file is replaced whole
-// and synced. One program uses a directory, through one Store: Put refuses the
-// later of two writers of one Store, and holds no two programs apart.
+// key and every finished claim are sealed under a key Argon2id stretches from the
+// passphrase; the rest, a copy signed ahead included, is readable and bound to
+// the seal. A file is replaced whole and synced. One program uses a directory,
+// through one Store: Put refuses the later of two writers of one Store, and
+// holds no two programs apart.
 type Store struct {
 	dir string
 	mu  sync.Mutex

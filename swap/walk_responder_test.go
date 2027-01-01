@@ -43,7 +43,9 @@ import (
 //	6. one transaction signed a pass at most, and no panic;
 //	7. past its height an unspent lock R is taken back on the first pass of a
 //	   record that holds no secret, and a lock I that passes every check is
-//	   funded against on the first pass.
+//	   funded against on the first pass;
+//	8. a record with copies signed ahead gives, pass by pass, the state, the
+//	   error, the calls, the sends and the entries of the record without them.
 
 // rread is what the two nodes answer. A is the output of lock I the record
 // notes, in the state a, and L the output of lock R it funded, in the state l.
@@ -114,8 +116,32 @@ func newResponderWalk(t *testing.T, pair [2]lockpair.Chain) *rwalk {
 	return &rwalk{walk: newWalk(t, pair), base: base, secret: b.secret, soq: soq}
 }
 
-// cell runs one record under one reading and returns the rules it broke.
-func (w *rwalk) cell(t *testing.T, shape string, rd rread) (bad []string) {
+// cell runs one record under one reading and returns the rules it broke. A
+// record that noted lock I is run a second time with copies signed ahead in
+// it: two claims of lock I after the note, and after the funding two refunds
+// of lock R, one in the bytes of the recorded refund.
+func (w *rwalk) cell(t *testing.T, shape string, rd rread) []string {
+	t.Helper()
+	bad, plain := w.run(t, shape, rd, false)
+	if !strings.HasPrefix(shape, "ls") {
+		return bad
+	}
+	again, ahead := w.run(t, shape, rd, true)
+	if !slices.Equal(plain, ahead) {
+		again = append(again, "8: a record with copies signed ahead took another pass than the record without")
+		w.differs(t, plain, ahead)
+	}
+	for _, rule := range again {
+		if !slices.Contains(bad, rule) {
+			bad = append(bad, rule)
+		}
+	}
+	return bad
+}
+
+// run is one run of a cell, with the trace of its passes as the initiator's
+// walk keeps it.
+func (w *rwalk) run(t *testing.T, shape string, rd rread, ahead bool) (bad, trace []string) {
 	t.Helper()
 	w.n++
 	terms := w.base.Terms
@@ -171,7 +197,21 @@ func (w *rwalk) cell(t *testing.T, shape string, rd rread) (bad []string) {
 			e.Kind, e.Outcome = EntryClosed, map[string]string{"cN": OutcomeClean, "cC": OutcomeComplete, "cR": OutcomeRefunded, "cL": OutcomeLost}[token]
 		}
 		rec.Entries = append(rec.Entries, e)
+		switch {
+		case !ahead:
+		case token == "ls":
+			rec.Entries = append(rec.Entries, Entry{Kind: EntryClaimAhead, Lock: LockI, Time: at, TxID: noted.TxID, Raw: walkRaw("copy one")},
+				Entry{Kind: EntryClaimAhead, Lock: LockI, Time: at, TxID: noted.TxID, Raw: walkRaw("copy two")})
+		case token == "fu":
+			rec.Entries = append(rec.Entries, Entry{Kind: EntryRefundAhead, Lock: LockR, Time: at, TxID: walkRefundR, Spends: l.TxID, Index: l.Index, Raw: walkRaw("refund")},
+				Entry{Kind: EntryRefundAhead, Lock: LockR, Time: at, TxID: walkTakenM, Spends: l.TxID, Index: l.Index, Raw: walkRaw("copy three")})
+		}
 	}
+	// A copy a machine handed to a node would reach it, and the trace would show it.
+	for _, raw := range []string{walkRaw("copy one"), walkRaw("copy two")} {
+		i.crafted("claim-public", walkAgain, raw, func() bool { return rd.outI }, func() { i.spends[outpoint(a)] = Spent{TxID: walkAgain, Secret: &w.secret} })
+	}
+	r.crafted("refund", walkTakenM, walkRaw("copy three"), func() bool { return rd.outR }, func() { r.spends[outpoint(l)] = Spent{TxID: walkTakenM} })
 	r.refunds[walkRaw("refund")] = outpoint(l)
 	r.crafted("fund", l.TxID, l.Raw, func() bool { return len(r.outs[LockR])+len(r.pool) == 0 }, func() {
 		r.pool = append(r.pool, pending{LockR, Found{TxID: l.TxID, Index: 1, Value: l.Value, Raw: l.Raw}})
@@ -213,6 +253,10 @@ func (w *rwalk) cell(t *testing.T, shape string, rd rread) (bad []string) {
 			state, err = m.Step(context.Background(), rec.ID)
 		}()
 		newI, newR := i.events[nI:], r.events[nR:]
+		if after, errGet := store.Get(rec.ID); errGet == nil {
+			trace = append(trace, fmt.Sprint(pass, ": ", state, " ", err, " ", newI, newR, i.sent, r.sent, i.calls, r.calls,
+				machineMade(after.Entries)[len(machineMade(before.Entries)):]))
+		}
 		funded, secret, open := has(before, EntryFunded), before.Secret != nil, closed == nil
 		if len(newI)+len(newR) > 1 {
 			bad = append(bad, "6: more than one step in a pass")
@@ -261,7 +305,7 @@ func (w *rwalk) cell(t *testing.T, shape string, rd rread) (bad []string) {
 			}
 		}
 	}
-	return bad
+	return bad, trace
 }
 
 // TestTheWalkOfTheRespondersMachine steps every record under every reading,
