@@ -22,15 +22,16 @@
 // the SHA-256 of a raw 1,312-byte ML-DSA-44 public key.
 //
 // The template, BuildFunding, the builders of a spend (BuildClaim,
-// BuildRefund and BuildClaimAhead), AddSecret and VerifySpend read no node, no clock and no file, so none of them knows whether the chain
-// enforces witness version 6 yet, whether an output exists, or how far the
-// tip is from the lock height. Fund, Audit, Claim, ClaimPublicSecret,
-// Refund, Raise and FindSecret ask a node for those and refuse on its answers; a caller that uses the others
-// alone makes the same checks before it funds, claims or refunds. The
-// builders read the fee limits of package tx (MaxFeeRateShorsPerVB,
-// MaxFeeShors), BuildClaimAhead apart, which has its own (MaxAheadFeeRate,
-// MaxAheadFeeShors). The builders of a spend ask the signer, whose signatures
-// may differ from call to call.
+// BuildRefund and BuildClaimAhead), AddSecret and VerifySpend read no node, no
+// clock and no file, so none of them knows whether the chain enforces witness
+// version 6 yet, whether an output exists, or how far the tip is from the lock
+// height. Fund, Audit, Claim, ClaimPublicSecret, Refund, Raise and FindSecret
+// ask a node for those and refuse on its answers; a caller that uses the others
+// alone makes the same checks before it funds, claims or refunds. The builders
+// read the fee limits of package tx (MaxFeeRateShorsPerVB, MaxFeeShors),
+// BuildClaimAhead apart, which has its own (MaxAheadFeeRate, MaxAheadFeeShors).
+// The builders of a spend ask the signer, whose signatures may differ from call
+// to call.
 package htlc
 
 import (

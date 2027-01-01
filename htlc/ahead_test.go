@@ -303,11 +303,11 @@ func TestBuildClaimAheadRefusesBeforeTheSignerIsAsked(t *testing.T) {
 		rate     int64
 		want     error
 	}{
-		"the payer's key":    {w.p, w.funded, w.payer.addr, w.payer.addr, testFeeRate, ErrWrongKey},
-		"another network":    {w.p, w.funded, w.elsewhere.addr, w.payee.addr, testFeeRate, ErrDestination},
-		"a rate of zero":     {w.p, w.funded, w.payee.addr, w.payee.addr, 0, tx.ErrInvalidAmount},
-		"less than the fee":  {w.p, poor, w.payee.addr, w.payee.addr, testFeeRate, tx.ErrInsufficientFunds},
-		"no lock height":     {bad, w.funded, w.payee.addr, w.payee.addr, testFeeRate, nil},
+		"the payer's key":   {w.p, w.funded, w.payer.addr, w.payer.addr, testFeeRate, ErrWrongKey},
+		"another network":   {w.p, w.funded, w.elsewhere.addr, w.payee.addr, testFeeRate, ErrDestination},
+		"a rate of zero":    {w.p, w.funded, w.payee.addr, w.payee.addr, 0, tx.ErrInvalidAmount},
+		"less than the fee": {w.p, poor, w.payee.addr, w.payee.addr, testFeeRate, tx.ErrInsufficientFunds},
+		"no lock height":    {bad, w.funded, w.payee.addr, w.payee.addr, testFeeRate, nil},
 	} {
 		s := &counting{inner: w.m}
 		got, err := BuildClaimAhead(c.p, c.funded, c.to, c.rate, s, c.from)
