@@ -271,8 +271,8 @@ type aheadClaim struct {
 	Chain         string `json:"chain"`
 	Secret        string `json:"secret"`
 	Hash          string `json:"hash"`
-	ClaimKeyHash  string `json:"claim_key_hash"`
-	RefundKeyHash string `json:"refund_key_hash"`
+	ClaimKeyHash  string `json:"claim_hash"`
+	RefundKeyHash string `json:"refund_hash"`
 	LockTime      uint32 `json:"lock_time"`
 	TxID          string `json:"txid"`
 	Vout          uint32 `json:"vout"`
@@ -298,6 +298,9 @@ func TestClaimsSignedAheadAreTheVectors(t *testing.T) {
 	var built []aheadClaim
 	for _, chain := range threeChains {
 		f := newFixture(t, chain)
+		// Backwards these bytes are another identifier, so a reader that takes
+		// the wrong order fails.
+		f.lock.OutPoint.TxID = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 		f.lock.Value = values[chain]
 		for _, rate := range rates[chain] {
 			ahead, err := BuildClaimAhead(f.p, f.lock, f.claim, f.payTo, rate)

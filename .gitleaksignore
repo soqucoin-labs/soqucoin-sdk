@@ -25,3 +25,37 @@ fb1d9d0a8e810bf25658e30d4ccc2fdb8fba1704:otherchain/testdata/vectors.json:generi
 # the field name.
 f3face8625184515a7586dac1682459e5a48ce4f:js/vectors.json:generic-api-key:77
 f3face8625184515a7586dac1682459e5a48ce4f:js/vectors.json:generic-api-key:83
+
+# htlc/testdata/claims_ahead.json and otherchain/testdata/claims_ahead.json as
+# first committed named two fields "claim_key_hash" and "refund_key_hash".
+# Their values are hashes of public keys made from the tests' fixed seeds. The
+# generic rule matched the word "key" in the field names. The fields have other
+# names since, and these lines cover that one commit.
+bd9ef93cd379bd382048b951c49eadfb73766e0f:htlc/testdata/claims_ahead.json:generic-api-key:8
+bd9ef93cd379bd382048b951c49eadfb73766e0f:htlc/testdata/claims_ahead.json:generic-api-key:9
+bd9ef93cd379bd382048b951c49eadfb73766e0f:htlc/testdata/claims_ahead.json:generic-api-key:26
+bd9ef93cd379bd382048b951c49eadfb73766e0f:htlc/testdata/claims_ahead.json:generic-api-key:27
+bd9ef93cd379bd382048b951c49eadfb73766e0f:htlc/testdata/claims_ahead.json:generic-api-key:44
+bd9ef93cd379bd382048b951c49eadfb73766e0f:htlc/testdata/claims_ahead.json:generic-api-key:45
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:7
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:8
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:25
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:26
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:43
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:44
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:61
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:62
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:79
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:80
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:97
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:98
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:115
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:116
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:133
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:134
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:151
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:152
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:169
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:170
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:187
+bd9ef93cd379bd382048b951c49eadfb73766e0f:otherchain/testdata/claims_ahead.json:generic-api-key:188

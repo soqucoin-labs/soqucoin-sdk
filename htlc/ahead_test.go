@@ -346,8 +346,8 @@ type aheadClaim struct {
 	Chain         string `json:"chain"`
 	Secret        string `json:"secret"`
 	Hash          string `json:"hash"`
-	ClaimKeyHash  string `json:"claim_key_hash"`
-	RefundKeyHash string `json:"refund_key_hash"`
+	ClaimKeyHash  string `json:"claim_hash"`
+	RefundKeyHash string `json:"refund_hash"`
 	LockTime      uint32 `json:"lock_time"`
 	TxID          string `json:"txid"`
 	Vout          uint32 `json:"vout"`
@@ -361,12 +361,16 @@ type aheadClaim struct {
 	ClaimID       string `json:"claim_id"`
 }
 
+// aheadFunding is the funding of the vectors. Its bytes read backwards are
+// another identifier, so a reader that takes the wrong order fails.
+const aheadFunding = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
 // writeAheadVectors writes the file anew at the recommended rate, at one above
 // the limit of package tx and at MaxAheadFeeRate.
 func writeAheadVectors(t *testing.T, path string) {
 	t.Helper()
 	w := newWorld(t)
-	w.funded.Value = 10_000 * types.ShorsPerSOQ
+	w.funded.TxID, w.funded.Value = aheadFunding, 10_000*types.ShorsPerSOQ
 	file := aheadFile{Source: "BuildClaimAhead and AddSecret of this package on the contract of its tests; no node was asked"}
 	for _, rate := range []int64{types.RecommendedFeeRate, 100_001, MaxAheadFeeRate} {
 		ahead, err := BuildClaimAhead(w.p, w.funded, w.payee.addr, rate, w.m, w.payee.addr)
@@ -420,6 +424,9 @@ func TestClaimsSignedAheadAreTheVectors(t *testing.T) {
 		t.Fatalf("%d claims, want 3", len(file.Claims))
 	}
 	for _, v := range file.Claims {
+		if v.TxID != aheadFunding {
+			t.Errorf("at %d shors/vB: funding %s, want %s", v.FeeRate, v.TxID, aheadFunding)
+		}
 		p := Params{Hash: hash32(t, v.Hash), PayeeKeyHash: hash32(t, v.ClaimKeyHash), PayerKeyHash: hash32(t, v.RefundKeyHash), LockHeight: Height(v.LockTime)}
 		ahead, err := tx.DeserializeHex(v.Ahead)
 		if err != nil {
