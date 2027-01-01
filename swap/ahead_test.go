@@ -262,6 +262,39 @@ func TestSeveralCopiesOfOneClaimAreAllKept(t *testing.T) {
 	keep(t, s, r.ID, Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Spends: txLockR, Index: 1, Raw: rawPublic})
 }
 
+// Copies at both limits leave the file to the machines: 24 of each kind, each
+// of the longest transaction a copy holds, take less than an eighth of what a
+// file may hold, and the record still takes a refund. A copy one byte longer
+// is refused.
+func TestCopiesAtTheirLimitsLeaveTheFileToTheMachines(t *testing.T) {
+	// One byte over and over: a run that counts up would hold the key.
+	long := func(b byte, over int) string {
+		return strings.Repeat(hex.EncodeToString([]byte{b}), MaxAheadBytes+over)
+	}
+	s := newStore(t)
+	r := copied(t)
+	r.Entries[1].Raw, r.Entries[2].Raw, r.Entries[5].Raw = long(0x41, 0), long(0x42, 0), long(0x43, 0)
+	for n := 2; n < MaxAhead; n++ {
+		r.Entries = append(r.Entries, claimAhead(LockI, Found{TxID: txFunding}, long(byte(0x50+n), 0)))
+	}
+	for n := 1; n < MaxAhead; n++ {
+		r.Entries = append(r.Entries, refundAhead(LockR, Found{TxID: txLockR, Index: 1}, txBack, long(byte(0x70+n), 0)))
+	}
+	create(t, s, r)
+	info, err := os.Stat(s.path(r.ID))
+	if err != nil || info.Size() >= maxRecordBytes/8 {
+		t.Fatalf("the file of a record with every copy at its limit is %d bytes of %d: %v", info.Size(), maxRecordBytes, err)
+	}
+	keep(t, s, r.ID, Entry{Kind: EntryRefund, Lock: LockR, TxID: txRefund, Spends: txLockR, Index: 1, Raw: rawPublic})
+	for name, at := range map[string]int{"a claim": 1, "a refund": 5} {
+		over := copied(t)
+		over.Entries[at].Raw = long(0x41, 1)
+		if err := newStore(t).Create(over); !errors.Is(err, ErrRecord) {
+			t.Fatalf("%s signed ahead of %d bytes: %v, want ErrRecord", name, MaxAheadBytes+1, err)
+		}
+	}
+}
+
 // TestACopyThatDoesNotFitIsRefused: a copy follows what it spends, names it,
 // and counts as nothing but a copy.
 func TestACopyThatDoesNotFitIsRefused(t *testing.T) {

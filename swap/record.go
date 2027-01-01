@@ -92,8 +92,9 @@ type Entry struct {
 	Value  int64  `json:"value,omitempty"`
 	Height int64  `json:"height,omitempty"`
 	Block  string `json:"block,omitempty"`
-	// Raw is a transaction in lowercase hex, and never a finished claim. A
-	// claim signed ahead holds no secret and stands here.
+	// Raw is a transaction in lowercase hex. A claim a machine signed is never
+	// here: its bytes are sealed. A claim signed ahead stands here, readable,
+	// and nothing checks that its place for the secret is empty.
 	Raw     string `json:"raw,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
 }
@@ -129,9 +130,14 @@ func (r *Record) Closed() bool {
 	return slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Kind == EntryClosed })
 }
 
-// MaxAhead is how many copies of each kind a record takes. A file has a
-// ceiling, and past it no write passes, a refund's entry included.
-const MaxAhead = 24
+// MaxAhead is how many copies of each kind a record takes, and MaxAheadBytes
+// the longest transaction a copy holds. A file has a ceiling, and past it no
+// write passes, a refund's entry included: copies at both limits leave the
+// file to the machines' entries.
+const (
+	MaxAhead      = 24
+	MaxAheadBytes = 16 << 10
+)
 
 // Ahead returns the copies of a kind, EntryClaimAhead or EntryRefundAhead,
 // that the record holds, in the order written. A wallet names a claim copy
@@ -270,6 +276,9 @@ func (r *Record) check() error {
 			return bad("entry %d, %s, does not follow from the entries before it", i, e.Kind)
 		}
 		if e.Kind == EntryClaimAhead || e.Kind == EntryRefundAhead {
+			if len(e.Raw) > 2*MaxAheadBytes {
+				return bad("entry %d, %s, is longer than the %d bytes a copy takes", i, e.Kind, MaxAheadBytes)
+			}
 			if copies[e.Kind]++; copies[e.Kind] > MaxAhead {
 				return bad("entry %d, %s, is one more than the %d copies of a kind a record takes", i, e.Kind, MaxAhead)
 			}

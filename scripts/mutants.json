@@ -11242,6 +11242,15 @@
       "find": "\tnewest, held := r.last(LockI, EntryClaim, EntryRaise), r.claimOf(LockI, sI.TxID)",
       "replace": "\tnewest, held := r.last(LockI, EntryClaim, EntryRaise, EntryClaimAhead), r.claimOf(LockI, sI.TxID)",
       "why": "A claim is raised once a block, counted from the newest claim or raise the party signed. A copy carries no such height, and read as the newest it lets a second raise go in one block."
+    },
+    {
+      "id": "swap-record-takes-a-copy-longer-than-its-limit",
+      "file": "swap/record.go",
+      "package": "./swap",
+      "test": "TestCopiesAtTheirLimitsLeaveTheFileToTheMachines",
+      "find": "\t\t\tif len(e.Raw) > 2*MaxAheadBytes {",
+      "replace": "\t\t\tif len(e.Raw) > 4*MaxAheadBytes {",
+      "why": "A file has a ceiling, and past it no write passes, a refund's entry included. A record only grows, so one long copy would stay in it for good."
     }
   ]
 }
