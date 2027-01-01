@@ -785,7 +785,7 @@ A machine holds its own refund back while its claim of the other lock can still 
 
 A build of this SDK from before the two kinds refuses a record that holds a copy. The refusal is `swap.ErrRecord` and names the entry: `of a kind this version does not know`. That build runs no step of the swap and takes no new swap in the same directory. Use the build that wrote the record.
 
-These functions ask no node. Just before you send a completed claim, audit the funding again with `htlc.Audit` or `otherchain.Audit`. Is the secret still private? Then pass the depth you wait for and the blocks you allow for inclusion, added together, as the blocks that must remain before the lock height. Don't send when the audit refuses. The claim shows the secret, and nearer the lock height the funder can refund before your claim is deep. When the secret is already public that margin protects nothing.
+`BuildClaimAhead` and `AddSecret` ask no node. Just before you send a completed claim, audit the funding again with `htlc.Audit` or `otherchain.Audit`. Is the secret still private? Then pass the depth you wait for and the blocks you allow for inclusion, added together, as the blocks that must remain before the lock height. Don't send when the audit refuses. The claim shows the secret, and nearer the lock height the funder can refund before your claim is deep. When the secret is already public that margin protects nothing.
 
 ### Keep a record of each transaction
 
