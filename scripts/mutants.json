@@ -9709,8 +9709,8 @@
       "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestFundFindsAFundingBehindMoreEntriesThanOneCallReads",
-      "find": "if left := len(unread) - mempoolRead; left > 0 {",
-      "replace": "if left := len(unread) - mempoolRead; left > 1 {",
+      "find": "\tif left > 0 {\n\t\treturn fmt.Errorf(\"%w: %w: %d of the mempool",
+      "replace": "\tif left > 1 {\n\t\treturn fmt.Errorf(\"%w: %w: %d of the mempool",
       "why": "Until one call has left no entry of its list unread, the leg cannot say that none pays the script. A call that funds beside one unread entry funds beside a funding that waits there."
     },
     {
@@ -9718,8 +9718,8 @@
       "file": "swap/leg.go",
       "package": "./swap",
       "test": "TestFundFindsAFundingBehindMoreEntriesThanOneCallReads",
-      "find": "for _, id := range unread[:min(len(unread), mempoolRead)] {",
-      "replace": "for _, id := range unread[:min(len(unread), 2*mempoolRead)] {",
+      "find": "left := max(len(unread)-mempoolRead, 0)",
+      "replace": "left := max(len(unread)-2*mempoolRead, 0)",
       "why": "One call reads a bounded number of entries, so that it ends in the time of one call."
     },
     {
@@ -9759,6 +9759,15 @@
       "why": "A swap that ends before its funding never names its script again. Its entries would stay in a leg that runs many swaps."
     },
     {
+      "id": "swap-leg-mempool-calls-at-one-time-share-nothing",
+      "file": "swap/leg.go",
+      "package": "./swap",
+      "test": "TestCallsOnOneScriptAtOneTimeShareNothing",
+      "find": "delete(m.read, want) //",
+      "replace": "_ = want //",
+      "why": "A call takes what is kept for its script out of the leg while it runs. Two calls at one time that held one set would each write it while the other reads it."
+    },
+    {
       "id": "swap-leg-mempool-a-call-that-fails-keeps-what-it-read",
       "file": "swap/leg.go",
       "package": "./swap",
@@ -9768,19 +9777,19 @@
       "why": "The time of one call ends the call and not the read. A call that lost what it read when its time ran out would never finish a mempool its node serves slowly."
     },
     {
-      "id": "swap-leg-mempool-entry-served-no-more-is-passed-over",
+      "id": "swap-leg-mempool-entry-served-no-more-is-not-read",
       "file": "swap/leg.go",
       "package": "./swap",
-      "test": "TestFundPassesAnEntryThatLeftAndRefusesOnceABlockTookIt",
-      "find": "\t\tif raw == \"\" {\n\t\t\tcontinue\n\t\t}",
-      "replace": "\t\tif raw == \"\" {\n\t\t\treturn fmt.Errorf(\"the mempool entry %s is served no more\", id)\n\t\t}",
-      "why": "An entry that left the mempool waits no longer, and the tip read after the mempool answers for a block that took it. Were it an error, anyone who replaces an entry at every call would hold a funding back for ever."
+      "test": "TestFundSignsNothingBesideAnEntryReplacedSinceTheList",
+      "find": "\t\tif raw == \"\" {\n\t\t\tleft++\n",
+      "replace": "\t\tif raw == \"\" {\n\t\t\tleft += 0\n",
+      "why": "An entry that left between the list and its read may have been replaced by a transaction that pays the script, which the list of this call does not name. A call that passed it over would sign beside the replacement."
     },
     {
       "id": "swap-leg-mempool-identifier-of-another-length",
       "file": "swap/leg.go",
       "package": "./swap",
-      "test": "TestFundPassesAnEntryThatLeftAndRefusesOnceABlockTookIt",
+      "test": "TestFundRefusesAMempoolThatListsNoIdentifier",
       "find": "if len(id) != 2*len(key) {",
       "replace": "if len(id) > 2*len(key) {",
       "why": "Entries are kept by 32 bytes. A list that names something shorter is not a list of transactions, and the leg signs nothing on it."
@@ -9789,7 +9798,7 @@
       "id": "swap-leg-mempool-identifier-not-in-hex",
       "file": "swap/leg.go",
       "package": "./swap",
-      "test": "TestFundPassesAnEntryThatLeftAndRefusesOnceABlockTookIt",
+      "test": "TestFundRefusesAMempoolThatListsNoIdentifier",
       "find": "if _, err := hex.Decode(key[:], []byte(id)); err != nil {",
       "replace": "if _, err := hex.Decode(key[:], []byte(id)); err != nil && len(id) == 0 {",
       "why": "Entries are kept by 32 bytes. A list that names something that is no hexadecimal is not a list of transactions, and the leg signs nothing on it."
@@ -9853,8 +9862,8 @@
       "file": "swap/leg_soqucoin.go",
       "package": "./swap",
       "test": "TestTheLegOfSoqucoinWantsItsSettingsAndGivesTheKeyHash",
-      "find": "return timed{leg: &soqucoin{s}, limit: s.Limit}, nil",
-      "replace": "return &soqucoin{s}, nil",
+      "find": "return timed{leg: &soqucoin{Soqucoin: s}, limit: s.Limit}, nil",
+      "replace": "return &soqucoin{Soqucoin: s}, nil",
       "why": "The machines set no limit on a call, and a send to one node stands behind a call to the other. A leg handed out without its own time waits on its node as long as the pass does."
     },
     {

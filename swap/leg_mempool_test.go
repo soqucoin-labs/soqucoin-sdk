@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,13 +31,13 @@ type pond struct {
 	// others puts entries that pay other scripts at the end of the mempool's
 	// list. pays puts one that pays the lock's script at its start or its
 	// end and returns its identifier. drop takes an entry out, and leave the
-	// entries listed first. ghost makes the node list an identifier that it
-	// serves no more.
+	// entries listed first. ghost makes the node list identifiers that it
+	// serves no more, and none when given none.
 	others func(entries int)
 	pays   func(first bool) string
 	drop   func(id string)
 	leave  func(entries int)
-	ghost  func(id string)
+	ghost  func(ids ...string)
 	// read counts the entries the node was asked for, and signed the
 	// fundings a leg noted. again is the process started anew: a leg with
 	// nothing kept over the same node. kept is what the leg keeps, and
@@ -85,7 +85,7 @@ func ponds(t *testing.T) []*pond {
 			s.node.pool = stay
 		},
 		leave:  func(entries int) { s.node.pool = s.node.pool[entries:] },
-		ghost:  func(id string) { s.node.ghosts = []string{id} },
+		ghost:  func(ids ...string) { s.node.ghosts = ids },
 		read:   func() int { return s.node.asks["getrawtransaction"] },
 		signed: func() int { return len(s.notes) },
 		again:  func() { s.payer = s.legWithin(s.payerAddress, time.Minute) },
@@ -129,7 +129,7 @@ func ponds(t *testing.T) []*pond {
 			o.node.pool = stay
 		},
 		leave:  func(entries int) { o.node.pool = o.node.pool[entries:] },
-		ghost:  func(id string) { o.node.ghosts = []string{id} },
+		ghost:  func(ids ...string) { o.node.ghosts = ids },
 		read:   func() int { return o.node.asks["getrawtransaction"] },
 		signed: func() int { return len(o.notes) },
 		again: func() {
@@ -213,14 +213,14 @@ func TestFundFindsAFundingThatEntersBetweenTwoCalls(t *testing.T) {
 }
 
 // A mempool that never stands still is read whole all the same: entries
-// come, entries leave and one leaves between the list and its read at every
-// call. Only more new entries at every call than one call reads hold the
-// funding back, and only while they keep coming.
+// come and entries leave at every call. Only more new entries at every call
+// than one call reads hold the funding back, and only while they keep
+// coming.
 func TestFundReadsAMempoolThatNeverStandsStill(t *testing.T) {
 	for _, p := range ponds(t) {
 		p.others(mempoolRead + 1_000)
-		for call := 1; ; call++ {
-			p.ghost(fmt.Sprintf("%064x", 0xab00+call)) // listed, and gone before it is read
+		p.ghost(strings.Repeat("ab", 32)) // listed, and gone before it is read
+		for call := 1; call <= 2; call++ {
 			p.others(200)
 			p.leave(100)
 			err := p.fund()
@@ -228,11 +228,9 @@ func TestFundReadsAMempoolThatNeverStandsStill(t *testing.T) {
 				t.Fatalf("%s: the first call: %v", p.name, err)
 			}
 			if call == 2 && (err != nil || p.signed() != 1) {
-				t.Fatalf("%s: the second call, with 200 entries new, 100 gone and one gone before its read: %v, %d signed", p.name, err, p.signed())
+				t.Fatalf("%s: the second call, with 200 entries new and 100 gone since the first: %v, %d signed", p.name, err, p.signed())
 			}
-			if call == 2 {
-				break
-			}
+			p.ghost()
 		}
 	}
 	for _, p := range ponds(t) {
@@ -248,25 +246,42 @@ func TestFundReadsAMempoolThatNeverStandsStill(t *testing.T) {
 	}
 }
 
-// An entry the mempool lists and the node serves no more waits no longer and
-// holds no funding back. When a block took it, the tip of the search is not
-// the node's tip, and the leg signs nothing.
-func TestFundPassesAnEntryThatLeftAndRefusesOnceABlockTookIt(t *testing.T) {
+// The attack on a read that passes over what it cannot read: the list names
+// a funding, and before the call reads it another transaction that pays the
+// script takes its place. The call has read neither and signs nothing, and
+// the next call names the one that waits. An entry that left with nothing in
+// its place costs one call.
+func TestFundSignsNothingBesideAnEntryReplacedSinceTheList(t *testing.T) {
 	for _, p := range ponds(t) {
 		p.others(3)
-		funding := p.pays(false)
-		p.once("getrawtransaction", p.mine) // after the list and before the first read
-		if err := p.fund(); err == nil || !errors.Is(err, ErrUnsent) || p.signed() != 0 {
-			t.Fatalf("%s: Fund once a block took %s after the mempool listed it: %v, %d signed", p.name, funding, err, p.signed())
+		first, second := p.pays(false), ""
+		p.once("getrawtransaction", func() { // after the list and before the first read
+			p.drop(first)
+			second = p.pays(false)
+		})
+		if err := p.fund(); !unread(err) || p.signed() != 0 {
+			t.Fatalf("%s: Fund once %s was replaced after the mempool listed it: %v, %d signed; want the refusal of a mempool not read whole", p.name, first, err, p.signed())
+		}
+		if err := p.fund(); !names(err, second) || p.signed() != 0 {
+			t.Fatalf("%s: the call after it: %v, %d signed; want %s named", p.name, err, p.signed(), second)
 		}
 	}
 	for _, p := range ponds(t) {
 		p.others(3)
 		p.ghost(strings.Repeat("ab", 32))
+		if err := p.fund(); !unread(err) || p.signed() != 0 {
+			t.Fatalf("%s: Fund beside an entry the node serves no more: %v, %d signed", p.name, err, p.signed())
+		}
+		p.ghost()
 		if err := p.fund(); err != nil || p.signed() != 1 {
-			t.Fatalf("%s: Fund beside an entry that left the mempool for no block: %v, %d signed", p.name, err, p.signed())
+			t.Fatalf("%s: the call after the entry left the list: %v, %d signed", p.name, err, p.signed())
 		}
 	}
+}
+
+// Entries are kept by the 32 bytes of their identifiers. A list that names
+// anything else is no list of transactions, and the leg signs nothing on it.
+func TestFundRefusesAMempoolThatListsNoIdentifier(t *testing.T) {
 	for _, id := range []string{"ab", strings.Repeat("ab", 33), strings.Repeat("zz", 32)} {
 		for _, p := range ponds(t) {
 			p.ghost(id)
@@ -366,31 +381,47 @@ func TestACallThatEndsInAnErrorKeepsWhatItRead(t *testing.T) {
 }
 
 // listed is a node whose mempool lists identifiers and serves two bytes for
-// each.
-type listed []string
-
-func (l listed) Call(_ context.Context, method string, _ ...interface{}) (json.RawMessage, error) {
-	if method == "getrawmempool" {
-		return json.Marshal([]string(l))
-	}
-	return json.Marshal("00")
+// each. It counts the entries it was asked for. With hold set it says in
+// held that a call waits for the list, and gives the list once hold closes.
+type listed struct {
+	ids        []string
+	reads      atomic.Int64
+	hold, held chan struct{}
 }
 
-// Calls on one script at one time share no entries: each takes what is kept
-// out of the leg while it runs. Run with the race detector.
+func (l *listed) Call(_ context.Context, method string, _ ...interface{}) (json.RawMessage, error) {
+	if method != "getrawmempool" {
+		l.reads.Add(1)
+		return json.Marshal("00")
+	}
+	if l.hold != nil {
+		close(l.held)
+		<-l.hold
+	}
+	return json.Marshal(l.ids)
+}
+
+// Calls on one script at one time share no entries: a call takes what is
+// kept out of the leg while it runs, so a call that starts beside it finds
+// nothing kept and reads every entry.
 func TestCallsOnOneScriptAtOneTimeShareNothing(t *testing.T) {
-	var node listed
+	var ids []string
 	for i := range 300 {
-		node = append(node, fmt.Sprintf("%064x", i))
+		ids = append(ids, fmt.Sprintf("%064x", i))
 	}
 	var m mempool
-	var calls sync.WaitGroup
-	errs := make([]error, 8)
-	for i := range errs {
-		calls.Go(func() { errs[i] = m.pooled(bg, node, []byte{0x51, 0x52}) })
+	script, plain := []byte{0x51, 0x52}, &listed{ids: ids}
+	if err := m.pooled(bg, plain, script); err != nil || plain.reads.Load() != 300 {
+		t.Fatalf("the first call: %v after %d reads", err, plain.reads.Load())
 	}
-	calls.Wait()
-	if err := errors.Join(errs...); err != nil || len(m.read) != 1 || len(m.read["5152"].ids) != len(node) {
-		t.Fatalf("eight calls at one time: %v; %d scripts kept", err, len(m.read))
+	slow, done := &listed{ids: ids, hold: make(chan struct{}), held: make(chan struct{})}, make(chan error)
+	go func() { done <- m.pooled(bg, slow, script) }()
+	<-slow.held // it holds what the first call kept, and waits for its list
+	if err := m.pooled(bg, plain, script); err != nil || plain.reads.Load() != 600 {
+		t.Fatalf("a call beside one that runs: %v after %d reads; want every entry read, since it shares nothing", err, plain.reads.Load()-300)
+	}
+	close(slow.hold)
+	if err := <-done; err != nil || slow.reads.Load() != 0 || len(m.read) != 1 || len(m.read["5152"].ids) != len(ids) {
+		t.Fatalf("the call that ran meanwhile: %v after %d reads; %d scripts kept", err, slow.reads.Load(), len(m.read))
 	}
 }

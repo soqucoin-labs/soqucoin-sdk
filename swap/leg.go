@@ -38,8 +38,10 @@ const DefaultLimit = time.Minute
 // for a funding that waits. A mempool of more is read over several calls.
 const mempoolRead = 5_000
 
-// mempoolKept is how long a leg keeps what it read of the mempool for a
-// script that no call of Fund names again.
+// mempoolKept is the time after which what a leg read of the mempool for a
+// script is of no more use: the first call of Fund, for any script, that
+// comes later than that after the last call that named the script drops it.
+// Until such a call the leg holds it.
 const mempoolKept = 10 * time.Minute
 
 // mempool is what a leg keeps of its node's mempool between calls of Fund:
@@ -92,13 +94,14 @@ func served(ctx context.Context, n otherchain.Node, txid string) (string, error)
 // for, and the read of the blocks sees no funding that waits. It reads at
 // most mempoolRead entries in one call and keeps the ones that do not hold
 // the script, so a mempool of any size is read over several calls, and it
-// refuses with ErrFundingWaits and otherchain.ErrMempoolUnread until one call
-// has left no entry of its list unread. Every call takes the list anew and
+// refuses with ErrFundingWaits and otherchain.ErrMempoolUnread while a call
+// leaves an entry of its list unread. Every call takes the list anew and
 // reads each entry not kept, wherever the node lists it, so an entry that
-// came between two calls is read by the next. What a call read is kept when
-// the call ends in an error too. An entry the node serves no more waits no
-// longer and is passed over: when a block took it, the tip the caller reads
-// after this is not the tip of its search.
+// came between two calls is read by the next. An entry the node serves no
+// more is an entry not read: a transaction that pays the script may have
+// taken its place since the list, which the next call's list names. A call
+// that the node's error or its own time ends answers that error alone, and
+// what it read is kept then too.
 func (m *mempool) pooled(ctx context.Context, n otherchain.Node, script []byte) error {
 	want := hex.EncodeToString(script)
 	m.mu.Lock()
@@ -144,12 +147,14 @@ func (m *mempool) pooled(ctx context.Context, n otherchain.Node, script []byte) 
 		}
 	}
 	kept.ids = listed
-	for _, id := range unread[:min(len(unread), mempoolRead)] {
+	left := max(len(unread)-mempoolRead, 0)
+	for _, id := range unread[:len(unread)-left] {
 		raw, err := served(ctx, n, id)
 		if err != nil {
 			return fmt.Errorf("the mempool entry %s: %w", id, err)
 		}
 		if raw == "" {
+			left++
 			continue
 		}
 		if strings.Contains(strings.ToLower(raw), want) {
@@ -158,8 +163,8 @@ func (m *mempool) pooled(ctx context.Context, n otherchain.Node, script []byte) 
 		key, _ := identifier(id)
 		kept.ids[key] = struct{}{}
 	}
-	if left := len(unread) - mempoolRead; left > 0 {
-		return fmt.Errorf("%w: %w: %d of the mempool's %d entries are left to read", ErrFundingWaits, otherchain.ErrMempoolUnread, left, len(ids))
+	if left > 0 {
+		return fmt.Errorf("%w: %w: %d of the mempool's %d entries were not read", ErrFundingWaits, otherchain.ErrMempoolUnread, left, len(ids))
 	}
 	return nil
 }
