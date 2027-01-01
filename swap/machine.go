@@ -139,7 +139,12 @@ type Leg interface {
 	// the machine read before it searched the blocks for the lock (Find) on the
 	// pass. The leg reads what waits at its node, and signs nothing unless the
 	// node's tip is read's after that: a funding that a block took between the
-	// search and that read is in neither.
+	// search and that read is in neither. A leg of the SDK reads a mempool of
+	// more entries than one call reads over several calls: a call that left
+	// entries unread answers ErrFundingWaits with otherchain.ErrMempoolUnread,
+	// and the next call reads on, so call again at once. A call that an error
+	// of the node or its own time ended answers that error, and the next call
+	// reads on all the same.
 	Fund(ctx context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error
 	// Send sends recorded bytes again. A node that holds them already is no error.
 	Send(ctx context.Context, rawHex string) error

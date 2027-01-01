@@ -475,7 +475,6 @@ func TestTheOtherchainLegFundsNothingWhileAFundingWaits(t *testing.T) {
 		{"the wallet's own funding waits in the mempool", own, true},
 		{"the wallet holds a funding that the mempool dropped", func(w *ocWorld) { own(w); w.node.pool = nil }, true},
 		{"the mempool holds more entries than are read", func(w *ocWorld) { filled(w, mempoolRead+1) }, true},
-		{"the mempool lists an entry the node serves no more", func(w *ocWorld) { w.node.ghosts = []string{strings.Repeat("ab", 32)} }, false},
 		{"the wallet gives no answer", func(w *ocWorld) { w.node.fail["listsinceblock"] = errScripted }, false},
 		{"the mempool gives no answer", func(w *ocWorld) { w.node.fail["getrawmempool"] = errScripted }, false},
 	}

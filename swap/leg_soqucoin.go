@@ -52,11 +52,15 @@ func (s Soqucoin) Leg() (Leg, error) {
 	if s.Limit == 0 {
 		s.Limit = DefaultLimit
 	}
-	return timed{leg: &soqucoin{s}, limit: s.Limit}, nil
+	return timed{leg: &soqucoin{Soqucoin: s}, limit: s.Limit}, nil
 }
 
-// soqucoin is the leg. Every check of a contract is package htlc's.
-type soqucoin struct{ Soqucoin }
+// soqucoin is the leg. Every check of a contract is package htlc's. pool
+// holds what Fund read of the mempool for a script (mempool).
+type soqucoin struct {
+	Soqucoin
+	pool mempool
+}
 
 // sender is the node as a method that sends uses it. It notes that a
 // broadcast was asked, so the leg can say when nothing of a transaction left
@@ -227,10 +231,11 @@ func (l *soqucoin) unmoved(ctx context.Context, read Tip) error {
 // party's address. The lock margin is the depth and one block, as package
 // otherchain holds its fundings to: an audit at the depth needs a block left
 // before the lock height. Nothing is signed while a transaction that pays
-// the script waits at the node (ErrFundingWaits), nor unless the node still
-// stands at read, the tip the machine searched the blocks at, once the
-// mempool was read (htlc.ErrTipMoved). A block that comes after that is of no
-// account here: the blocks and the mempool were read on one chain.
+// the script waits at the node, nor before the calls have read the node's
+// mempool whole (ErrFundingWaits, pooled), nor unless the node still stands
+// at read, the tip the machine searched the blocks at, once the mempool was
+// read (htlc.ErrTipMoved). A block that comes after that is of no account
+// here: the blocks and the mempool were read on one chain.
 func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, read Tip, note Note) error {
 	terms, err := l.terms(c)
 	if err != nil {
@@ -243,7 +248,7 @@ func (l *soqucoin) Fund(ctx context.Context, c Contract, pair *lockpair.Lock, re
 	if err != nil {
 		return nothingSent(err)
 	}
-	if err := pooled(ctx, l.Node, script); err != nil {
+	if err := l.pool.pooled(ctx, l.Node, script); err != nil {
 		return nothingSent(err)
 	}
 	if err := l.unmoved(ctx, read); err != nil {

@@ -73,6 +73,7 @@ type soqNode struct {
 	// was asked, and read runs once a block was read.
 	sent  []string
 	calls int
+	asks  map[string]int // the calls by name
 	read  func(height int64)
 	ids   map[*tx.Transaction]string
 }
@@ -86,7 +87,7 @@ func (n *soqNode) id(t *tx.Transaction) string {
 }
 
 func newSoqNode() *soqNode {
-	n := &soqNode{chain: types.Regtest.ChainID, fail: map[string]error{}, hook: map[string]func(){}, ids: map[*tx.Transaction]string{}, blocks: []soqBlock{{hash: types.Regtest.GenesisHash}}}
+	n := &soqNode{chain: types.Regtest.ChainID, fail: map[string]error{}, hook: map[string]func(){}, asks: map[string]int{}, ids: map[*tx.Transaction]string{}, blocks: []soqBlock{{hash: types.Regtest.GenesisHash}}}
 	n.mine(soqTip)
 	return n
 }
@@ -115,6 +116,7 @@ func (n *soqNode) replace(from int64) {
 
 func (n *soqNode) ask(ctx context.Context, call string) error {
 	n.calls++
+	n.asks[call]++
 	if h := n.hook[call]; h != nil {
 		delete(n.hook, call)
 		h()
