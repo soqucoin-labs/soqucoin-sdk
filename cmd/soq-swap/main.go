@@ -27,6 +27,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
@@ -75,7 +76,7 @@ type options struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	e := &env{getenv: os.Getenv, stdout: os.Stdout, now: time.Now, sleep: sleep, passTime: passTime}
 	if err := e.run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -422,8 +423,10 @@ func (e *env) pass(ctx context.Context, o *options, s *swap.Store, id swap.ID) (
 }
 
 // passes makes one pass after another over every swap of the store, and
-// prints a swap's state when it changed. It ends once every swap is closed,
-// or at an interrupt. While a leg reads a large mempool for a funding that
+// prints a swap's state when it changed. It ends once every swap is closed
+// clean, complete or refunded, or at an interrupt. A swap closed lost is
+// passed again: its close was decided on the other lock, and the machine
+// takes back an output of the party's own lock only on a later pass. While a leg reads a large mempool for a funding that
 // waits (otherchain.ErrMempoolUnread) the next pass follows at once: a pass
 // that waited would read more slowly than the mempool grows.
 func (e *env) passes(ctx context.Context, o *options) error {
@@ -449,7 +452,7 @@ func (e *env) passes(ctx context.Context, o *options) error {
 				said[id] = line
 				_, _ = fmt.Fprintf(e.stdout, "%s %s %s\n", e.now().UTC().Format(time.RFC3339), id, line)
 			}
-			if !strings.HasPrefix(string(state), "closed-") {
+			if !strings.HasPrefix(string(state), "closed-") || state == swap.ClosedLost {
 				open++
 			}
 			unread = unread || errors.Is(err, otherchain.ErrMempoolUnread)
@@ -474,8 +477,8 @@ var named = []struct {
 	{swap.ErrFundingWaits, "a transaction that pays this lock waits at the node or in its wallet; nothing is signed while it does, and an abandoned one holds this swap's funding back for good"},
 	{htlc.ErrTipMoved, "a block arrived between two answers of the Soqucoin node; the pass is lost and the next reads again"},
 	{otherchain.ErrTipMoved, "a block arrived between two answers of the other chain's node; the pass is lost and the next reads again"},
-	{htlc.ErrLockTooNear, "the lock height on Soqucoin is too near for a claim that shows the secret; a claim the record holds was not sent, and the refund follows at the lock height"},
-	{otherchain.ErrLockTooNear, "the lock height on the other chain is too near for a claim that shows the secret; a claim the record holds was not sent, and the refund follows at the lock height"},
+	{htlc.ErrLockTooNear, "the lock height on Soqucoin is too near for a claim, and none was sent; a signed claim in the record holds the party's own refund back until the other lock is spent"},
+	{otherchain.ErrLockTooNear, "the lock height on the other chain is too near for a claim, and none was sent; a signed claim in the record holds the party's own refund back until the other lock is spent"},
 	{htlc.ErrNoWitness, "the Soqucoin node prunes witnesses and cannot say how the lock was spent; run against a node that keeps them"},
 	{otherchain.ErrEstimate, "the other chain's node gives no fee estimate; a raise pays the estimate alone, so none is signed"},
 	{swap.ErrOtherChain, "a node is of another chain or network than the swap's"},
@@ -484,12 +487,18 @@ var named = []struct {
 	{context.DeadlineExceeded, "a node did not answer in the time of a call or of the pass"},
 }
 
+// stated are the states that ask something of the operator.
+var stated = map[swap.State]string{
+	swap.StateAttention: "the operator chooses, and no secret is shown for the first time; docs/SWAP_TOOL.md lists the cases",
+	swap.ClosedLost:     "the other side's spend won; run reads the swap again and takes back an output of the party's own lock that stands",
+}
+
 // explain returns the line a pass prints: the state, what an error means where
 // it has a name, and that nothing was sent where the leg could say so.
 func explain(state swap.State, err error) string {
 	line := string(state)
-	if state == swap.StateAttention {
-		line += ": the operator chooses, and nothing that shows the secret is signed; docs/SWAP_TOOL.md lists the cases"
+	if text := stated[state]; text != "" {
+		line += ": " + text
 	}
 	if err == nil {
 		return line

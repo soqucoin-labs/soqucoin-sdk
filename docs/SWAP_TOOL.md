@@ -48,7 +48,7 @@ soq-swap run     -store D -keystore F -address A -inputs TXID:N
 |---|---|---|
 | `request` | The taker | Writes the request. Waits for the maker's terms. Stores the swap. Prints its identifier. |
 | `take` | The maker | Reads the request. Stores the swap with its secret. Writes the terms. Prints the identifier. |
-| `run` | Both | Passes over every swap in the store. Repeats until every swap is closed. |
+| `run` | Both | Passes over every swap in the store. Repeats until each swap is finished. |
 
 The two of you pass three files: the offer, the request and the terms. None holds a secret.
 
@@ -132,7 +132,7 @@ A node that doesn't answer costs one pass of one swap. The next pass reads every
 | The mempool is read | The node's mempool is large. The command reads it over several passes. Nothing is signed until it's read whole. | Wait. The passes follow with no pause. A restart reads from the start. |
 | A transaction that pays this lock waits | A funding is already out. It's in the mempool or the wallet. The line names it. | Wait for it to confirm. An abandoned wallet entry blocks this swap's funding for good. |
 | A block arrived between two answers | A block came during the check. Nothing was signed. | Wait. Does it repeat on every pass? Then blocks arrive faster than your node answers. The swap won't start. |
-| The lock height is too near | Too few blocks are left to claim safely. The record may hold a signed claim that was never sent. | Nothing. The refund follows at the lock height. Never send that claim by hand. |
+| The lock height is too near | Too few blocks are left to claim safely. The record may hold a signed claim that was never sent. | Wait. A signed claim holds your own refund back. The refund goes once the other lock is spent. |
 | The node prunes witnesses | Your Soqucoin node can't show how a lock was spent. | Point `SOQ_RPC_URL` at a node that keeps witnesses. |
 | The node gives no fee estimate | A raise pays the estimate. Without one no raise is signed. | On regtest, nothing. Elsewhere, check the node. |
 | A node is of another chain or network | It's the wrong node. | Check the two URLs. A store works with one node for each chain. |
@@ -150,12 +150,12 @@ A node can refuse bytes it once took. That happens when every output of the tran
 
 | Case | What you do |
 |---|---|
-| Your node no longer holds your own lock | A claim is signed. A long reorganisation removed your funding. Your coin is still yours. Wait for the other side's refund. |
+| Your own lock is gone | Your node shows no output of it. The secret is known or a claim is signed. The command funds nothing again. Check that your node is in sync. |
 | The record holds no funding of your lock | The chain holds one. The record is older. Don't fund again. |
 | Your refund is held back | Your claim of the other lock is signed. It can still confirm. The refund waits for it. |
 | Two outputs pay your lock | The command shows no secret. It takes each output back from the lock height. |
 
-`closed-lost` means a spend of the other side won. `run` still takes back an output of your own lock that stands.
+`closed-lost` means a spend of the other side won. Your own lock can still hold your coin. `run` keeps reading such a swap and takes that coin back. It doesn't end by itself while the store holds one. Stop it once your node shows your lock spent.
 
 This version has no step by hand. It can't send a refund of your choice or adopt an output. Keep the store and its passphrase. A later version adds those steps.
 

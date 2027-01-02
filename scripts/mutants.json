@@ -11458,6 +11458,24 @@
       "find": "\tif errors.Is(err, swap.ErrUnsent) {",
       "replace": "\tif err != nil {",
       "why": "\"Nothing was sent\" is printed for ErrUnsent alone. After any other error a node may hold the transaction, and an operator told otherwise signs a second one."
+    },
+    {
+      "id": "soq-swap-run-ends-on-a-swap-closed-lost",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestThePassesOverAStore",
+      "find": "\t\t\tif !strings.HasPrefix(string(state), \"closed-\") || state == swap.ClosedLost {",
+      "replace": "\t\t\tif !strings.HasPrefix(string(state), \"closed-\") {",
+      "why": "A machine closes a swap lost on the other lock, and sends the refund of the party's own lock on a later pass. A loop that ends at that close leaves the refund unsent."
+    },
+    {
+      "id": "soq-swap-lost-swap-has-no-sentence",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestExplainNamesWhatAPassAnswered",
+      "find": "\tswap.ClosedLost:     \"the other side's spend won;",
+      "replace": "\tswap.ClosedClean:    \"the other side's spend won;",
+      "why": "A swap closed lost keeps run going. The operator is told why, and that a coin of the party's own lock is still taken back."
     }
   ]
 }

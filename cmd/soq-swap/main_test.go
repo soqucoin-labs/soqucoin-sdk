@@ -573,6 +573,22 @@ func TestThePassesOverAStore(t *testing.T) {
 	if err := p.e.run(ctx, p.args("run")); err != nil || script.calls != 1 {
 		t.Errorf("run under an interrupt: %v after %d passes, want it to end after one", err, script.calls)
 	}
+	// A swap closed lost is passed again: the machine sends the refund of the
+	// party's own lock only after that close. Each other close ends the loop.
+	for state, want := range map[swap.State]int{swap.ClosedLost: 3, swap.ClosedRefunded: 1, swap.ClosedClean: 1} {
+		ctx, cancel := context.WithCancel(context.Background())
+		script.answers, script.calls = []answer{{state, nil}}, 0
+		p.e.sleep = func(context.Context, time.Duration) {
+			if script.calls == 3 {
+				cancel()
+			}
+		}
+		p.out.Reset()
+		if err := p.e.run(ctx, p.args("run")); err != nil || script.calls != want || strings.Count(p.out.String(), "\n") != 1 {
+			t.Errorf("run over a swap %s: %v after %d passes and %q, want %d passes and one line", state, err, script.calls, p.out.String(), want)
+		}
+		cancel()
+	}
 }
 
 // TestExplainNamesWhatAPassAnswered holds each state that reads oddly to the
@@ -585,13 +601,15 @@ func TestExplainNamesWhatAPassAnswered(t *testing.T) {
 		want  []string
 	}{
 		{swap.StateLocked, nil, []string{"locked"}},
-		{swap.StateAttention, nil, []string{"attention: the operator chooses", "docs/SWAP_TOOL.md"}},
+		{swap.StateAttention, nil, []string{"attention: the operator chooses, and no secret is shown for the first time", "docs/SWAP_TOOL.md"}},
+		{swap.ClosedLost, nil, []string{"closed-lost: the other side's spend won", "takes back an output"}},
+		{swap.ClosedRefunded, nil, []string{"closed-refunded"}},
 		{swap.StateFunding, unsent(fmt.Errorf("%w: %w: 7 of 9", swap.ErrFundingWaits, otherchain.ErrMempoolUnread)), []string{"funding: the node's mempool is read", "nothing was sent", "7 of 9"}},
 		{swap.StateFunding, unsent(fmt.Errorf("%w: abcd", swap.ErrFundingWaits)), []string{"pays this lock waits", "abandoned", "nothing was sent", "abcd"}},
 		{"", unsent(htlc.ErrTipMoved), []string{"no state: a block arrived between two answers of the Soqucoin node", "nothing was sent"}},
 		{"", unsent(otherchain.ErrTipMoved), []string{"a block arrived between two answers of the other chain's node", "nothing was sent"}},
-		{swap.StateClaiming, unsent(htlc.ErrLockTooNear), []string{"claiming: the lock height on Soqucoin is too near", "was not sent", "refund follows"}},
-		{swap.StateClaiming, unsent(otherchain.ErrLockTooNear), []string{"the lock height on the other chain is too near", "was not sent"}},
+		{swap.StateClaiming, unsent(htlc.ErrLockTooNear), []string{"claiming: the lock height on Soqucoin is too near", "none was sent", "holds the party's own refund back until the other lock is spent"}},
+		{swap.StateClaiming, unsent(otherchain.ErrLockTooNear), []string{"the lock height on the other chain is too near", "none was sent", "holds the party's own refund back"}},
 		{"", htlc.ErrNoWitness, []string{"prunes witnesses", "a node that keeps them"}},
 		{swap.StateClaimed, unsent(otherchain.ErrEstimate), []string{"claimed: the other chain's node gives no fee estimate", "nothing was sent"}},
 		{"", swap.ErrOtherChain, []string{"another chain or network"}},
