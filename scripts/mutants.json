@@ -11260,6 +11260,204 @@
       "find": "\t\t\tif e.Block != \"\" {",
       "replace": "\t\t\tif false {",
       "why": "An entry's block is hex of any length. A copy is written by a wallet and needs none, and a long one would stay in a record that only grows."
+    },
+    {
+      "id": "soq-swap-store-lock-is-shared",
+      "file": "cmd/soq-swap/lock_flock.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestASecondProcessOnTheStoreSignsNothing",
+      "find": "syscall.LOCK_EX|syscall.LOCK_NB",
+      "replace": "syscall.LOCK_SH|syscall.LOCK_NB",
+      "why": "A lock that two processes can hold at once holds nothing: each of them funds the lock of one swap, and one secret opens both outputs."
+    },
+    {
+      "id": "soq-swap-open-takes-no-lock",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestASecondProcessOnTheStoreSignsNothing",
+      "find": "\trelease, err := lockDir(o.store)",
+      "replace": "\trelease, err := func() {}, error(nil)",
+      "why": "Every command reaches the store through open. Without the lock there a second process takes a swap and signs beside the first."
+    },
+    {
+      "id": "soq-swap-rate-flag-on-a-main-network",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestTheFiguresAreTheSDKs",
+      "find": "\t} else if o.testFee != 0 && name == string(otherchain.Mainnet) {",
+      "replace": "\t} else if o.testFee != 0 && name == \"\" {",
+      "why": "On a main network the rate of a claim is the node's estimate. A flag that names a lower one leaves a claim waiting past its margin."
+    },
+    {
+      "id": "soq-swap-soqucoin-depth-beside-the-lines",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestTheFiguresAreTheSDKs",
+      "find": "\t\treturn htlc.MinDepth(s.Amount, line30, line120), htlc.DefaultInclusion",
+      "replace": "\t\treturn 30, htlc.DefaultInclusion",
+      "why": "The machine's depth on Soqucoin is read from the lines the leg audits under. A depth set beside them shows the secret for a lock below the depth of its amount."
+    },
+    {
+      "id": "soq-swap-other-chain-depth-of-its-own",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestTheFiguresAreTheSDKs",
+      "find": "\treturn otherchain.MinDepth(otherchain.Chain(s.Chain)), lockpair.MinInclusion(s.Chain)",
+      "replace": "\treturn 1, lockpair.MinInclusion(s.Chain)",
+      "why": "The depth on Bitcoin, Litecoin and Dogecoin is the package's floor for the chain. The command sets none of its own."
+    },
+    {
+      "id": "soq-swap-figures-of-the-other-side",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestTheFiguresAreTheSDKs",
+      "find": "\tp.R.Depth, p.R.Inclusion = figures(r)",
+      "replace": "\tp.R.Depth, p.R.Inclusion = figures(i)",
+      "why": "Each chain runs under the figures of its own side. With the other side's, a lock on Bitcoin waits Soqucoin's count or a lock on Soqucoin Bitcoin's."
+    },
+    {
+      "id": "soq-swap-a-new-leg-each-call",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestTheFiguresAreTheSDKs",
+      "find": "\tif l := e.legs[key]; l != nil {",
+      "replace": "\tif l := e.legs[key]; l != nil && key == \"\" {",
+      "why": "A leg keeps what it read of its node's mempool. A new leg each pass reads a large mempool from the start and never funds."
+    },
+    {
+      "id": "soq-swap-other-node-not-named",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestACommandThatCannotWriteItsMessageStoresNothing",
+      "find": "\t} else if e.getenv(\"SOQ_OTHER_RPC_URL\") == \"\" {",
+      "replace": "\t} else if e.getenv(\"SOQ_OTHER_RPC_URL\") == \"\\x00\" {",
+      "why": "With no node of the other chain named the command says so before it stores a swap, and does not run on to a client of no address."
+    },
+    {
+      "id": "soq-swap-store-before-the-out-file",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestACommandThatCannotWriteItsMessageStoresNothing",
+      "find": "\tif o.out == \"\" {",
+      "replace": "\tif o.out == \"\\x00\" {",
+      "why": "take stores the swap with its secret before it writes the terms. With no file named the record would stand and nobody would hold its terms."
+    },
+    {
+      "id": "soq-swap-inputs-without-the-mempool",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestOwnInputs",
+      "find": "\t\tout, err := node.GetTxOut(ctx, txid, uint32(vout), true)",
+      "replace": "\t\tout, err := node.GetTxOut(ctx, txid, uint32(vout), false)",
+      "why": "An output a waiting transaction spends is no input: the node refuses the funding after it was signed and recorded."
+    },
+    {
+      "id": "soq-swap-inputs-unconfirmed",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestOwnInputs",
+      "find": "\t\tif out == nil || out.Confirmations < 1 || ",
+      "replace": "\t\tif out == nil || out.Confirmations < 0 || ",
+      "why": "A funding that spends an unconfirmed output is undone with it."
+    },
+    {
+      "id": "soq-swap-inputs-of-another-script",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestOwnInputs",
+      "find": "out.ScriptPubKey.Hex != hex.EncodeToString(script) ||",
+      "replace": "len(script) == 0 ||",
+      "why": "An output that pays another script is not the party's to sign for, and the node refuses the funding after it was recorded."
+    },
+    {
+      "id": "soq-swap-inputs-immature-coinbase",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestOwnInputs",
+      "find": "\t\t\tout.Coinbase && out.Confirmations < network.CoinbaseMaturity {",
+      "replace": "\t\t\tout.Coinbase && out.Confirmations < 0 {",
+      "why": "A coinbase output below maturity cannot be spent, and a funding built on it is refused after it was signed and recorded."
+    },
+    {
+      "id": "soq-swap-inputs-named-twice",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestOwnInputs",
+      "find": "err != nil || named[key] {",
+      "replace": "err != nil {",
+      "why": "An outpoint named twice gives a funding that spends one output twice, refused after it was signed and recorded."
+    },
+    {
+      "id": "soq-swap-request-does-not-wait",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestARequestNobodyAnswersStoresNothing",
+      "find": "err != nil && e.now().Unix() <= req.AnswerBy && ctx.Err() == nil;",
+      "replace": "err != nil && e.now().Unix() <= req.AnswerBy-1_000_000 && ctx.Err() == nil;",
+      "why": "The taker waits for the terms until the end of its wait. A request that ends at once leaves the maker with a lock nobody answers."
+    },
+    {
+      "id": "soq-swap-request-names-the-keys-crossed",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestTheOpeningStoresOneSwapOnEachSide",
+      "find": "\t\treq.ClaimKeyHash, err = p.I.KeyHash(ctx)",
+      "replace": "\t\treq.RefundKeyHash, err = p.I.KeyHash(ctx)",
+      "why": "The request names the taker's key on each chain for the lock it spends there. Crossed, neither lock pays a key the taker holds on its chain."
+    },
+    {
+      "id": "soq-swap-pass-has-no-time",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAPassHasATimeOfItsOwn",
+      "find": "\tctx, cancel := context.WithTimeout(ctx, e.passTime)",
+      "replace": "\tctx, cancel := context.WithCancel(ctx)",
+      "why": "A pass over one swap has its own time. Without it a node that answers nothing holds every other swap of the store behind it."
+    },
+    {
+      "id": "soq-swap-pass-in-the-other-role",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAnErrorThatHoldsTheSecretIsNotPrinted",
+      "find": "\tif r.Role == swap.Initiator {",
+      "replace": "\tif r.Role == swap.Responder {",
+      "why": "A record is stepped by the machine of its role. The other machine refuses it, and the swap takes no step."
+    },
+    {
+      "id": "soq-swap-prints-an-error-with-the-secret",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAnErrorThatHoldsTheSecretIsNotPrinted",
+      "find": "\t\t\terr = errors.New(\"an error whose text held the swap's secret or key is not printed\")",
+      "replace": "\t\t\t_ = v",
+      "why": "The command prints what a pass answered. An error that carries the secret would put it in a terminal and a log before any chain shows it."
+    },
+    {
+      "id": "soq-swap-secret-in-another-case",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAnErrorThatHoldsTheSecretIsNotPrinted",
+      "find": "strings.Contains(strings.ToLower(err.Error()), hex.EncodeToString(v))",
+      "replace": "strings.Contains(err.Error(), hex.EncodeToString(v))",
+      "why": "A node that prints hex in capitals prints the same secret."
+    },
+    {
+      "id": "soq-swap-waits-while-a-mempool-is-read",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestThePassesOverAStore",
+      "find": "\t\tif !unread {",
+      "replace": "\t\tif unread || !unread {",
+      "why": "While a leg reads a large mempool the next pass follows at once. A pass that waits reads more slowly than the mempool grows, and no funding is signed."
+    },
+    {
+      "id": "soq-swap-says-sent-where-nothing-left",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestExplainNamesWhatAPassAnswered",
+      "find": "\tif errors.Is(err, swap.ErrUnsent) {",
+      "replace": "\tif err != nil {",
+      "why": "\"Nothing was sent\" is printed for ErrUnsent alone. After any other error a node may hold the transaction, and an operator told otherwise signs a second one."
     }
   ]
 }
