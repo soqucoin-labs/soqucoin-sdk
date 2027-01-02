@@ -167,7 +167,7 @@ func (e *env) leg(o *options, s swap.Side) (swap.Leg, error) {
 	if !ok {
 		return nil, fmt.Errorf("no network of %s starts at block %s", s.Chain, s.Network)
 	}
-	key := string(s.Chain) + " " + name
+	key := string(s.Chain) + " " + s.Network // the genesis hash: one name covers three test networks of Bitcoin
 	if l := e.legs[key]; l != nil {
 		return l, nil
 	}
@@ -270,8 +270,8 @@ func (e *env) party(o *options, s *swap.Store, i, r swap.Side) (swap.Party, erro
 }
 
 // opening opens the store and returns the party of an offer's two sides, for
-// a command that names the file it will write: one that could not write its
-// message stores nothing.
+// a command that names the file it will write: one that names none stores
+// nothing.
 func (e *env) opening(o *options, offer swap.Offer) (swap.Party, func(), error) {
 	if o.out == "" {
 		return swap.Party{}, nil, errors.New("-out: the command needs the file it writes")
@@ -289,7 +289,13 @@ func (e *env) opening(o *options, offer swap.Offer) (swap.Party, func(), error) 
 
 // message reads a file and parses it as one message of a swap.
 func message[T any](path, what string, parse func([]byte) (T, error)) (T, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // the operator's own path
+	var b []byte
+	f, err := os.Open(path) //nolint:gosec // the operator's own path
+	if err == nil {
+		// No more is read than a message may hold and one byte, which parse refuses.
+		b, err = io.ReadAll(io.LimitReader(f, swap.MaxMessageBytes+1))
+		_ = f.Close()
+	}
 	if err != nil {
 		var none T
 		return none, fmt.Errorf("-%s: %w", what, err)
@@ -347,24 +353,27 @@ func (e *env) request(ctx context.Context, o *options) error {
 	if err := write(o.out, b, err); err != nil {
 		return err
 	}
-	// A file that is not there yet, or not whole yet, is read again.
-	terms, err := message(o.terms, "terms", swap.ParseTerms)
-	for ; err != nil && e.now().Unix() <= req.AnswerBy && ctx.Err() == nil; terms, err = message(o.terms, "terms", swap.ParseTerms) {
-		e.sleep(ctx, time.Second)
+	// Until the end of the wait the terms are read again and accepted again:
+	// the file may not be there or whole yet, or be an earlier request's, and a
+	// node may give Accept no answer. The key is held all that time.
+	for machine := (&swap.ResponderMachine{Party: p}); ; e.sleep(ctx, time.Second) {
+		terms, err := message(o.terms, "terms", swap.ParseTerms)
+		var swapID swap.ID
+		if err == nil {
+			swapID, err = machine.Accept(ctx, offer, req, terms, raw)
+		}
+		if err == nil {
+			_, err = fmt.Fprintln(e.stdout, swapID)
+			return err
+		} else if e.now().Unix() > req.AnswerBy || ctx.Err() != nil {
+			return fmt.Errorf("no terms were accepted, and a new request draws a new key: %w", err)
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("no terms were accepted, nothing is stored, and a new request draws a new key: %w", err)
-	}
-	swapID, err := (&swap.ResponderMachine{Party: p}).Accept(ctx, offer, req, terms, raw)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(e.stdout, swapID)
-	return err
 }
 
 // take is the maker's answer to a request: the terms of a swap, written to
 // -out once the store holds the record with its secret (InitiatorMachine.Take).
+// A swap whose terms could not be written is withdrawn.
 func (e *env) take(ctx context.Context, o *options) error {
 	offer, errO := message(o.offer, "offer", swap.ParseOffer)
 	req, errR := message(o.request, "request", swap.ParseRequest)
@@ -376,14 +385,16 @@ func (e *env) take(ctx context.Context, o *options) error {
 		return err
 	}
 	defer release()
-	terms, err := (&swap.InitiatorMachine{Party: p}).Take(ctx, offer, req)
+	machine := &swap.InitiatorMachine{Party: p}
+	terms, err := machine.Take(ctx, offer, req)
 	if err != nil {
 		return err
 	}
 	id, errID := terms.ID()
 	b, err := terms.Encode()
 	if err := write(o.out, b, errors.Join(err, errID)); err != nil {
-		return err
+		// Nobody received these terms: the swap is given up before a pass funds it.
+		return errors.Join(err, machine.Withdraw(id))
 	}
 	_, err = fmt.Fprintln(e.stdout, id)
 	return err
@@ -409,24 +420,32 @@ func (e *env) pass(ctx context.Context, o *options, s *swap.Store, id swap.ID) (
 	if r.Role == swap.Initiator {
 		step = (&swap.InitiatorMachine{Party: p}).Step
 	}
-	state, err := step(ctx, id)
+	state, stepErr := step(ctx, id)
+	if stepErr == nil {
+		return state, nil
+	}
+	// The record is read again: the pass may have learned the secret it echoes.
+	if r, err = s.Get(id); err != nil {
+		return state, fmt.Errorf("a pass failed, and its error is not printed: the record was not read again: %w", err)
+	}
 	held := [][]byte{r.Key}
 	if r.Secret != nil {
 		held = append(held, r.Secret[:])
 	}
 	for _, v := range held {
-		if err != nil && len(v) > 0 && strings.Contains(strings.ToLower(err.Error()), hex.EncodeToString(v)) {
-			err = errors.New("an error whose text held the swap's secret or key is not printed")
+		if len(v) > 0 && strings.Contains(strings.ToLower(stepErr.Error()), hex.EncodeToString(v)) {
+			return state, errors.New("an error whose text held the swap's secret or key is not printed")
 		}
 	}
-	return state, err
+	return state, stepErr
 }
 
 // passes makes one pass after another over every swap of the store, and
 // prints a swap's state when it changed. It ends once every swap is closed
-// clean, complete or refunded, or at an interrupt. A swap closed lost is
-// passed again: its close was decided on the other lock, and the machine
-// takes back an output of the party's own lock only on a later pass. While a leg reads a large mempool for a funding that
+// clean, complete or refunded with no error, or at an interrupt. A swap
+// closed lost is passed again: its close was decided on the other lock, and
+// the machine takes back an output of the party's own lock only on a later
+// pass. While a leg reads a large mempool for a funding that
 // waits (otherchain.ErrMempoolUnread) the next pass follows at once: a pass
 // that waited would read more slowly than the mempool grows.
 func (e *env) passes(ctx context.Context, o *options) error {
@@ -452,7 +471,7 @@ func (e *env) passes(ctx context.Context, o *options) error {
 				said[id] = line
 				_, _ = fmt.Fprintf(e.stdout, "%s %s %s\n", e.now().UTC().Format(time.RFC3339), id, line)
 			}
-			if !strings.HasPrefix(string(state), "closed-") || state == swap.ClosedLost {
+			if !strings.HasPrefix(string(state), "closed-") || state == swap.ClosedLost || err != nil {
 				open++
 			}
 			unread = unread || errors.Is(err, otherchain.ErrMempoolUnread)

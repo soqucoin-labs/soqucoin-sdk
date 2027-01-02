@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Soqucoin Labs Inc.
 // Distributed under the MIT software license, see LICENSE.
 
+//go:build linux || darwin || freebsd || netbsd || openbsd || dragonfly
+
 package main
 
 import (
@@ -18,6 +20,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -79,7 +83,7 @@ func newFake(t *testing.T, answer func(string, []json.RawMessage) (any, error)) 
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.mu.Lock()
 		f.calls = append(f.calls, req.Method)
-		hang := f.hang
+		hang, answer := f.hang, f.answer
 		f.mu.Unlock()
 		if hang {
 			select {
@@ -88,7 +92,7 @@ func newFake(t *testing.T, answer func(string, []json.RawMessage) (any, error)) 
 			}
 			return
 		}
-		result, err := f.answer(req.Method, req.Params)
+		result, err := answer(req.Method, req.Params)
 		reply := map[string]any{"result": result, "error": nil, "id": 1}
 		if err != nil {
 			reply = map[string]any{"result": nil, "error": map[string]any{"code": -5, "message": err.Error()}, "id": 1}
@@ -99,6 +103,15 @@ func newFake(t *testing.T, answer func(string, []json.RawMessage) (any, error)) 
 	t.Cleanup(f.srv.Close)
 	t.Cleanup(func() { close(done) })
 	return f
+}
+
+// set replaces what the node answers, and returns what it answered before.
+func (f *fake) set(answer func(string, []json.RawMessage) (any, error)) func(string, []json.RawMessage) (any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	was := f.answer
+	f.answer = answer
+	return was
 }
 
 func (f *fake) asked() int {
@@ -405,12 +418,117 @@ func TestACommandThatCannotWriteItsMessageStoresNothing(t *testing.T) {
 	if _, err := os.Stat(b.maker.store); !errors.Is(err, os.ErrNotExist) || b.soq.asked()+b.btc.asked() != 0 {
 		t.Errorf("the store was made (%v) or a node asked, want neither", err)
 	}
+	env := b.maker.e.getenv
 	b.maker.e.getenv = func(k string) string {
 		return map[string]string{"SOQ_SWAP_PASSPHRASE": passphrase, "SOQ_KEYSTORE_PASSPHRASE": passphrase}[k]
 	}
 	err = b.maker.e.run(context.Background(), b.maker.args("take", "-offer", b.offer, "-request", request, "-out", filepath.Join(b.dir, "terms.json")))
 	if err == nil || !strings.Contains(err.Error(), "SOQ_OTHER_RPC_URL") || len(b.maker.records(t)) != 0 {
 		t.Errorf("take with no node of Bitcoin named: %v, want it refused with nothing stored", err)
+	}
+	// Terms the maker could not write reach nobody. The swap is withdrawn
+	// before a pass can fund it, and the offer is taken again.
+	b.maker.e.getenv, b.maker.e.legs = env, nil // the legs of the other environment go with it
+	err = b.maker.e.run(context.Background(), b.maker.args("take", "-offer", b.offer, "-request", request, "-out", filepath.Join(b.dir, "none", "terms.json")))
+	made := b.maker.records(t)
+	if err == nil || len(made) != 1 {
+		t.Fatalf("take into a directory that is not there: %v and %d records, want an error and the one record", err, len(made))
+	}
+	if last := made[0].Entries[len(made[0].Entries)-1]; last.Kind != swap.EntryClosed || last.Outcome != swap.OutcomeClean {
+		t.Errorf("the swap whose terms were not written ends in %+v, want it closed clean", last)
+	}
+	if err := b.maker.e.run(context.Background(), b.maker.args("take", "-offer", b.offer, "-request", request, "-out", filepath.Join(b.dir, "terms.json"))); err != nil {
+		t.Errorf("the offer taken again after the withdrawal: %v", err)
+	}
+}
+
+// TestARequestHoldsItsKeyUntilItsTermsAreAccepted holds the taker's wait: terms
+// an earlier request left in the file, and a node that gives Accept no answer,
+// end no request. The maker stored its swap under the key this request named,
+// and a request made again would name another.
+func TestARequestHoldsItsKeyUntilItsTermsAreAccepted(t *testing.T) {
+	earlier := newBench(t)
+	earlier.open(t)
+	stale, err := os.ReadFile(filepath.Join(earlier.dir, "terms.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBench(t)
+	request, made := filepath.Join(b.dir, "request.json"), filepath.Join(b.dir, "made.json")
+	terms := b.file(t, "terms.json", func() ([]byte, error) { return stale, nil })
+	asked := make(chan error, 1)
+	go func() {
+		asked <- b.taker.e.run(context.Background(), b.taker.args("request", "-offer", b.offer, "-board", board, "-out", request, "-terms", terms))
+	}()
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(2 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	wait("the taker wrote no request", func() bool { _, err := os.Stat(request); return err == nil })
+	if err := b.maker.e.run(context.Background(), b.maker.args("take", "-offer", b.offer, "-request", request, "-out", made)); err != nil {
+		t.Fatalf("take: %v", err)
+	}
+	none := func(string, []json.RawMessage) (any, error) { return nil, errors.New("no answer") }
+	soq, btc := b.soq.set(none), b.btc.set(none)
+	n := b.soq.asked() + b.btc.asked()
+	data, err := os.ReadFile(made)
+	if err == nil {
+		err = os.WriteFile(terms, data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait("the taker asked no node for the maker's terms", func() bool { return b.soq.asked()+b.btc.asked() > n })
+	select {
+	case err := <-asked:
+		t.Fatalf("the request ended while its nodes gave no answer: %v", err)
+	default:
+	}
+	b.soq.set(soq)
+	b.btc.set(btc)
+	if err := <-asked; err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	data, err = os.ReadFile(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := swap.ParseRequest(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := b.taker.records(t)
+	if len(taken) != 1 {
+		t.Fatalf("%d records, want the one swap", len(taken))
+	}
+	if key, err := otherchain.NewKey(taken[0].Key); err != nil {
+		t.Fatal(err)
+	} else if hash := key.KeyHash(); !bytes.Equal(hash[:], req.RefundKeyHash) {
+		t.Error("the record holds another key than the request named")
+	}
+}
+
+// TestAMessageFileIsReadToItsLimit holds the read of a message: a file of any
+// length costs the command no more than a message and one byte.
+func TestAMessageFileIsReadToItsLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "terms.json")
+	f, err := os.Create(path) //nolint:gosec // a file of the test
+	if err == nil {
+		err = errors.Join(f.Truncate(1<<28), f.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = message(path, "terms", swap.ParseTerms)
+	runtime.ReadMemStats(&after)
+	if read := after.TotalAlloc - before.TotalAlloc; err == nil || read > 1<<20 {
+		t.Errorf("a file of 256 MiB: %v after %d bytes allocated, want it refused within a message's length", err, read)
 	}
 }
 
@@ -439,6 +557,32 @@ func TestAnErrorThatHoldsTheSecretIsNotPrinted(t *testing.T) {
 			}
 		}
 		release()
+	}
+	// A pass can learn the secret and fail with it in one go: the error is held
+	// to the record as the pass left it.
+	secret, p := b.maker.records(t)[0].Secret, b.taker
+	r := p.records(t)[0]
+	s, release, err := p.e.open(p.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	learned := false
+	echo := func(string, []json.RawMessage) (any, error) {
+		if next := *r; !learned {
+			learned = true
+			next.Secret = secret
+			next.Entries = append(slices.Clone(r.Entries), swap.Entry{Kind: swap.EntrySecretSeen, Lock: swap.LockR, TxID: strings.Repeat("cd", 32), Time: time.Now().Unix()})
+			if err := s.Put(&next); err != nil {
+				t.Errorf("the record with the secret: %v", err)
+			}
+		}
+		return nil, errors.New("the node echoes " + hex.EncodeToString(secret[:]))
+	}
+	b.soq.set(echo)
+	b.btc.set(echo)
+	if _, err := p.e.pass(context.Background(), p.options(), s, r.ID); err == nil || strings.Contains(err.Error(), hex.EncodeToString(secret[:])) {
+		t.Errorf("a pass that learned the secret and failed with it answered %v, want the secret withheld", err)
 	}
 }
 
@@ -573,6 +717,12 @@ func TestThePassesOverAStore(t *testing.T) {
 	if err := p.e.run(ctx, p.args("run")); err != nil || script.calls != 1 {
 		t.Errorf("run under an interrupt: %v after %d passes, want it to end after one", err, script.calls)
 	}
+	// A close that came with an error is no close yet: the pass is made again.
+	script.answers, script.calls = []answer{{swap.ClosedComplete, errors.New("node I gave no answer")}, {swap.ClosedComplete, nil}}, 0
+	p.e.sleep = func(context.Context, time.Duration) {}
+	if err := p.e.run(context.Background(), p.args("run")); err != nil || script.calls != 2 {
+		t.Errorf("run over a close with an error: %v after %d passes, want a second pass", err, script.calls)
+	}
 	// A swap closed lost is passed again: the machine sends the refund of the
 	// party's own lock only after that close. Each other close ends the loop.
 	for state, want := range map[swap.State]int{swap.ClosedLost: 3, swap.ClosedRefunded: 1, swap.ClosedClean: 1} {
@@ -675,6 +825,23 @@ func TestTheFiguresAreTheSDKs(t *testing.T) {
 	p, err := b.maker.e.party(b.maker.options(), nil, b.o.Gives, b.o.Wants)
 	if err != nil || p.I.Depth != types.MaxReorgDepth || p.I.Inclusion != htlc.DefaultInclusion || p.R.Depth != 6 || p.R.Inclusion != 3 || p.I.Leg == p.R.Leg {
 		t.Errorf("the party of Soqucoin for Bitcoin: %+v, %+v (%v), want 288 and 30 on lock I, 6 and 3 on lock R", p.I, p.R, err)
+	}
+	// One leg a network: a leg holds its node to one genesis block, and one
+	// name covers several test networks of Bitcoin.
+	params, err := otherchain.ParamsFor(otherchain.Bitcoin, otherchain.Testnet)
+	if err != nil || len(params.GenesisHashes()) < 2 {
+		t.Fatalf("Bitcoin's test networks: %v", err)
+	}
+	var legs []swap.Leg
+	for _, genesis := range append(params.GenesisHashes()[:2:2], params.GenesisHashes()[0]) {
+		l, err := b.maker.e.leg(b.maker.options(), swap.Side{Chain: lockpair.Bitcoin, Network: genesis})
+		if err != nil {
+			t.Fatal(err)
+		}
+		legs = append(legs, l)
+	}
+	if legs[0] == legs[1] || legs[0] != legs[2] {
+		t.Error("two test networks of Bitcoin share a leg, or one network has two")
 	}
 	if n := b.soq.asked() + b.btc.asked(); n != 0 {
 		t.Errorf("the nodes were asked %d times, want none", n)

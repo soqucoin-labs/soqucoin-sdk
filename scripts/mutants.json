@@ -11392,8 +11392,8 @@
       "file": "cmd/soq-swap/main.go",
       "package": "./cmd/soq-swap",
       "test": "TestARequestNobodyAnswersStoresNothing",
-      "find": "err != nil && e.now().Unix() <= req.AnswerBy && ctx.Err() == nil;",
-      "replace": "err != nil && e.now().Unix() <= req.AnswerBy-1_000_000 && ctx.Err() == nil;",
+      "find": "\t\t} else if e.now().Unix() > req.AnswerBy || ctx.Err() != nil {",
+      "replace": "\t\t} else if e.now().Unix() > req.AnswerBy-1_000_000 || ctx.Err() != nil {",
       "why": "The taker waits for the terms until the end of its wait. A request that ends at once leaves the maker with a lock nobody answers."
     },
     {
@@ -11428,8 +11428,8 @@
       "file": "cmd/soq-swap/main.go",
       "package": "./cmd/soq-swap",
       "test": "TestAnErrorThatHoldsTheSecretIsNotPrinted",
-      "find": "\t\t\terr = errors.New(\"an error whose text held the swap's secret or key is not printed\")",
-      "replace": "\t\t\t_ = v",
+      "find": "\t\t\treturn state, errors.New(\"an error whose text held the swap's secret or key is not printed\")",
+      "replace": "\t\t\tcontinue",
       "why": "The command prints what a pass answered. An error that carries the secret would put it in a terminal and a log before any chain shows it."
     },
     {
@@ -11437,8 +11437,8 @@
       "file": "cmd/soq-swap/main.go",
       "package": "./cmd/soq-swap",
       "test": "TestAnErrorThatHoldsTheSecretIsNotPrinted",
-      "find": "strings.Contains(strings.ToLower(err.Error()), hex.EncodeToString(v))",
-      "replace": "strings.Contains(err.Error(), hex.EncodeToString(v))",
+      "find": "strings.Contains(strings.ToLower(stepErr.Error()), hex.EncodeToString(v))",
+      "replace": "strings.Contains(stepErr.Error(), hex.EncodeToString(v))",
       "why": "A node that prints hex in capitals prints the same secret."
     },
     {
@@ -11464,8 +11464,8 @@
       "file": "cmd/soq-swap/main.go",
       "package": "./cmd/soq-swap",
       "test": "TestThePassesOverAStore",
-      "find": "\t\t\tif !strings.HasPrefix(string(state), \"closed-\") || state == swap.ClosedLost {",
-      "replace": "\t\t\tif !strings.HasPrefix(string(state), \"closed-\") {",
+      "find": "\"closed-\") || state == swap.ClosedLost || err != nil {",
+      "replace": "\"closed-\") || err != nil {",
       "why": "A machine closes a swap lost on the other lock, and sends the refund of the party's own lock on a later pass. A loop that ends at that close leaves the refund unsent."
     },
     {
@@ -11476,6 +11476,60 @@
       "find": "\tswap.ClosedLost:     \"the other side's spend won;",
       "replace": "\tswap.ClosedClean:    \"the other side's spend won;",
       "why": "A swap closed lost keeps run going. The operator is told why, and that a coin of the party's own lock is still taken back."
+    },
+    {
+      "id": "soq-swap-leg-kept-by-the-network-name",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestTheFiguresAreTheSDKs",
+      "find": "\tkey := string(s.Chain) + \" \" + s.Network //",
+      "replace": "\tkey := string(s.Chain) + \" \" + name //",
+      "why": "A leg holds its node to one genesis block, and one name covers three test networks of Bitcoin. A leg kept by the name serves a swap of another network, whose every call then fails."
+    },
+    {
+      "id": "soq-swap-take-keeps-a-swap-nobody-received",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestACommandThatCannotWriteItsMessageStoresNothing",
+      "find": "\t\treturn errors.Join(err, machine.Withdraw(id))",
+      "replace": "\t\treturn err",
+      "why": "Terms that could not be written reached nobody. Left open, the swap is funded by the next pass for a taker that never saw it, and holds the offer."
+    },
+    {
+      "id": "soq-swap-request-ends-at-a-failed-accept",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestARequestHoldsItsKeyUntilItsTermsAreAccepted",
+      "find": "\t\t\tswapID, err = machine.Accept(ctx, offer, req, terms, raw)",
+      "replace": "\t\t\tif swapID, err = machine.Accept(ctx, offer, req, terms, raw); err != nil {\n\t\t\t\treturn err\n\t\t\t}",
+      "why": "The maker stored its swap under the key the request named. A request that ends at terms left by an earlier one, or at a node that gave no answer, loses that key while the maker funds."
+    },
+    {
+      "id": "soq-swap-error-held-to-the-record-before-the-pass",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAnErrorThatHoldsTheSecretIsNotPrinted",
+      "find": "\tif r, err = s.Get(id); err != nil {",
+      "replace": "\tif _, err = s.Get(id); err != nil {",
+      "why": "A responder's pass can write the secret and fail with an error that carries it. Held to the record read before the pass, that error is printed."
+    },
+    {
+      "id": "soq-swap-an-error-at-a-close-ends-the-loop",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestThePassesOverAStore",
+      "find": "|| state == swap.ClosedLost || err != nil {",
+      "replace": "|| state == swap.ClosedLost {",
+      "why": "A machine can answer a closed state beside an error of the node it could not read. The loop makes the pass again before it takes the swap as closed."
+    },
+    {
+      "id": "soq-swap-message-file-read-whole",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAMessageFileIsReadToItsLimit",
+      "find": "swap.MaxMessageBytes+1))",
+      "replace": "1<<30))",
+      "why": "A message is 4,096 bytes at most. A file of any length read whole can end the request, and with it the only copy of the taker's key."
     }
   ]
 }

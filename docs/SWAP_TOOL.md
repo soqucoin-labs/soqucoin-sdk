@@ -4,6 +4,8 @@
 
 The command's tests run against scripted nodes. No test has run it against a real node yet. Treat it as untested on a main network.
 
+Read [Where your coin ends up](#where-your-coin-ends-up) before you swap. This version can't move the coin a swap pays you on the other chain.
+
 ## What you need
 
 | You need | Why |
@@ -11,7 +13,7 @@ The command's tests run against scripted nodes. No test has run it against a rea
 | Your own Soqucoin node | It runs no wallet. The command signs with your keystore. |
 | Your own node of the other chain | Run it with its wallet and `-txindex`. The wallet funds the lock there. |
 | Both nodes on the loopback address | The client refuses any other address. A tunnel that ends on your machine works. |
-| A store directory on a local disk | The command locks it. |
+| A store directory on a local disk | The command locks it. Use one store for each other chain. |
 
 ### One node for each chain
 
@@ -52,7 +54,13 @@ soq-swap run     -store D -keystore F -address A -inputs TXID:N
 
 The two of you pass three files: the offer, the request and the terms. None holds a secret.
 
+The files aren't signed. Read the offer's amounts before you answer it. Pass the files over a channel you trust. Both commands print the swap's identifier. Compare the two before either of you starts `run`.
+
 `request` keeps running until the terms arrive or the wait ends. The wait is the offer's `answer_seconds`. It draws your key of the other chain and keeps it in memory. The key reaches the disk inside the sealed record. Did the command stop while it waited? Then it stored nothing. Run it again. The new request names a new key. Send the new file.
+
+A terms file left by an earlier request is passed over. A node that gives no answer doesn't end the request. The command tries again until the wait ends.
+
+`take` gives the swap up if it can't write the terms. Run it again.
 
 Stop `run` with Ctrl-C. A stop at any moment is safe. The record is on disk before each transaction is sent.
 
@@ -85,7 +93,15 @@ Fees are the node's estimate. A test network's node often gives no estimate. The
 
 Your Soqucoin node has no wallet. Name the outputs to fund from with `-inputs`. Write each as `txid:vout` and separate them by commas. They must be confirmed outputs of `-address`. The command reads each from the node when it funds. It refuses an output that is spent, unconfirmed or paying another address. It refuses an immature coinbase output too.
 
+One funding spends every output you name. The change goes back to `-address`. Name new outputs before the next funding.
+
 Do you claim on Soqucoin and fund on the other chain? Then name no inputs.
+
+## Where your coin ends up
+
+On Soqucoin a claim and a refund pay `-address`.
+
+On the other chain they pay the swap's own key. That key is sealed in the swap's record. This version has no command that moves that coin on. It has none that shows the key. Keep the store and its passphrase until a version does.
 
 ## Keys and signing
 
@@ -119,7 +135,7 @@ A node that doesn't answer costs one pass of one swap. The next pass reads every
 | `claiming` | A claim is intended or signed. No node holds it. | Read the error beside it. |
 | `claimed` | Your claim waits or isn't deep enough yet. | Wait. |
 | `refunding` | The command is taking your own lock back. | Wait. |
-| `closed-complete` | Each side has the other's coin. | Nothing. |
+| `closed-complete` | Your claim of the other side's coin is deep enough. | Nothing. |
 | `closed-refunded` | Both locks went back. | Nothing. |
 | `closed-clean` | The swap ended before anything was signed. | Nothing. |
 | `closed-lost` | Your claim lost to a spend of the other side. | Read the section below. |
@@ -164,6 +180,7 @@ This version has no step by hand. It can't send a refund of your choice or adopt
 | Not built | Until then |
 |---|---|
 | Making an offer | The maker's program or a board's client writes the offer file. |
+| Moving coin off a swap's key | Keep the store and its passphrase. |
 | A refund by hand | Keep the store and its passphrase. |
 | Giving a swap up | Let it run to its refund. |
 | A mark for a restored record | Never put an older record back. |
