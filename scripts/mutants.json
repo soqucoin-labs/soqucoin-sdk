@@ -11392,8 +11392,8 @@
       "file": "cmd/soq-swap/main.go",
       "package": "./cmd/soq-swap",
       "test": "TestARequestNobodyAnswersStoresNothing",
-      "find": "\t\t} else if e.now().Unix() > req.AnswerBy || ctx.Err() != nil {",
-      "replace": "\t\t} else if e.now().Unix() > req.AnswerBy-1_000_000 || ctx.Err() != nil {",
+      "find": "\tfor ; e.now().Unix() <= req.AnswerBy && ctx.Err() == nil; e.sleep(ctx, time.Second) {",
+      "replace": "\tfor ; e.now().Unix() <= req.AnswerBy-1_000_000 && ctx.Err() == nil; e.sleep(ctx, time.Second) {",
       "why": "The taker waits for the terms until the end of its wait. A request that ends at once leaves the maker with a lock nobody answers."
     },
     {
@@ -11530,6 +11530,42 @@
       "find": "swap.MaxMessageBytes+1))",
       "replace": "1<<30))",
       "why": "A message is 4,096 bytes at most. A file of any length read whole can end the request, and with it the only copy of the taker's key."
+    },
+    {
+      "id": "soq-swap-terms-accepted-after-the-wait",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestARequestNobodyAnswersStoresNothing",
+      "find": "\tfor ; e.now().Unix() <= req.AnswerBy && ctx.Err() == nil; e.sleep(ctx, time.Second) {",
+      "replace": "\tfor ; e.now().Unix() <= req.AnswerBy+120 && ctx.Err() == nil; e.sleep(ctx, time.Second) {",
+      "why": "The maker planned the lock heights for the end of the taker's wait. Terms that arrive after it are accepted by nobody."
+    },
+    {
+      "id": "soq-swap-request-leaves-before-its-nodes-answer",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestARequestNobodyAnswersStoresNothing",
+      "find": "\t_, errI := p.I.Tip(ctx, offer.Gives)",
+      "replace": "\t_, errI := p.I.Tip(ctx, offer.Gives)\n\terrI = nil",
+      "why": "A taker whose node gives no answer, or is of another network, fails every Accept of its wait. Its request stays with it, or the maker stores and funds a swap nobody accepts."
+    },
+    {
+      "id": "soq-swap-address-of-another-network",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAnAddressOfAnotherNetworkIsRefused",
+      "find": "\tif err := address.Validate(network.HRP, o.address); err != nil {",
+      "replace": "\tif err := address.Validate(network.HRP, o.address); err != nil && o.address == \"\" {",
+      "why": "The opening reads the key of -address and no more. An address of another network is stored in the terms and refused at the first spend on Soqucoin, with the other lock funded."
+    },
+    {
+      "id": "soq-swap-a-message-not-known-durable-ends-the-command",
+      "file": "cmd/soq-swap/main.go",
+      "package": "./cmd/soq-swap",
+      "test": "TestAMessageAtItsPathIsPublished",
+      "find": "\tif errors.Is(err, atomicfile.ErrWrittenNotDurable) {",
+      "replace": "\tif false {",
+      "why": "A message at its path may have been read. A request that ends there loses the key the maker's record names, and a take that withdraws there leaves the taker with terms of a swap given up."
     }
   ]
 }

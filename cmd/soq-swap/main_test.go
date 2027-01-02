@@ -29,6 +29,7 @@ import (
 
 	"github.com/soqucoin-labs/soqucoin-sdk/address"
 	"github.com/soqucoin-labs/soqucoin-sdk/htlc"
+	"github.com/soqucoin-labs/soqucoin-sdk/internal/atomicfile"
 	"github.com/soqucoin-labs/soqucoin-sdk/keys"
 	"github.com/soqucoin-labs/soqucoin-sdk/lockpair"
 	"github.com/soqucoin-labs/soqucoin-sdk/otherchain"
@@ -620,6 +621,76 @@ func TestARequestNobodyAnswersStoresNothing(t *testing.T) {
 	if entries, err := os.ReadDir(p.store); err != nil || len(entries) != 0 {
 		t.Errorf("the store holds %d files (%v), want none", len(entries), err)
 	}
+	// Terms that arrive after the wait are accepted by nobody. The maker takes
+	// the request at the first wait, and its terms reach the file once the
+	// clock is past answer_by.
+	request, made, terms := filepath.Join(b.dir, "late.json"), filepath.Join(b.dir, "made.json"), filepath.Join(b.dir, "late-terms.json")
+	start := *p.clock
+	*b.maker.clock = start // the two earlier requests moved the taker's clock
+	p.e.sleep = func(context.Context, time.Duration) {
+		if _, err := os.Stat(made); err != nil {
+			if err := b.maker.e.run(context.Background(), b.maker.args("take", "-offer", b.offer, "-request", request, "-out", made)); err != nil {
+				t.Errorf("take: %v", err)
+			}
+		}
+		if *p.clock = p.clock.Add(time.Minute); p.clock.Sub(start) > 600*time.Second {
+			data, err := os.ReadFile(made)
+			if err == nil {
+				err = os.WriteFile(terms, data, 0o600)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	err := p.e.run(context.Background(), p.args("request", "-offer", b.offer, "-board", board, "-out", request, "-terms", terms))
+	if _, errTerms := os.Stat(terms); err == nil || errTerms != nil || len(p.records(t)) != 0 {
+		t.Errorf("a request whose terms came after its wait: %v (the terms' file: %v), want it refused with nothing stored", err, errTerms)
+	}
+	// A request leaves only once both of the taker's nodes answered.
+	none := func(string, []json.RawMessage) (any, error) { return nil, errors.New("no answer") }
+	for _, f := range []*fake{b.soq, b.btc} {
+		was := f.set(none)
+		unsent := filepath.Join(b.dir, "unsent.json")
+		err := p.e.run(context.Background(), p.args("request", "-offer", b.offer, "-board", board, "-out", unsent, "-terms", terms))
+		if _, errOut := os.Stat(unsent); err == nil || !errors.Is(errOut, os.ErrNotExist) {
+			t.Errorf("a request with a node that gives no answer: %v (its file: %v), want it refused and nothing written", err, errOut)
+		}
+		f.set(was)
+	}
+}
+
+// TestAMessageAtItsPathIsPublished holds what a command does when its message
+// was written and the directory's entry was not forced out: the other side may
+// have read it, so the taker keeps its key and waits, and the maker keeps its
+// swap open.
+func TestAMessageAtItsPathIsPublished(t *testing.T) {
+	writeFile = func(path string, data []byte, perm os.FileMode) error {
+		return errors.Join(atomicfile.WriteFile(path, data, perm), fmt.Errorf("the directory: %w", atomicfile.ErrWrittenNotDurable))
+	}
+	t.Cleanup(func() { writeFile = atomicfile.WriteFile })
+	b := newBench(t)
+	b.open(t)
+	made, taken := b.maker.records(t), b.taker.records(t)
+	if len(made) != 1 || len(taken) != 1 || len(made[0].Entries) != 0 {
+		t.Errorf("%d and %d records, the maker's with entries %+v: want one open swap on each side", len(made), len(taken), made)
+	}
+}
+
+// TestAnAddressOfAnotherNetworkIsRefused holds -address to the network of the
+// swap before a leg is made: a swap stored under such an address would be
+// refused at its first spend on Soqucoin, with the other lock funded.
+func TestAnAddressOfAnotherNetworkIsRefused(t *testing.T) {
+	b := newBench(t)
+	kp, err := keys.GenerateKeyForNetwork(types.Stagenet.HRP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := b.taker.options()
+	o.address = kp.Address
+	if _, err := b.taker.e.leg(o, b.o.Gives); err == nil || !strings.Contains(err.Error(), "-address") || b.soq.asked() != 0 {
+		t.Errorf("a stagenet address for a swap on regtest: %v, want -address refused before the node is asked", err)
+	}
 }
 
 // TestAPassHasATimeOfItsOwn holds the time of a pass: it is longer than a
@@ -754,7 +825,8 @@ func TestExplainNamesWhatAPassAnswered(t *testing.T) {
 		{swap.StateAttention, nil, []string{"attention: the operator chooses, and no secret is shown for the first time", "docs/SWAP_TOOL.md"}},
 		{swap.ClosedLost, nil, []string{"closed-lost: the other side's spend won", "takes back an output"}},
 		{swap.ClosedRefunded, nil, []string{"closed-refunded"}},
-		{swap.StateFunding, unsent(fmt.Errorf("%w: %w: 7 of 9", swap.ErrFundingWaits, otherchain.ErrMempoolUnread)), []string{"funding: the node's mempool is read", "nothing was sent", "7 of 9"}},
+		{swap.StateFunding, unsent(fmt.Errorf("%w: %w: 7 of 9", swap.ErrFundingWaits, otherchain.ErrMempoolUnread)), []string{"funding: the node's mempool is large and is read over several passes", "nothing was sent", "7 of 9"}},
+		{swap.StateClaimed, otherchain.ErrMempoolUnread, []string{"claimed: the node's mempool is large", "the next pass follows at once"}},
 		{swap.StateFunding, unsent(fmt.Errorf("%w: abcd", swap.ErrFundingWaits)), []string{"pays this lock waits", "abandoned", "nothing was sent", "abcd"}},
 		{"", unsent(htlc.ErrTipMoved), []string{"no state: a block arrived between two answers of the Soqucoin node", "nothing was sent"}},
 		{"", unsent(otherchain.ErrTipMoved), []string{"a block arrived between two answers of the other chain's node", "nothing was sent"}},

@@ -38,7 +38,7 @@ A lost store passphrase loses the other chain's key of every open swap. The refu
 
 ## The three commands
 
-Every command takes `-store`, `-keystore` and `-address`. `-address` is the payment address of your Soqucoin key. Change, claims and refunds on Soqucoin pay it.
+Every command takes `-store`, `-keystore` and `-address`. `-address` is the payment address of your Soqucoin key. Change, claims and refunds on Soqucoin pay it. It must be an address of the swap's network. Use one address for a store.
 
 ```
 soq-swap request -store D -keystore F -address A -offer offer.json -board HOST -out request.json -terms terms.json
@@ -58,7 +58,7 @@ The files aren't signed. Read the offer's amounts before you answer it. Pass the
 
 `request` keeps running until the terms arrive or the wait ends. The wait is the offer's `answer_seconds`. It draws your key of the other chain and keeps it in memory. The key reaches the disk inside the sealed record. Did the command stop while it waited? Then it stored nothing. Run it again. The new request names a new key. Send the new file.
 
-A terms file left by an earlier request is passed over. A node that gives no answer doesn't end the request. The command tries again until the wait ends.
+`request` reads both of your nodes before it writes the request. A terms file left by an earlier request is passed over. A node that stops answering doesn't end the request. The command tries again until the wait ends. It accepts no terms after that.
 
 `take` gives the swap up if it can't write the terms. Run it again.
 
@@ -69,6 +69,8 @@ Stop `run` with Ctrl-C. A stop at any moment is safe. The record is on disk befo
 One process uses a store at a time. Each command takes the operating system's lock on the directory. A second command on the same directory is refused. It asks no node and signs nothing. Its message says another `soq-swap` holds the directory.
 
 The lock is why `take` and `request` can't run beside `run`. Stop `run` before you open a new swap. Start it again afterwards.
+
+`request` holds the store for its whole wait. Nothing watches the store's other swaps for that time. Don't open a second swap in a store while one is live. Use another store for it.
 
 Two processes on one store could each fund the same lock. One secret would then open both outputs. The lock prevents that on one machine. It can't see a second machine. Keep the store on a local disk and off network shares.
 
@@ -145,7 +147,7 @@ A node that doesn't answer costs one pass of one swap. The next pass reads every
 
 | The line says | What happened | What you do |
 |---|---|---|
-| The mempool is read | The node's mempool is large. The command reads it over several passes. Nothing is signed until it's read whole. | Wait. The passes follow with no pause. A restart reads from the start. |
+| The mempool is read | The node's mempool is large. The command reads it over several passes. The step that needs it waits. | Wait. The passes follow with no pause. A restart reads from the start. |
 | A transaction that pays this lock waits | A funding is already out. It's in the mempool or the wallet. The line names it. | Wait for it to confirm. An abandoned wallet entry blocks this swap's funding for good. |
 | A block arrived between two answers | A block came during the check. Nothing was signed. | Wait. Does it repeat on every pass? Then blocks arrive faster than your node answers. The swap won't start. |
 | The lock height is too near | Too few blocks are left to claim safely. The record may hold a signed claim that was never sent. | Wait. A signed claim holds your own refund back. The refund goes once the other lock is spent. |

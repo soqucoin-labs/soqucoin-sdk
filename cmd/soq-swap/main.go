@@ -171,10 +171,8 @@ func (e *env) leg(o *options, s swap.Side) (swap.Leg, error) {
 	if l := e.legs[key]; l != nil {
 		return l, nil
 	}
-	var (
-		l   swap.Leg
-		err error
-	)
+	var l swap.Leg
+	var err error
 	if s.Chain == lockpair.Soqucoin {
 		l, err = e.soqucoin(o, name)
 	} else if o.testFee != 0 && name == string(otherchain.Mainnet) {
@@ -207,6 +205,9 @@ func (e *env) soqucoin(o *options, name string) (swap.Leg, error) {
 	passphrase := e.getenv("SOQ_KEYSTORE_PASSPHRASE")
 	if o.keystore == "" || o.address == "" || passphrase == "" {
 		return nil, errors.New("the key on Soqucoin needs -keystore, -address and SOQ_KEYSTORE_PASSPHRASE")
+	}
+	if err := address.Validate(network.HRP, o.address); err != nil {
+		return nil, fmt.Errorf("-address is no address of Soqucoin's %s: %w", name, err)
 	}
 	m := keys.NewManager(o.keystore, passphrase)
 	if err := m.Load(); err != nil {
@@ -303,12 +304,20 @@ func message[T any](path, what string, parse func([]byte) (T, error)) (T, error)
 	return parse(b)
 }
 
-// write writes a message to the file of -out, whole or not at all.
+// writeFile writes a message's file. A test replaces it.
+var writeFile = atomicfile.WriteFile
+
+// write writes a message to the file of -out, whole or not at all. A message
+// that is at its path is published, and the other side may have read it: an
+// entry of the directory that was not forced out ends no command.
 func write(path string, b []byte, err error) error {
-	if err != nil {
-		return err
+	if err == nil {
+		err = writeFile(path, b, 0o600)
 	}
-	return atomicfile.WriteFile(path, b, 0o600)
+	if errors.Is(err, atomicfile.ErrWrittenNotDurable) {
+		return nil
+	}
+	return err
 }
 
 // request is the taker's side of the opening. It draws the key of the chain
@@ -349,26 +358,31 @@ func (e *env) request(ctx context.Context, o *options) error {
 	if err != nil {
 		return err
 	}
+	// Both nodes are read before the request leaves: one that gives no answer,
+	// or is of another network, would fail every Accept of the wait.
+	_, errI := p.I.Tip(ctx, offer.Gives)
+	_, errR := p.R.Tip(ctx, offer.Wants)
 	b, err := req.Encode()
-	if err := write(o.out, b, err); err != nil {
+	if err := write(o.out, b, errors.Join(errI, errR, err)); err != nil {
 		return err
 	}
 	// Until the end of the wait the terms are read again and accepted again:
 	// the file may not be there or whole yet, or be an earlier request's, and a
-	// node may give Accept no answer. The key is held all that time.
-	for machine := (&swap.ResponderMachine{Party: p}); ; e.sleep(ctx, time.Second) {
+	// node may give Accept no answer. The key is held all that time, and
+	// nothing is accepted after it.
+	machine, last := &swap.ResponderMachine{Party: p}, errors.New("the wait ended")
+	for ; e.now().Unix() <= req.AnswerBy && ctx.Err() == nil; e.sleep(ctx, time.Second) {
 		terms, err := message(o.terms, "terms", swap.ParseTerms)
 		var swapID swap.ID
 		if err == nil {
 			swapID, err = machine.Accept(ctx, offer, req, terms, raw)
 		}
-		if err == nil {
+		if last = err; err == nil {
 			_, err = fmt.Fprintln(e.stdout, swapID)
 			return err
-		} else if e.now().Unix() > req.AnswerBy || ctx.Err() != nil {
-			return fmt.Errorf("no terms were accepted, and a new request draws a new key: %w", err)
 		}
 	}
+	return fmt.Errorf("no terms were accepted, and a new request draws a new key: %w", last)
 }
 
 // take is the maker's answer to a request: the terms of a swap, written to
@@ -492,7 +506,7 @@ var named = []struct {
 	is   error
 	text string
 }{
-	{otherchain.ErrMempoolUnread, "the node's mempool is read for a funding of this lock that waits; nothing is signed until all of it is read, and the next pass follows at once"},
+	{otherchain.ErrMempoolUnread, "the node's mempool is large and is read over several passes; the step that needs it waits until all of it is read, and the next pass follows at once"},
 	{swap.ErrFundingWaits, "a transaction that pays this lock waits at the node or in its wallet; nothing is signed while it does, and an abandoned one holds this swap's funding back for good"},
 	{htlc.ErrTipMoved, "a block arrived between two answers of the Soqucoin node; the pass is lost and the next reads again"},
 	{otherchain.ErrTipMoved, "a block arrived between two answers of the other chain's node; the pass is lost and the next reads again"},
